@@ -9,6 +9,15 @@ export default () => {
   if (environment !== 'production' && !corsOrigins.includes('http://localhost:5174')) {
     corsOrigins.push('http://localhost:5174');
   }
+  // The Vercel frontend proxies /api through its public domain, so the browser
+  // sends that origin to the backend even though the call is same-origin to the
+  // user. Keep it allow-listed when the backend runs in production.
+  if (environment === 'production') {
+    const publicWebOrigin = process.env.WEB_PUBLIC_URL?.trim();
+    for (const origin of [publicWebOrigin, 'https://examnexus-five.vercel.app']) {
+      if (origin && !corsOrigins.includes(origin)) corsOrigins.push(origin);
+    }
+  }
 
   const configuredAllowlist = (process.env.INTEGRATION_OUTBOUND_ALLOWLIST ?? '')
     .split(',')

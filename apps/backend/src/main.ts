@@ -60,7 +60,10 @@ async function bootstrap(): Promise<void> {
         callback(null, true);
         return;
       }
-      callback(new Error('Origin not allowed by CORS'));
+      // Do not turn a disallowed origin into a 500. Omitting CORS headers lets
+      // the browser block cross-origin callers while same-origin Vercel proxy
+      // requests continue to work normally.
+      callback(null, false);
     },
     credentials: true,
   });
