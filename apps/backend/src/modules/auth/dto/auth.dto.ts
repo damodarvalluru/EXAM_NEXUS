@@ -148,3 +148,39 @@ export class ResetPasswordDto {
   @MaxLength(200)
   newPassword!: string;
 }
+
+export class RequestMobilePasswordResetDto {
+  /** Normalised server-side; an unregistered value produces the standard message. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  mobile!: string;
+}
+
+export class VerifyMobilePasswordResetDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  mobile!: string;
+
+  @IsString()
+  @Matches(/^\d{6}$/)
+  code!: string;
+}
+
+export class ConfirmMobilePasswordResetDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  mobile!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  ticket!: string;
+
+  @IsString()
+  @MinLength(12)
+  @MaxLength(200)
+  newPassword!: string;
+}

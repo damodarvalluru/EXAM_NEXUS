@@ -43,6 +43,9 @@ served at `/docs` when the API is running.
 | POST | `/auth/password/change` | Bearer | Change password and revoke all sessions |
 | POST | `/auth/password/forgot` | Public | Issue a single-use reset token |
 | POST | `/auth/password/reset` | Public | Reset a password with a valid token |
+| POST | `/auth/password/mobile/request` | Public | Send a password-reset OTP to the mobile number used at registration |
+| POST | `/auth/password/mobile/verify` | Public | Verify the OTP and issue a short-lived reset ticket |
+| POST | `/auth/password/mobile/confirm` | Public | Set a new password with the OTP-issued ticket (no old password) |
 | POST | `/auth/verify-email` | Public | Verify an organisation administrator email |
 
 ## Organisations (`/api/v1/organisations`)

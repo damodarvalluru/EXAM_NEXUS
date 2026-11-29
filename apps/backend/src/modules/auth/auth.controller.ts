@@ -22,15 +22,18 @@ import {
   AdminLoginDto,
   ChangeAdminCredentialsDto,
   ChangePasswordDto,
+  ConfirmMobilePasswordResetDto,
   FirebaseLoginDto,
   ForgotPasswordDto,
   LoginDto,
   MfaConfirmDto,
   MfaVerifyDto,
   PinLoginDto,
+  RequestMobilePasswordResetDto,
   ResetPasswordDto,
   StepUpDto,
   VerifyEmailDto,
+  VerifyMobilePasswordResetDto,
   VerifyPhoneDto,
 } from './dto/auth.dto';
 
@@ -213,6 +216,36 @@ export class AuthController {
   @ApiOperation({ summary: 'Reset a password with a valid token' })
   async resetPassword(@Body() dto: ResetPasswordDto) {
     return this.auth.resetPassword(dto.token, dto.newPassword);
+  }
+
+  @Public()
+  @Post('password/mobile/request')
+  @ApiOperation({ summary: 'Send a password-reset OTP to the mobile number used at registration' })
+  async requestMobilePasswordReset(
+    @Body() dto: RequestMobilePasswordResetDto,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.auth.requestMobilePasswordReset(dto.mobile, request);
+  }
+
+  @Public()
+  @Post('password/mobile/verify')
+  @ApiOperation({ summary: 'Verify a password-reset OTP and issue a short-lived reset ticket' })
+  async verifyMobilePasswordReset(
+    @Body() dto: VerifyMobilePasswordResetDto,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.auth.verifyMobilePasswordReset(dto.mobile, dto.code, request);
+  }
+
+  @Public()
+  @Post('password/mobile/confirm')
+  @ApiOperation({ summary: 'Set a new password with an OTP-issued reset ticket' })
+  async confirmMobilePasswordReset(
+    @Body() dto: ConfirmMobilePasswordResetDto,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.auth.confirmMobilePasswordReset(dto.mobile, dto.ticket, dto.newPassword, request);
   }
 
   @Public()

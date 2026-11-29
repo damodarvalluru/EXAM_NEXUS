@@ -1,8 +1,11 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -25,6 +28,7 @@ import { TotpService } from '../../common/crypto/totp.service';
 import { AuditService } from '../../common/services/audit.service';
 import { AuthEventService } from '../../common/services/auth-event.service';
 import { RateLimitService } from '../../common/services/rate-limit.service';
+import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { SessionService } from './session.service';
 import {
@@ -51,8 +55,21 @@ type AuthUser = Prisma.UserGetPayload<{
   include: { profile: true; mfaMethods: true; superAdminPin: true; memberships: true; recoveryCodes: true };
 }>;
 
+const USER_INCLUDE = {
+  profile: true,
+  mfaMethods: true,
+  superAdminPin: true,
+  memberships: true,
+  recoveryCodes: true,
+};
+
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
+const MOBILE_OTP_TTL_SECONDS = 10 * 60;
+const MOBILE_RESET_TICKET_TTL_SECONDS = 5 * 60;
+const MOBILE_OTP_RESEND_SECONDS = 60;
+const MOBILE_OTP_MAX_ATTEMPTS = 5;
+const MOBILE_MISMATCH_MESSAGE = 'Please enter the mobile number used during registration.';
 
 /** Internal shape: refresh tokens are never serialised into a response body. */
 export interface AuthOutcome<T> {
@@ -77,6 +94,7 @@ export class AuthService {
     private readonly authEvents: AuthEventService,
     private readonly config: ConfigService,
     private readonly firebaseTokens: FirebaseTokenService,
+    private readonly notifications: NotificationDispatchService,
   ) {
     // Equalise verification cost for unknown identifiers.
     this.dummyHash = this.crypto.hashSecret('not-a-real-password-9f8e7d6c');
@@ -819,6 +837,311 @@ export class AuthService {
     return { success: true };
   }
 
+  /**
+   * Mobile-number recovery for every account type: the number must already be
+   * registered on a user profile, a linked candidate or the primary admin's
+   * organisation record. OTP state lives in Redis with its own expiry, so no
+   * schema change is needed.
+   */
+  async requestMobilePasswordReset(
+    mobile: string,
+    request: RequestWithContext,
+  ): Promise<{ message: string; expiresIn: number; code?: string }> {
+    const normalized = this.normaliseMobile(mobile);
+    const identityKey = normalized ?? mobile.trim().toLowerCase();
+    const identityHash = this.crypto.sha256(identityKey);
+    const ip = request.ip ?? 'unknown';
+    await this.rateLimit.consume('password-reset-request', `${ip}:${identityHash}`, 5, 15 * 60);
+    await this.rateLimit.consume('password-reset-ip', ip, 30, 15 * 60);
+
+    if (!normalized) {
+      await this.audit.record({
+        action: 'auth.password_reset.requested',
+        resourceType: 'user',
+        outcome: 'FAILURE',
+        newValues: { reason: 'invalid_mobile_format' },
+        request,
+      });
+      throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
+    }
+
+    const user = await this.findUserByRegisteredMobile(normalized);
+    if (!user) {
+      await this.audit.record({
+        action: 'auth.password_reset.requested',
+        resourceType: 'user',
+        outcome: 'FAILURE',
+        newValues: { reason: 'mobile_not_registered' },
+        request,
+      });
+      throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
+    }
+
+    const cooldownKey = `pwdreset:otp:cooldown:${identityHash}`;
+    const cooldownUntilRaw = await this.redis.client.get(cooldownKey);
+    const cooldownUntil = Number(cooldownUntilRaw);
+    if (cooldownUntilRaw !== null && (!Number.isFinite(cooldownUntil) || cooldownUntil > Date.now())) {
+      throw new HttpException(
+        {
+          code: ERROR_CODES.RATE_LIMITED,
+          message: 'Please wait before requesting another code.',
+          details: { retryAfterSeconds: MOBILE_OTP_RESEND_SECONDS },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const code = String(randomInt(100_000, 1_000_000));
+    const otpKey = `pwdreset:otp:${identityHash}`;
+    const codeHash = this.crypto.sha256(`${code}:${user.id}:${identityHash}`);
+    const expiresAt = new Date(Date.now() + MOBILE_OTP_TTL_SECONDS * 1000).toISOString();
+    await this.redis.client.set(
+      otpKey,
+      JSON.stringify({ userId: user.id, codeHash, expiresAt }),
+      'EX',
+      MOBILE_OTP_TTL_SECONDS,
+    );
+    await this.redis.client.set(
+      cooldownKey,
+      String(Date.now() + MOBILE_OTP_RESEND_SECONDS * 1000),
+      'EX',
+      MOBILE_OTP_RESEND_SECONDS,
+    );
+
+    // Use the existing notification pipeline so SMS delivery follows the
+    // deployment's configured webhook/Twilio provider and stays auditable.
+    const notification = await this.prisma.withElevated((tx) =>
+      tx.notification.create({
+        data: {
+          tenantId: user.tenantId,
+          userId: user.id,
+          channel: 'SMS',
+          templateKey: 'auth.password_reset.otp',
+          recipient: normalized,
+          subject: null,
+          body: `Your ExamNexus password reset code is ${code}. It expires in 10 minutes.`,
+          status: 'PENDING',
+        },
+        select: {
+          id: true,
+          tenantId: true,
+          channel: true,
+          templateKey: true,
+          recipient: true,
+          subject: true,
+          body: true,
+          status: true,
+        },
+      }),
+    );
+    const delivered = await this.notifications.dispatch(notification, request);
+    const development = this.config.get<string>('app.environment') !== 'production';
+    if (!delivered && !development) {
+      await this.redis.client.del(otpKey);
+      await this.redis.client.del(cooldownKey);
+      await this.audit.record({
+        actorUserId: user.id,
+        tenantId: user.tenantId,
+        action: 'auth.password_reset.requested',
+        resourceType: 'user',
+        resourceId: user.id,
+        outcome: 'FAILURE',
+        newValues: { reason: 'sms_delivery_failed', notificationId: notification.id },
+        request,
+      });
+      throw new ServiceUnavailableException({
+        code: ERROR_CODES.INTERNAL_ERROR,
+        message: 'Unable to send the verification code. Please try again later.',
+      });
+    }
+
+    await this.audit.record({
+      actorUserId: user.id,
+      tenantId: user.tenantId,
+      action: 'auth.password_reset.requested',
+      resourceType: 'user',
+      resourceId: user.id,
+      outcome: 'SUCCESS',
+      newValues: { recipient: this.maskMobile(normalized), notificationId: notification.id, delivered },
+      request,
+    });
+    return {
+      message: 'Verification code sent.',
+      expiresIn: MOBILE_OTP_TTL_SECONDS,
+      ...(development ? { code } : {}),
+    };
+  }
+
+  /** Consumes a valid OTP and issues a short-lived, single-use reset ticket. */
+  async verifyMobilePasswordReset(
+    mobile: string,
+    code: string,
+    request: RequestWithContext,
+  ): Promise<{ ticket: string; expiresIn: number }> {
+    const normalized = this.normaliseMobile(mobile);
+    if (!normalized) {
+      throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
+    }
+    const identityHash = this.crypto.sha256(normalized);
+    const ip = request.ip ?? 'unknown';
+    await this.rateLimit.consume('password-reset-verify', `${ip}:${identityHash}`, 10, 300);
+
+    const otpKey = `pwdreset:otp:${identityHash}`;
+    const raw = await this.redis.client.get(otpKey);
+    const stored = raw ? (JSON.parse(raw) as { userId?: string; codeHash?: string; expiresAt?: string }) : null;
+    if (!stored?.userId || !stored.codeHash || !stored.expiresAt) {
+      await this.rateLimit.recordFailure('password-reset-otp', identityHash, 15 * 60);
+      await this.audit.record({
+        action: 'auth.password_reset.otp_failed',
+        resourceType: 'user',
+        resourceId: stored?.userId ?? null,
+        outcome: 'FAILURE',
+        newValues: { reason: 'missing_or_consumed_otp' },
+        request,
+      });
+      throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Invalid or expired OTP' });
+    }
+
+    if (Date.parse(stored.expiresAt) <= Date.now()) {
+      await this.redis.client.del(otpKey);
+      await this.audit.record({
+        actorUserId: stored.userId,
+        action: 'auth.password_reset.otp_failed',
+        resourceType: 'user',
+        resourceId: stored.userId,
+        outcome: 'FAILURE',
+        newValues: { reason: 'otp_expired' },
+        request,
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'The verification code has expired. Please request a new one.',
+      });
+    }
+
+    const expectedHash = this.crypto.sha256(`${code}:${stored.userId}:${identityHash}`);
+    if (!this.crypto.safeEqual(stored.codeHash, expectedHash)) {
+      const failures = await this.rateLimit.recordFailure('password-reset-otp', identityHash, 15 * 60);
+      if (failures >= MOBILE_OTP_MAX_ATTEMPTS) await this.redis.client.del(otpKey);
+      await this.audit.record({
+        actorUserId: stored.userId,
+        action: 'auth.password_reset.otp_failed',
+        resourceType: 'user',
+        resourceId: stored.userId,
+        outcome: 'FAILURE',
+        newValues: { reason: 'invalid_code', failures },
+        request,
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message:
+          failures >= MOBILE_OTP_MAX_ATTEMPTS
+            ? 'Too many incorrect codes. Please request a new code.'
+            : 'Invalid or expired OTP',
+      });
+    }
+
+    await this.rateLimit.clearFailures('password-reset-otp', identityHash);
+    await this.redis.client.del(otpKey);
+    const user = await this.findUserById(stored.userId);
+    if (!user) {
+      throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Invalid or expired OTP' });
+    }
+
+    const ticket = this.crypto.randomToken(32);
+    const ticketKey = `pwdreset:ticket:${this.crypto.sha256(ticket)}`;
+    await this.redis.client.set(
+      ticketKey,
+      JSON.stringify({
+        userId: user.id,
+        mobileHash: identityHash,
+        expiresAt: new Date(Date.now() + MOBILE_RESET_TICKET_TTL_SECONDS * 1000).toISOString(),
+      }),
+      'EX',
+      MOBILE_RESET_TICKET_TTL_SECONDS,
+    );
+    await this.audit.record({
+      actorUserId: user.id,
+      tenantId: user.tenantId,
+      action: 'auth.password_reset.otp_verified',
+      resourceType: 'user',
+      resourceId: user.id,
+      outcome: 'SUCCESS',
+      request,
+    });
+    return { ticket, expiresIn: MOBILE_RESET_TICKET_TTL_SECONDS };
+  }
+
+  /** The new password is written only after an OTP-issued ticket is verified. */
+  async confirmMobilePasswordReset(
+    mobile: string,
+    ticket: string,
+    newPassword: string,
+    request: RequestWithContext,
+  ): Promise<{ success: true }> {
+    const normalized = this.normaliseMobile(mobile);
+    const identityHash = this.crypto.sha256(normalized ?? mobile.trim().toLowerCase());
+    await this.rateLimit.consume(
+      'password-reset-confirm',
+      `${request.ip ?? 'unknown'}:${identityHash}`,
+      10,
+      300,
+    );
+    if (!normalized) {
+      throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
+    }
+
+    const raw = await this.redis.client.getdel(`pwdreset:ticket:${this.crypto.sha256(ticket)}`);
+    const payload = raw
+      ? (JSON.parse(raw) as { userId?: string; mobileHash?: string; expiresAt?: string })
+      : null;
+    if (
+      !payload?.userId ||
+      payload.mobileHash !== identityHash ||
+      !payload.expiresAt ||
+      Date.parse(payload.expiresAt) <= Date.now()
+    ) {
+      await this.audit.record({
+        action: 'auth.password_reset.completed',
+        resourceType: 'user',
+        resourceId: payload?.userId ?? null,
+        outcome: 'FAILURE',
+        newValues: { reason: 'invalid_or_expired_ticket' },
+        request,
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Reset link is invalid or expired',
+      });
+    }
+
+    const user = await this.findUserById(payload.userId);
+    if (!user) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Reset link is invalid or expired',
+      });
+    }
+    const passwordHash = await this.crypto.hashSecret(newPassword);
+    await this.prisma.withElevated((tx) =>
+      tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, passwordChangedAt: new Date() },
+      }),
+    );
+    await this.sessions.revokeAllForUser(user.id);
+    await this.audit.record({
+      actorUserId: user.id,
+      tenantId: user.tenantId,
+      action: 'auth.password_reset.completed',
+      resourceType: 'user',
+      resourceId: user.id,
+      outcome: 'SUCCESS',
+      request,
+    });
+    return { success: true };
+  }
+
   async userView(userId: string): Promise<UserView> {
     const user = await this.findUserById(userId);
     if (!user) throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
@@ -1041,6 +1364,80 @@ export class AuthService {
 
   private isPinLocked(credential: { lockedUntil: Date | null }): boolean {
     return Boolean(credential.lockedUntil && credential.lockedUntil > new Date());
+  }
+
+  /** Accepts common phone formats but only ever compares normalised digits. */
+  private normaliseMobile(value: string | null | undefined): string | null {
+    if (!value) return null;
+    const trimmed = value.trim();
+    if (!/^\+?[0-9\s().-]{7,30}$/.test(trimmed)) return null;
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) return null;
+    return `+${digits}`;
+  }
+
+  /** Audit never stores a full phone number or an OTP. */
+  private maskMobile(normalized: string): string {
+    return `${normalized.slice(0, 3)}${'*'.repeat(Math.max(0, normalized.length - 5))}${normalized.slice(-2)}`;
+  }
+
+  /**
+   * A number identifies exactly one account, otherwise it is treated as not
+   * registered. Candidates are linked through `Candidate.userId`; platform
+   * users use `UserProfile.phone`; the organisation number belongs only to its
+   * primary administrator.
+   */
+  private async findUserByRegisteredMobile(normalized: string): Promise<AuthUser | null> {
+    const suffix = normalized.slice(-7);
+    const profileUsers = await this.prisma.withElevated((tx) =>
+      tx.user.findMany({
+        where: { deletedAt: null, profile: { phone: { contains: suffix } } },
+        include: USER_INCLUDE,
+      }),
+    );
+    const candidates = await this.prisma.withElevated((tx) =>
+      tx.candidate.findMany({
+        where: { phone: { contains: suffix }, userId: { not: null } },
+        select: { userId: true, phone: true },
+      }),
+    );
+    const organisations = await this.prisma.withElevated((tx) =>
+      tx.organisation.findMany({
+        where: { deletedAt: null, contactPhone: { contains: suffix } },
+        select: { id: true, contactPhone: true },
+      }),
+    );
+
+    const matches = new Set<string>();
+    for (const user of profileUsers) {
+      if (this.normaliseMobile(user.profile?.phone) === normalized) matches.add(user.id);
+    }
+    for (const candidate of candidates) {
+      if (candidate.userId && this.normaliseMobile(candidate.phone) === normalized) {
+        matches.add(candidate.userId);
+      }
+    }
+    if (organisations.length) {
+      const memberships = await this.prisma.withElevated((tx) =>
+        tx.organisationMembership.findMany({
+          where: {
+            tenantId: { in: organisations.map((organisation) => organisation.id) },
+            isPrimary: true,
+            status: 'ACTIVE',
+          },
+          select: { userId: true, tenantId: true },
+        }),
+      );
+      for (const membership of memberships) {
+        const organisation = organisations.find((row) => row.id === membership.tenantId);
+        if (organisation && this.normaliseMobile(organisation.contactPhone) === normalized) {
+          matches.add(membership.userId);
+        }
+      }
+    }
+
+    if (matches.size !== 1) return null;
+    return this.findUserById([...matches][0]!);
   }
 
   private async findUser(identifier: string): Promise<AuthUser | null> {

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { publicPost } from '../../lib/api-client';
@@ -8,7 +8,7 @@ function useAction() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const run = async (action: () => Promise<unknown>, success: string) => {
+  const run = async (action: () => Promise<unknown>, success: string): Promise<unknown | null> => {
     setError(null);
     setMessage(null);
     setBusy(true);
@@ -16,8 +16,10 @@ function useAction() {
       const result = await action();
       const detail = result && typeof result === 'object' && 'message' in result ? String((result as { message: unknown }).message) : null;
       setMessage(detail ?? success);
+      return result;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Request failed');
+      return null;
     } finally {
       setBusy(false);
     }
@@ -81,45 +83,153 @@ export function AcceptInvitationPage() {
   );
 }
 
+const RESEND_SECONDS = 60;
+
 export function ForgotPasswordPage() {
-  const [email, setEmail] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'mobile' | 'otp'>('mobile');
+  const [cooldown, setCooldown] = useState(0);
+  const navigate = useNavigate();
   const { error, message, busy, run } = useAction();
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void run(() => publicPost('/auth/password/forgot', { email }), 'If the account exists, a reset token was issued.');
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setInterval(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown > 0]);
+
+  const requestCode = async () => {
+    const result = await run(
+      () => publicPost('/auth/password/mobile/request', { mobile }),
+      'Verification code sent.',
+    );
+    if (result) {
+      setStep('otp');
+      setCode('');
+      setCooldown(RESEND_SECONDS);
+    }
   };
+
+  const verifyCode = async () => {
+    const result = await run(
+      () => publicPost<{ ticket: string }>('/auth/password/mobile/verify', { mobile, code }),
+      'Code verified.',
+    );
+    if (result && typeof result === 'object' && 'ticket' in result) {
+      navigate('/password/reset', { state: { ticket: String(result.ticket), mobile } });
+    }
+  };
+
   return (
     <div className="mx-auto max-w-md py-10">
-      <Card title="Reset password" subtitle="A single-use token is issued for valid accounts.">
-        <form onSubmit={submit} className="space-y-3">
-          <input className="input" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email address" />
-          <Feedback error={error} message={message} />
-          <Button type="submit" disabled={busy || !email} className="w-full">{busy ? 'Submitting…' : 'Request reset token'}</Button>
-          <p className="text-center text-xs text-muted"><Link to="/login" className="text-brand no-underline">Back to sign in</Link></p>
-        </form>
+      <Card
+        title="Reset password"
+        subtitle={
+          step === 'mobile'
+            ? 'Enter the mobile number used during registration.'
+            : 'Enter the 6-digit code sent to your mobile number.'
+        }
+      >
+        {step === 'mobile' ? (
+          <form onSubmit={(event) => { event.preventDefault(); void requestCode(); }} className="space-y-3">
+            <label htmlFor="mobile" className="mb-1 block text-xs font-medium">Registered mobile number</label>
+            <input
+              id="mobile"
+              className="input"
+              type="tel"
+              autoComplete="tel"
+              value={mobile}
+              onChange={(event) => setMobile(event.target.value)}
+              placeholder="+1 555 123 4567"
+            />
+            <Feedback error={error} message={message} />
+            <Button type="submit" disabled={busy || !mobile} className="w-full">{busy ? 'Sending…' : 'Send verification code'}</Button>
+            <p className="text-center text-xs text-muted"><Link to="/login" className="text-brand no-underline">Back to sign in</Link></p>
+          </form>
+        ) : (
+          <form onSubmit={(event) => { event.preventDefault(); void verifyCode(); }} className="space-y-3">
+            <label htmlFor="code" className="mb-1 block text-xs font-medium">Verification code</label>
+            <input
+              id="code"
+              className="input"
+              inputMode="numeric"
+              maxLength={6}
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+              placeholder="6-digit code"
+            />
+            <p className="text-xs text-muted">The code expires in 10 minutes.</p>
+            <Feedback error={error} message={message} />
+            <Button type="submit" disabled={busy || code.length !== 6} className="w-full">{busy ? 'Verifying…' : 'Verify code'}</Button>
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              disabled={busy || cooldown > 0}
+              onClick={() => void requestCode()}
+            >
+              {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
+            </Button>
+            <button
+              type="button"
+              className="w-full text-center text-xs text-brand"
+              onClick={() => { setStep('mobile'); setCode(''); }}
+            >
+              Use a different number
+            </button>
+          </form>
+        )}
       </Card>
     </div>
   );
 }
 
 export function ResetPasswordPage() {
-  const [params] = useSearchParams();
-  const [token, setToken] = useState(params.get('token') ?? '');
+  const location = useLocation();
+  const state = location.state as { ticket?: string; mobile?: string } | null;
+  const ticket = state?.ticket ?? '';
+  const mobile = state?.mobile ?? '';
   const [password, setPassword] = useState('');
+  const [done, setDone] = useState(false);
   const { error, message, busy, run } = useAction();
+
+  if (!ticket || !mobile) {
+    return (
+      <div className="mx-auto max-w-md py-10">
+        <Card title="Choose a new password" subtitle="Verify your registered mobile number first.">
+          <p className="text-xs text-muted">The password-reset window opens only after a valid verification code.</p>
+          <p className="mt-3 text-center text-xs"><Link to="/password/forgot" className="text-brand no-underline">Start password reset</Link></p>
+        </Card>
+      </div>
+    );
+  }
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void run(() => publicPost('/auth/password/reset', { token, newPassword: password }), 'Password reset. You can sign in now.');
+    void run(
+      () => publicPost('/auth/password/mobile/confirm', { mobile, ticket, newPassword: password }),
+      'Password reset. You can sign in now.',
+    ).then((result) => {
+      if (result) setDone(true);
+    });
   };
+
   return (
     <div className="mx-auto max-w-md py-10">
-      <Card title="Choose a new password" subtitle="Use at least 12 characters.">
-        <form onSubmit={submit} className="space-y-3">
-          <input className="input" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Reset token" />
-          <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
-          <Feedback error={error} message={message} />
-          <Button type="submit" disabled={busy || !token || password.length < 12} className="w-full">{busy ? 'Resetting…' : 'Reset password'}</Button>
-        </form>
+      <Card title="Choose a new password" subtitle="Use at least 12 characters. Your old password is not required.">
+        {done ? (
+          <>
+            <p className="text-xs text-success">{message ?? 'Password reset. You can sign in now.'}</p>
+            <p className="mt-2 text-xs"><Link to="/login" className="text-brand no-underline">Sign in with your new password</Link></p>
+          </>
+        ) : (
+          <form onSubmit={submit} className="space-y-3">
+            <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
+            <Feedback error={error} message={message} />
+            <Button type="submit" disabled={busy || password.length < 12} className="w-full">{busy ? 'Resetting…' : 'Reset password'}</Button>
+          </form>
+        )}
       </Card>
     </div>
   );

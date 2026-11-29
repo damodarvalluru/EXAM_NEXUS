@@ -127,6 +127,7 @@ function authFixture(overrides: Record<string, unknown> = {}) {
     authEvents as never,
     { get: jest.fn() } as never,
     firebaseTokens as never,
+    { dispatch: jest.fn(async () => true) } as never,
   );
   return { service, user, tx, redis, crypto, tokens, rateLimit, sessions, request, firebaseTokens, authEvents };
 }
