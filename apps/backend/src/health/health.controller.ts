@@ -39,7 +39,9 @@ export class HealthController {
       status: ready ? 'ready' : 'not_ready',
       checks: { database, redis, storage },
     };
-    if (!ready) throw new ServiceUnavailableException(payload);
+    if (!ready) {
+      throw new ServiceUnavailableException({ ...payload, details: payload.checks });
+    }
     return payload;
   }
 
