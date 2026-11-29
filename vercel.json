@@ -24,6 +24,13 @@
       "src": "/docs",
       "dest": "${BACKEND_URL}/docs",
       "env": ["BACKEND_URL"]
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/index.html"
     }
   ]
 }
