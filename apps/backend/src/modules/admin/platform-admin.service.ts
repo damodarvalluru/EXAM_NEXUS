@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import os from 'node:os';
-import { ERROR_CODES, type AnalyticsReportView, type ComponentHealthView, type LiveAttemptView, type NotificationView, type PlatformSettingView, type ReportPoint, type SecurityAlertView, type SecurityIncidentView, type SubscriptionView, type SupportTicketView, type SystemHealthView } from '@examnexus/shared';
+import { ERROR_CODES, type AnalyticsReportView, type ComponentHealthView, type LiveAttemptView, type NotificationView, type OrganisationReviewAlertView, type PlatformSettingView, type ReportPoint, type SecurityAlertView, type SecurityIncidentView, type SubscriptionView, type SupportTicketView, type SystemHealthView, type VerificationCriterion } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../../database/redis.service';
 import { AlertDispatchService } from '../../common/services/alert-dispatch.service';
@@ -22,6 +22,20 @@ function iso(value: Date | null | undefined): string | null {
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function reviewCriteria(value: unknown): VerificationCriterion[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): VerificationCriterion[] => {
+    const record = item as Record<string, unknown>;
+    return typeof record.key === 'string' && typeof record.passed === 'boolean'
+      ? [{
+          key: record.key,
+          passed: record.passed,
+          detail: typeof record.detail === 'string' ? record.detail : '',
+        }]
+      : [];
+  });
 }
 
 function bucket(rows: Array<{ createdAt: Date }>, from: Date, days: number): ReportPoint[] {
@@ -193,6 +207,42 @@ export class PlatformAdminService {
       responseActions: strings(row.responseActions), resolvedAt: iso(row.resolvedAt),
       createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
     };
+  }
+
+  /**
+   * Advisory review queue only. These are recorded verification signals that
+   * still need a human decision; nothing here changes an organisation's state.
+   */
+  async organisationAlerts(): Promise<OrganisationReviewAlertView[]> {
+    return this.prisma.withElevated(async (tx) => {
+      const rows = await tx.organisationVerification.findMany({
+        where: {
+          decision: null,
+          reviewedAt: null,
+          OR: [{ manualReviewRequired: true }, { riskLevel: 'MODERATE' }, { riskLevel: 'HIGH' }],
+          organisation: { deletedAt: null },
+        },
+        include: { organisation: { select: { name: true, slug: true, status: true } } },
+        orderBy: { createdAt: 'desc' },
+        distinct: ['tenantId'],
+        take: 20,
+      });
+      return rows.map((row) => ({
+        id: row.id,
+        organisationId: row.tenantId,
+        organisationName: row.organisation.name,
+        organisationSlug: row.organisation.slug,
+        organisationStatus: row.organisation.status,
+        verificationStatus: row.status,
+        decision: row.decision,
+        reason: row.reason,
+        riskLevel: row.riskLevel,
+        manualReviewRequired: row.manualReviewRequired,
+        criteria: reviewCriteria(row.criteria),
+        createdAt: row.createdAt.toISOString(),
+        reviewedAt: iso(row.reviewedAt),
+      }));
+    });
   }
 
   async systemHealth(): Promise<SystemHealthView> {

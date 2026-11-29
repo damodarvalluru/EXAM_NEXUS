@@ -21,6 +21,7 @@ function organisation(overrides: Record<string, unknown> = {}) {
     verificationSubmittedAt: new Date(),
     approvedAt: null,
     suspendedAt: null,
+    suspendedUntil: null,
     createdAt: new Date(),
     verifications: [
       {
@@ -48,8 +49,10 @@ function buildService(org = organisation(), dispatchResult = true) {
   const tx = {
     organisation: {
       findFirst: jest.fn(async () => org),
-      update: jest.fn(async ({ data }: { data: { status?: string } }) => {
-        if (data.status) org.status = data.status;
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        const next = { ...data };
+        if (typeof next.suspendedUntil === 'string') next.suspendedUntil = new Date(next.suspendedUntil);
+        Object.assign(org, next);
         return org;
       }),
     },
@@ -148,5 +151,94 @@ describe('organisation verification workflow', () => {
     );
     expect(tx.organisation.update).not.toHaveBeenCalled();
     expect(tx.notification.create).not.toHaveBeenCalled();
+  });
+
+  it('requires a reason and a future end time before applying a temporary restriction', async () => {
+    const { service, tx } = buildService();
+
+    await expect(service.review(TENANT, { decision: 'SUSPEND' }, principal, request)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(
+      service.review(TENANT, { decision: 'SUSPEND', reason: 'Evidence under review' }, principal, request),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.review(
+        TENANT,
+        {
+          decision: 'SUSPEND',
+          reason: 'Evidence under review',
+          suspendedUntil: new Date(Date.now() - 60_000).toISOString(),
+        },
+        principal,
+        request,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.organisation.update).not.toHaveBeenCalled();
+    expect(tx.userSession.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('records the reviewer reason and end time, revokes sessions and audits a temporary restriction', async () => {
+    const { service, tx, audit } = buildService();
+    const suspendedUntil = new Date(Date.now() + 3_600_000).toISOString();
+
+    const result = await service.review(
+      TENANT,
+      { decision: 'SUSPEND', reason: 'Evidence under review', suspendedUntil },
+      principal,
+      request,
+    );
+
+    expect(result.status).toBe('SUSPENDED');
+    expect(result.suspendedUntil).toBe(suspendedUntil);
+    expect(tx.organisation.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'SUSPENDED',
+        suspendedUntil: new Date(suspendedUntil),
+        suspendedAt: expect.any(Date),
+      }),
+    }));
+    expect(tx.organisationVerification.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        decision: 'SUSPEND',
+        decisionSource: 'MANUAL_REVIEW',
+        reason: 'Evidence under review',
+        reviewerId: 'reviewer-1',
+      }),
+    }));
+    expect(tx.user.updateMany).toHaveBeenCalled();
+    expect(tx.userSession.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenantId: TENANT, revokedAt: null }),
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'organisation.review.suspend',
+      newValues: expect.objectContaining({ status: 'SUSPENDED', suspendedUntil, reason: 'Evidence under review' }),
+    }));
+  });
+
+  it('clears the restriction end time only through an explicit reactivation decision', async () => {
+    const suspended = organisation({
+      status: 'SUSPENDED',
+      suspendedAt: new Date(Date.now() - 3_600_000),
+      suspendedUntil: new Date(Date.now() - 1_000),
+    });
+    const { service, tx, audit } = buildService(suspended);
+
+    const result = await service.review(
+      TENANT,
+      { decision: 'REACTIVATE', reason: 'Manual reinstatement approved' },
+      principal,
+      request,
+    );
+
+    expect(result.status).toBe('APPROVED');
+    expect(result.suspendedUntil).toBeNull();
+    expect(tx.organisation.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ suspendedAt: null, suspendedUntil: null }),
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'organisation.review.reactivate',
+      newValues: expect.objectContaining({ status: 'APPROVED', suspendedUntil: null }),
+    }));
   });
 });

@@ -120,6 +120,7 @@ const ORGANISATION: OrganisationView = {
   verificationSubmittedAt: null,
   approvedAt: FIXED_TIME,
   suspendedAt: null,
+  suspendedUntil: null,
   createdAt: FIXED_TIME,
 };
 

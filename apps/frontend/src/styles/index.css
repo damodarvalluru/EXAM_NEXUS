@@ -159,6 +159,19 @@ body {
   .admin-panel:hover {
     border-color: color-mix(in srgb, var(--color-brand) 22%, var(--color-line));
   }
+  .admin-alert-card {
+    border-color: color-mix(in srgb, var(--color-warning) 26%, var(--color-line));
+  }
+  .admin-alert-link {
+    transition: border-color 160ms ease, transform 160ms ease;
+  }
+  .admin-alert-link:hover {
+    border-color: color-mix(in srgb, var(--color-warning) 40%, var(--color-line));
+    transform: translateX(2px);
+  }
+  .admin-confirm-panel {
+    @apply rounded-xl border border-warning/30 bg-warning/10 p-3;
+  }
 }
 
 .home-enter {

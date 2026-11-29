@@ -15,6 +15,8 @@ export interface OrganisationView {
   verificationSubmittedAt: string | null;
   approvedAt: string | null;
   suspendedAt: string | null;
+  /** Authoritative end of a temporary restriction; never applied automatically. */
+  suspendedUntil: string | null;
   createdAt: string;
 }
 
@@ -39,6 +41,26 @@ export interface VerificationView {
   reviewerId: string | null;
   reviewedAt: string | null;
   createdAt: string;
+}
+
+/**
+ * Advisory queue derived only from recorded verification evidence. It never
+ * changes organisation status and never triggers an automatic restriction.
+ */
+export interface OrganisationReviewAlertView {
+  id: string;
+  organisationId: string;
+  organisationName: string;
+  organisationSlug: string;
+  organisationStatus: OrganisationStatus;
+  verificationStatus: string;
+  decision: string | null;
+  reason: string | null;
+  riskLevel: string | null;
+  manualReviewRequired: boolean;
+  criteria: VerificationCriterion[];
+  createdAt: string;
+  reviewedAt: string | null;
 }
 
 export interface OrganisationDetail extends OrganisationView {

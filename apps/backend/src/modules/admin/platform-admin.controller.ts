@@ -104,6 +104,13 @@ export class PlatformAdminController {
     return this.notificationDispatcher.drainPending(dto.limit ?? 20, request);
   }
 
+  @Get('organisation-alerts')
+  @RequirePermissions(PERMISSIONS.PLATFORM_ORGANISATIONS_READ)
+  @ApiOperation({ summary: 'Advisory organisation verification review alerts (no automatic action)' })
+  organisationAlerts() {
+    return this.platform.organisationAlerts();
+  }
+
   @Get('subscriptions')
   @RequirePermissions(PERMISSIONS.PLATFORM_ORGANISATIONS_READ)
   @ApiOperation({ summary: 'List organisation subscriptions' })

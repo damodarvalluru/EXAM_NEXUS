@@ -48,6 +48,58 @@ describe('isAttemptPassed', () => {
   });
 });
 
+describe('PlatformAdminService.organisationAlerts', () => {
+  it('returns advisory verification signals without mutating organisation state', async () => {
+    const createdAt = new Date('2026-01-01T00:00:00.000Z');
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        id: 'verification-1',
+        tenantId: 'tenant-1',
+        status: 'PENDING',
+        decision: null,
+        reason: null,
+        riskLevel: 'HIGH',
+        manualReviewRequired: true,
+        criteria: [{ key: 'registration_documents', passed: false, detail: 'No registration document was uploaded' }],
+        createdAt,
+        reviewedAt: null,
+        organisation: { name: 'Example Academy', slug: 'example-academy', status: 'UNDER_REVIEW' },
+      },
+    ]);
+    const prisma = {
+      withElevated: jest.fn(async (work: (transaction: unknown) => Promise<unknown>) =>
+        work({ organisationVerification: { findMany } })),
+    } as unknown as PrismaService;
+    const service = new PlatformAdminService(prisma, {} as RedisService, {} as AuditService);
+
+    const alerts = await service.organisationAlerts();
+
+    expect(alerts).toEqual([{
+      id: 'verification-1',
+      organisationId: 'tenant-1',
+      organisationName: 'Example Academy',
+      organisationSlug: 'example-academy',
+      organisationStatus: 'UNDER_REVIEW',
+      verificationStatus: 'PENDING',
+      decision: null,
+      reason: null,
+      riskLevel: 'HIGH',
+      manualReviewRequired: true,
+      criteria: [{ key: 'registration_documents', passed: false, detail: 'No registration document was uploaded' }],
+      createdAt: createdAt.toISOString(),
+      reviewedAt: null,
+    }]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        decision: null,
+        reviewedAt: null,
+        OR: [{ manualReviewRequired: true }, { riskLevel: 'MODERATE' }, { riskLevel: 'HIGH' }],
+      }),
+      distinct: ['tenantId'],
+    }));
+  });
+});
+
 describe('PlatformAdminService.analytics pass rates', () => {
   it('uses each examination passingMarks instead of a hardcoded threshold', async () => {
     const now = new Date();

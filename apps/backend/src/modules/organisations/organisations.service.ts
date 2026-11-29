@@ -124,6 +124,18 @@ function assertVerificationDocumentType(documentType: string): void {
   }
 }
 
+/** Belt-and-braces check for callers that bypass DTO validation. */
+function parseRestrictionEnd(value: string | undefined): Date {
+  const parsed = value ? new Date(value) : null;
+  if (!parsed || !Number.isFinite(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+    throw new BadRequestException({
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: 'A temporary restriction requires a future end time',
+    });
+  }
+  return parsed;
+}
+
 function isSafeFileName(value: string): boolean {
   return (
     Boolean(value) &&
@@ -520,6 +532,21 @@ export class OrganisationsService {
     const current = await this.detail(id);
     const nextStatus = STATUS_BY_DECISION[dto.decision];
     const approved = dto.decision === 'APPROVE' || dto.decision === 'REACTIVATE';
+    let suspendedUntil: Date | null = null;
+    if (dto.decision === 'SUSPEND') {
+      if (!dto.reason?.trim()) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Record a reviewer reason before applying a temporary restriction',
+        });
+      }
+      suspendedUntil = parseRestrictionEnd(dto.suspendedUntil);
+    } else if (dto.suspendedUntil) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'An end time may only be supplied for a temporary restriction',
+      });
+    }
     const admin = await this.prisma.withElevated((tx) =>
       tx.user.findFirst({
         where: { tenantId: id, deletedAt: null },
@@ -556,6 +583,7 @@ export class OrganisationsService {
                 ? new Date(current.approvedAt)
                 : null,
           suspendedAt: dto.decision === 'SUSPEND' ? new Date() : null,
+          suspendedUntil,
         },
       });
       await tx.organisationVerification.create({
@@ -638,9 +666,10 @@ export class OrganisationsService {
       action: `organisation.review.${dto.decision.toLowerCase()}`,
       resourceType: 'organisation',
       resourceId: id,
-      previousValues: { status: current.status },
+      previousValues: { status: current.status, suspendedUntil: current.suspendedUntil },
       newValues: {
         status: nextStatus,
+        suspendedUntil: suspendedUntil?.toISOString() ?? null,
         reason: dto.reason ?? null,
         decision: dto.decision,
         riskLevel: assessment.riskLevel,
@@ -1524,6 +1553,7 @@ export class OrganisationsService {
     verificationSubmittedAt: Date | null;
     approvedAt: Date | null;
     suspendedAt: Date | null;
+    suspendedUntil: Date | null;
     createdAt: Date;
   }): OrganisationView {
     return {
@@ -1541,6 +1571,7 @@ export class OrganisationsService {
       verificationSubmittedAt: row.verificationSubmittedAt?.toISOString() ?? null,
       approvedAt: row.approvedAt?.toISOString() ?? null,
       suspendedAt: row.suspendedAt?.toISOString() ?? null,
+      suspendedUntil: row.suspendedUntil?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
     };
   }

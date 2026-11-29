@@ -244,6 +244,7 @@ model Organisation {
   verificationSubmittedAt DateTime?
   approvedAt              DateTime?
   suspendedAt             DateTime?
+  suspendedUntil          DateTime?
   createdAt               DateTime           @default(now())
   updatedAt               DateTime           @updatedAt
   deletedAt               DateTime?

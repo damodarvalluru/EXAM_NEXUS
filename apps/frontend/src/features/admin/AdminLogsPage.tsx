@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { apiGet } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Card } from '../../components/ui/Card';
@@ -35,13 +36,13 @@ interface Page<T> {
   pageSize: number;
 }
 
-function useFilters() {
+function useFilters(initialTenantId = '') {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [outcome, setOutcome] = useState('');
   const [action, setAction] = useState('');
   const [method, setMethod] = useState('');
-  const [tenantId, setTenantId] = useState('');
+  const [tenantId, setTenantId] = useState(initialTenantId);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   return {
@@ -54,10 +55,12 @@ function FilterBar({
   filters,
   showAction = false,
   showAuth = false,
+  showTenant = false,
 }: {
   filters: ReturnType<typeof useFilters>;
   showAction?: boolean;
   showAuth?: boolean;
+  showTenant?: boolean;
 }) {
   return (
     <div className="mb-4 flex flex-wrap gap-3">
@@ -81,6 +84,14 @@ function FilterBar({
           placeholder="Action contains"
           value={filters.action}
           onChange={(event) => { filters.setAction(event.target.value); filters.setPage(1); }}
+        />
+      )}
+      {showTenant && (
+        <input
+          className="input max-w-xs"
+          placeholder="Tenant ID"
+          value={filters.tenantId}
+          onChange={(event) => { filters.setTenantId(event.target.value); filters.setPage(1); }}
         />
       )}
       {showAuth && (
@@ -187,14 +198,19 @@ export function AdminAuthLogsPage() {
 }
 
 export function AdminAuditLogsPage() {
-  const filters = useFilters();
+  const [searchParams] = useSearchParams();
+  const filters = useFilters(searchParams.get('tenantId') ?? '');
   const query = useQuery({
-    queryKey: ['admin', 'audit-logs', filters.page, filters.search, filters.outcome, filters.action],
+    queryKey: [
+      'admin', 'audit-logs', filters.page, filters.search, filters.outcome,
+      filters.action, filters.tenantId,
+    ],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ page: String(filters.page), pageSize: '20' });
       if (filters.search) params.set('search', filters.search);
       if (filters.outcome) params.set('outcome', filters.outcome);
       if (filters.action) params.set('action', filters.action);
+      if (filters.tenantId) params.set('tenantId', filters.tenantId);
       return apiGet<Page<AuditRow>>(`/admin/audit-logs?${params.toString()}`, { signal });
     },
   });
@@ -202,7 +218,7 @@ export function AdminAuditLogsPage() {
     <div className="space-y-5">
       <PageHeader title="Audit logs" subtitle="Elevated, tamper-resistant record of privileged actions." />
       <Card>
-        <FilterBar filters={filters} showAction />
+        <FilterBar filters={filters} showAction showTenant />
         {query.isError ? (
           <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />
         ) : query.isLoading || !query.data ? (

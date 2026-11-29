@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBase64,
   IsBoolean,
+  IsDateString,
   IsEmail,
   IsIn,
   IsObject,
@@ -126,6 +127,11 @@ export class ReviewOrganisationDto {
   @IsString()
   @MaxLength(2000)
   reason?: string;
+
+  /** Required for SUSPEND only. Authorized administrators must reinstate manually. */
+  @IsOptional()
+  @IsDateString()
+  suspendedUntil?: string;
 }
 
 export class UpdateOrganisationDto {

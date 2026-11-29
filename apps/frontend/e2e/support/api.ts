@@ -33,6 +33,9 @@ export const LIVE_MODE = process.env.RUN_E2E_TESTS === '1';
 /** Mirrors the canonical keys in packages/shared/src/permissions.ts. */
 export const E2E_PERMISSIONS = {
   PLATFORM_ORGANISATIONS_READ: 'platform.organisations.read',
+  PLATFORM_ORGANISATIONS_MANAGE: 'platform.organisations.manage',
+  PLATFORM_VERIFICATION_REVIEW: 'platform.verification.review',
+  PLATFORM_AUDIT_READ: 'platform.audit.read',
   PLATFORM_SECURITY_READ: 'platform.security.read',
   PLATFORM_SECURITY_MANAGE: 'platform.security.manage',
   PLATFORM_REPORTS_READ: 'platform.reports.read',
