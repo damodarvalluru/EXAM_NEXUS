@@ -103,6 +103,7 @@ describe('PlatformAdminService.systemHealth degradation', () => {
   function buildService(options: {
     databaseAvailable?: boolean;
     redisAvailable?: boolean;
+    redisFallback?: boolean;
     transactionFails?: boolean;
     eventsFail?: boolean;
     alerts?: AlertServiceMock;
@@ -131,7 +132,10 @@ describe('PlatformAdminService.systemHealth degradation', () => {
     });
 
     const prisma = { $queryRaw: queryRaw, withElevated } as unknown as PrismaService;
-    const redis = { ping } as unknown as RedisService;
+    const redis = {
+      ping,
+      isMemoryFallback: jest.fn().mockReturnValue(options.redisFallback === true),
+    } as unknown as RedisService;
     const audit = { record: jest.fn() } as unknown as AuditService;
     const alerts = options.alerts as unknown as AlertDispatchService | undefined;
     return { service: new PlatformAdminService(prisma, redis, audit, alerts), withElevated };
@@ -172,6 +176,20 @@ describe('PlatformAdminService.systemHealth degradation', () => {
       ]),
     );
     expect(health.queues[0]).toEqual(expect.objectContaining({ waiting: 2, failed: 2 }));
+    expect(health.storage).toEqual({ objects: 3, bytes: 10 });
+  });
+
+  it('reports degraded Redis when the in-process fallback is active', async () => {
+    const { service } = buildService({ redisFallback: true });
+
+    const health = await service.systemHealth();
+
+    expect(health.api.status).toBe('DEGRADED');
+    expect(health.components).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ component: 'redis', status: 'DEGRADED', details: { mode: 'memory' } }),
+      ]),
+    );
     expect(health.storage).toEqual({ objects: 3, bytes: 10 });
   });
 

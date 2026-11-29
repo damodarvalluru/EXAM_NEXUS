@@ -210,7 +210,16 @@ export class PlatformAdminService {
     const redisStarted = Date.now();
     try {
       await this.redis.ping();
-      components.push(this.component('redis', 'HEALTHY', Date.now() - redisStarted, null, generatedAt));
+      const memoryFallback = this.redis.isMemoryFallback?.() === true;
+      components.push(
+        this.component(
+          'redis',
+          memoryFallback ? 'DEGRADED' : 'HEALTHY',
+          Date.now() - redisStarted,
+          memoryFallback ? { mode: 'memory' } : null,
+          generatedAt,
+        ),
+      );
     } catch (error) {
       components.push(this.component('redis', 'DOWN', Date.now() - redisStarted, { error: this.message(error) }, generatedAt));
     }

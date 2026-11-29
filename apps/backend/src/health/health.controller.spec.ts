@@ -35,6 +35,26 @@ describe('HealthController', () => {
     expect(result.checks.storage.adapter).toBe('local');
   });
 
+  it('reports readiness with a degraded Redis fallback', async () => {
+    const prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([{ '1': 1 }]),
+    } as unknown as PrismaService;
+    const redis = {
+      ping: jest.fn().mockResolvedValue('PONG_MEMORY'),
+      isMemoryFallback: jest.fn().mockReturnValue(true),
+    } as unknown as RedisService;
+    const config = {
+      get: jest.fn((key: string) => (key === 'storage.driver' ? 'local' : undefined)),
+      getOrThrow: jest.fn().mockReturnValue(process.cwd()),
+    } as unknown as ConfigService;
+    const fallbackController = new HealthController(prisma, redis, config);
+
+    const result = await fallbackController.ready();
+
+    expect(result.status).toBe('ready');
+    expect(result.checks.redis).toMatchObject({ status: 'degraded', mode: 'memory' });
+  });
+
   it('reports the configured S3 adapter when storage is misconfigured', async () => {
     const prisma = { $queryRaw: jest.fn().mockResolvedValue([{ '1': 1 }]) } as unknown as PrismaService;
     const redis = { ping: jest.fn().mockResolvedValue('PONG') } as unknown as RedisService;

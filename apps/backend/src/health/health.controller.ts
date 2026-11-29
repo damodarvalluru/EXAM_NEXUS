@@ -31,7 +31,10 @@ export class HealthController {
       this.checkRedis(),
       this.checkStorage(),
     ]);
-    const ready = database.status === 'up' && redis.status === 'up' && storage.status === 'up';
+    const ready =
+      database.status === 'up' &&
+      (redis.status === 'up' || redis.status === 'degraded') &&
+      storage.status === 'up';
     const payload = {
       status: ready ? 'ready' : 'not_ready',
       checks: { database, redis, storage },
@@ -71,11 +74,20 @@ export class HealthController {
     }
   }
 
-  private async checkRedis(): Promise<{ status: 'up' | 'down'; latencyMs?: number }> {
+  private async checkRedis(): Promise<{
+    status: 'up' | 'degraded' | 'down';
+    mode?: 'redis' | 'memory';
+    latencyMs?: number;
+  }> {
     const started = Date.now();
     try {
       await this.redis.ping();
-      return { status: 'up', latencyMs: Date.now() - started };
+      const memory = this.redis.isMemoryFallback?.() === true;
+      return {
+        status: memory ? 'degraded' : 'up',
+        mode: memory ? 'memory' : 'redis',
+        latencyMs: Date.now() - started,
+      };
     } catch {
       return { status: 'down' };
     }
