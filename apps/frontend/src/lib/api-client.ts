@@ -1,7 +1,15 @@
 import type { ApiResponse, AuthenticatedResult } from '@examnexus/shared';
 
+const configuredApiOrigin = import.meta.env.VITE_API_ORIGIN?.trim();
+const isLocalApiOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/i.test(
+  configuredApiOrigin ?? '',
+);
 const API_ORIGIN =
-  import.meta.env.VITE_API_ORIGIN ?? (import.meta.env.PROD ? '' : 'http://localhost:3000');
+  configuredApiOrigin && !(import.meta.env.PROD && isLocalApiOrigin)
+    ? configuredApiOrigin.replace(/\/$/, '')
+    : import.meta.env.PROD
+      ? ''
+      : 'http://localhost:3000';
 const API_BASE = `${API_ORIGIN}/api/v1`;
 
 let accessToken: string | null = null;
