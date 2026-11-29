@@ -22,7 +22,7 @@ const DECISIONS: ReviewDecision[] = ['APPROVE', 'REQUEST_INFO', 'REJECT', 'SUSPE
 export function AdminOrganisationsPage({ verificationOnly = false }: { verificationOnly?: boolean }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState(verificationOnly ? 'SUBMITTED' : '');
+  const [status, setStatus] = useState('');
   const query = useQuery({
     queryKey: ['admin', 'organisations', page, search, status],
     queryFn: ({ signal }) => {
@@ -43,7 +43,7 @@ export function AdminOrganisationsPage({ verificationOnly = false }: { verificat
         <div className="mb-4 flex flex-wrap gap-3">
           <input
             className="input max-w-xs"
-            placeholder="Search name, slug or email"
+            placeholder="Search name, slug, email or registration number"
             value={search}
             onChange={(event) => { setSearch(event.target.value); setPage(1); }}
           />
@@ -112,9 +112,20 @@ export function AdminOrganisationDetailPage() {
   const [decision, setDecision] = useState<ReviewDecision>('APPROVE');
   const [reason, setReason] = useState('');
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const latestVerification = query.data?.verifications[0];
+  const requiresReason = Boolean(
+    latestVerification?.manualReviewRequired && (decision === 'APPROVE' || decision === 'REACTIVATE'),
+  );
 
   const review = useMutation({
-    mutationFn: () => apiPost(`/organisations/${id}/review`, { decision, reason: reason || undefined }),
+    mutationFn: () => {
+      if (requiresReason && !reason.trim()) {
+        throw new Error('Record a reviewer reason before approving a high-risk submission');
+      }
+      return apiPost(`/organisations/${id}/review`, { decision, reason: reason || undefined });
+    },
     onSuccess: async () => {
       setReviewError(null);
       setReason('');
@@ -128,13 +139,21 @@ export function AdminOrganisationDetailPage() {
   });
 
   const download = async (key: string) => {
-    const blob = await apiDownload(`/organisations/${id}/document?key=${encodeURIComponent(key)}`);
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = key.split('/').pop() ?? 'document';
-    anchor.click();
-    URL.revokeObjectURL(url);
+    setDownloadingKey(key);
+    setDownloadError(null);
+    try {
+      const blob = await apiDownload(`/organisations/${id}/document?key=${encodeURIComponent(key)}`);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = key.split('/').pop() ?? 'document';
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setDownloadError(cause instanceof Error ? cause.message : 'Document download failed');
+    } finally {
+      setDownloadingKey(null);
+    }
   };
 
   if (query.isError) return <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />;
@@ -157,12 +176,17 @@ export function AdminOrganisationDetailPage() {
             <Detail label="Integrations" value={String(organisation.counts.integrations)} />
           </dl>
         </Card>
-        <Card title="Review decision" subtitle="Writes an audit event and changes the organisation status.">
+        <Card title="Review decision" subtitle="Records the reviewer, decision, reason and risk in the verification history.">
           <div className="space-y-3">
+            {latestVerification?.manualReviewRequired && (
+              <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
+                Manual review required · {latestVerification.riskLevel ?? 'UNKNOWN'} risk. A recorded reason is required to approve.
+              </p>
+            )}
             <select className="input" value={decision} onChange={(event) => setDecision(event.target.value as ReviewDecision)}>
               {DECISIONS.map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
-            <textarea className="input min-h-24" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Reason (optional)" />
+            <textarea className="input min-h-24" value={reason} onChange={(event) => setReason(event.target.value)} placeholder={requiresReason ? 'Reviewer reason (required)' : 'Reason (optional)'} />
             {reviewError && <p className="text-xs text-danger">{reviewError}</p>}
             <Button onClick={() => review.mutate()} disabled={review.isPending}>
               {review.isPending ? 'Saving…' : 'Submit decision'}
@@ -171,17 +195,39 @@ export function AdminOrganisationDetailPage() {
         </Card>
       </div>
       <Card title="Verification history">
+        {downloadError && <p className="mb-3 text-xs text-danger">{downloadError}</p>}
         {organisation.verifications.length === 0 ? (
           <EmptyState message="No verification submissions recorded." />
         ) : (
           <div className="space-y-4">
             {organisation.verifications.map((verification) => (
               <div key={verification.id} className="rounded-lg border border-line p-3">
-                <div className="flex items-center justify-between text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span className="font-medium">{verification.stage}</span>
-                  <Badge tone={statusTone(verification.status)}>{verification.status}</Badge>
+                  <span className="flex flex-wrap items-center gap-2">
+                    {verification.riskLevel && <Badge tone="neutral">{verification.riskLevel} risk</Badge>}
+                    {verification.manualReviewRequired && <Badge tone="warning">Manual review</Badge>}
+                    <Badge tone={statusTone(verification.status)}>{verification.status}</Badge>
+                  </span>
                 </div>
-                {verification.notes && <p className="mt-2 text-xs text-muted">{verification.notes}</p>}
+                {verification.decision && (
+                  <p className="mt-2 text-xs text-muted">
+                    Decision: {verification.decision} · Source: {verification.decisionSource ?? '—'} · Reviewer: {verification.reviewerId ?? '—'} · {verification.reviewedAt ? new Date(verification.reviewedAt).toLocaleString() : '—'}
+                  </p>
+                )}
+                {(verification.reason ?? verification.notes) && (
+                  <p className="mt-2 text-xs text-muted">{verification.reason ?? verification.notes}</p>
+                )}
+                {verification.criteria.length > 0 && (
+                  <details className="mt-2 text-xs text-muted">
+                    <summary className="cursor-pointer">Decision criteria ({verification.criteria.filter((criterion) => criterion.passed).length}/{verification.criteria.length} passed)</summary>
+                    <ul className="mt-2 space-y-1">
+                      {verification.criteria.map((criterion) => (
+                        <li key={criterion.key}>{criterion.passed ? '✓' : '✗'} {criterion.detail}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {verification.documentKeys.length > 0 && (
                   <div className="mt-3 space-y-1">
                     {verification.documentKeys.map((key) => (
@@ -189,9 +235,10 @@ export function AdminOrganisationDetailPage() {
                         key={key}
                         type="button"
                         onClick={() => void download(key)}
-                        className="flex items-center gap-2 text-xs text-brand underline"
+                        disabled={downloadingKey === key}
+                        className="flex items-center gap-2 text-xs text-brand underline disabled:cursor-wait disabled:text-muted"
                       >
-                        <Download size={13} /> {key}
+                        <Download size={13} /> {downloadingKey === key ? `Downloading ${key}…` : key}
                       </button>
                     ))}
                   </div>

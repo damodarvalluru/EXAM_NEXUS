@@ -20,6 +20,14 @@ export class LoginDto {
   password!: string;
 }
 
+/** Google ID token from the Firebase browser SDK; never logged or persisted. */
+export class FirebaseLoginDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4096)
+  idToken!: string;
+}
+
 export class PinLoginDto {
   @IsString()
   @IsNotEmpty()
@@ -31,6 +39,33 @@ export class PinLoginDto {
   @MinLength(12)
   @MaxLength(200)
   pin!: string;
+}
+
+/** Super Admin login intentionally asks for one secret only: password or PIN. */
+export class AdminLoginDto {
+  @IsString()
+  @MinLength(6)
+  @MaxLength(200)
+  secret!: string;
+}
+
+export class ChangeAdminCredentialsDto {
+  @IsString()
+  @MinLength(6)
+  @MaxLength(200)
+  currentSecret!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(12)
+  @MaxLength(200)
+  newPassword?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(200)
+  newPin?: string;
 }
 
 export class MfaVerifyDto {

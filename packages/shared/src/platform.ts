@@ -143,7 +143,14 @@ export interface NotificationView {
   templateKey: string | null;
   recipient: string;
   subject: string | null;
+  body: string | null;
   status: string;
+  provider: string | null;
+  providerMessageId: string | null;
+  providerResponse: unknown;
+  attempts: number;
+  lastAttemptAt: string | null;
+  lastError: string | null;
   sentAt: string | null;
   readAt: string | null;
   createdAt: string;

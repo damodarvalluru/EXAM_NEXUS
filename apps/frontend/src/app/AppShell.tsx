@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LogOut, Menu, Moon, Sun, X } from 'lucide-react';
+import { Activity, BookOpen, House, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { PERMISSIONS } from '@examnexus/shared';
 import { NAV_ITEMS, TENANT_NAV_ITEMS, type NavItem } from '../config/navigation';
@@ -63,11 +63,16 @@ export function AppShell() {
   const isPlatform = Boolean(user?.globalRole);
   const isTenant = Boolean(user?.tenantId);
   const permissions = user?.permissions ?? [];
-  const candidateOnly = Boolean(user?.tenantRoles?.includes('CANDIDATE') && user.tenantRoles.every((role) => role === 'CANDIDATE'));
+  const candidateOnly = Boolean(
+    user?.tenantRoles?.includes('CANDIDATE') &&
+    user.tenantRoles.every((role) => role === 'CANDIDATE'),
+  );
   const hasPermission = (item: NavItem): boolean => {
     const required = NAV_PERMISSIONS[item.slug];
     if (!required?.length) return false;
-    return permissions.includes('*') || required.some((permission) => permissions.includes(permission));
+    return (
+      permissions.includes('*') || required.some((permission) => permissions.includes(permission))
+    );
   };
   const visible = [...NAV_ITEMS, ...TENANT_NAV_ITEMS].filter((item) => {
     if (item.slug === 'logout') return status === 'authenticated';
@@ -104,7 +109,9 @@ export function AppShell() {
           onClick={() => setOpen(false)}
           className={({ isActive }) =>
             `flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] no-underline transition ${
-              isActive ? 'bg-brand/10 font-medium text-brand' : 'text-muted hover:bg-surface-2 hover:text-ink'
+              isActive
+                ? 'bg-brand/10 font-medium text-brand'
+                : 'text-muted hover:bg-surface-2 hover:text-ink'
             }`
           }
         >
@@ -120,6 +127,14 @@ export function AppShell() {
     <div className="min-h-screen bg-canvas text-ink">
       <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line bg-surface px-4 lg:px-6">
         <div className="flex items-center gap-3">
+          <Link
+            to="/admin/login"
+            className="rounded-lg p-2 text-brand no-underline hover:bg-brand/10"
+            aria-label="Super Admin sign in"
+            title="Super Admin sign in"
+          >
+            <ShieldCheck size={20} aria-hidden="true" />
+          </Link>
           <button
             type="button"
             className="rounded-lg p-2 text-muted hover:bg-surface-2 lg:hidden"
@@ -199,7 +214,9 @@ export function AppShell() {
                         onClick={() => setOpen(false)}
                         className={({ isActive }) =>
                           `flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] no-underline transition ${
-                            isActive ? 'bg-brand/10 font-medium text-brand' : 'text-muted hover:bg-surface-2 hover:text-ink'
+                            isActive
+                              ? 'bg-brand/10 font-medium text-brand'
+                              : 'text-muted hover:bg-surface-2 hover:text-ink'
                           }`
                         }
                       >
@@ -215,10 +232,40 @@ export function AppShell() {
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1 p-4 lg:p-8">
+        <main className="min-w-0 flex-1 p-4 pb-28 lg:p-8 lg:pb-28">
           <Outlet />
         </main>
       </div>
+
+      <nav
+        className="fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-4 rounded-2xl border border-line/80 bg-surface/95 p-1.5 shadow-[0_12px_35px_rgba(15,23,42,0.2)] backdrop-blur lg:inset-x-auto lg:right-6 lg:w-96"
+        aria-label="Quick navigation"
+      >
+        {[
+          { label: 'Home', path: '/', icon: House, end: true },
+          { label: 'Settings', path: '/settings', icon: Settings },
+          { label: 'Activity', path: '/activity', icon: Activity },
+          { label: 'Instructions', path: '/instructions', icon: BookOpen },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.end}
+              className={({ isActive }) =>
+                `group flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] font-medium no-underline transition-all duration-200 ${isActive ? 'bg-brand text-brand-strong shadow-sm' : 'text-muted hover:bg-surface-2 hover:text-ink'}`
+              }
+            >
+              <Icon
+                size={18}
+                className="transition-transform duration-200 group-hover:-translate-y-0.5"
+              />
+              <span>{item.label}</span>
+            </NavLink>
+          );
+        })}
+      </nav>
     </div>
   );
 }

@@ -23,8 +23,11 @@ served at `/docs` when the API is running.
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| POST | `/auth/login` | Public | Password login; returns `AUTHENTICATED` or `MFA_REQUIRED` |
+| POST | `/auth/login` | Public | Organisation password login; rejects platform staff/Super Admin accounts |
 | POST | `/auth/pin` | Public | Strong PIN login for Super Admins with TOTP enrolled |
+| POST | `/auth/admin/login` | Public | Platform admin single-secret login (password **or** PIN); no identifier is sent |
+| POST | `/auth/admin/credentials` | Bearer + step-up | Rotate the platform admin password and/or PIN; revokes existing sessions |
+| POST | `/auth/firebase` | Public | Server-verified Firebase ID token (`{ idToken }`); links only an existing, non-platform account |
 | POST | `/auth/mfa/verify` | Public | Complete an MFA challenge with TOTP or a recovery code |
 | POST | `/auth/refresh` | Public (cookie + origin check) | Rotate the refresh token and issue a new access token |
 | POST | `/auth/logout` | Bearer | Revoke the current session and clear the cookie |
@@ -51,7 +54,7 @@ served at `/docs` when the API is running.
 | GET | `/organisations/slug/:slug` | Public | Resolve a public organisation profile |
 | GET | `/organisations` | `platform.organisations.read` | List organisations with filters |
 | GET | `/organisations/:id` | `platform.organisations.read` | Detail with verification history and counts |
-| POST | `/organisations/:id/review` | `platform.verification.review` or `platform.organisations.manage` | Approve/reject/suspend/reactivate |
+| POST | `/organisations/:id/review` | `platform.verification.review` or `platform.organisations.manage` | Approve/reject/suspend/reactivate; records reviewer, reason, risk level and deterministic criteria; a reason is mandatory for high-risk approval |
 | GET | `/organisations/:id/document?key=` | `platform.verification.review` | Download a stored verification document |
 | GET | `/organisations/me/dashboard` | Tenant + `org.dashboard.read` | Canonical live tenant dashboard |
 | GET | `/organisations/me` | Tenant + `org.dashboard.read` | Backwards-compatible alias for `GET /organisations/me/dashboard` |
@@ -71,6 +74,13 @@ Verification document keys accept both `<prefix>/<uuid>` and the legacy `<prefix
 the narrow whitelist `REGISTRATION`, `ID_PROOF`, `ADDRESS_PROOF`, `ADDITIONAL` and `verification`;
 unknown prefixes, traversal, absolute/drive/UNC paths, null bytes, backslashes and nested keys are
 rejected.
+
+Verification decisions are decision-support only: a deterministic policy records evidence checks and
+a risk level on submission and again at review. A human reviewer always makes the decision. After an
+`APPROVE` or `REACTIVATE`, EMAIL/SMS/WHATSAPP notification rows are created and immediately dispatched
+through configured signed webhook, Resend and Twilio providers; provider, provider ID, attempts and
+errors are recorded on each row. Statistics in `auth-events` and `organisations` lists support
+`method`, `tenantId`, `from`/`to` (ISO date strings) and registration-number search respectively.
 
 ## Examinations (`/api/v1/examinations`)
 
@@ -141,8 +151,10 @@ All admin routes require a platform principal and the listed permission.
 | PATCH | `/admin/users/:id/role` | `platform.users.manage` | Change global role |
 | GET | `/admin/roles` | `platform.roles.read` | Seeded roles across tenants |
 | GET | `/admin/permissions` | `platform.roles.read` | Global permission catalogue |
-| GET | `/admin/auth-events` | `platform.auth_events.read` | Authentication event search |
+| GET | `/admin/auth-events` | `platform.auth_events.read` | Authentication event search (`method`, `tenantId`, `from`/`to` supported) |
 | GET | `/admin/audit-logs` | `platform.audit.read` | Audit trail search |
+| GET | `/admin/notifications` | `platform.monitoring.read` | Notification delivery records with provider telemetry |
+| POST | `/admin/notifications/drain` | `platform.configuration.manage` + step-up | Opt-in delivery of pending EMAIL/SMS/WHATSAPP rows |
 | POST | `/admin/super-admins/:id/rotate-pin` | `platform.security.manage` + step-up | Rotate a Super Admin PIN |
 
 ## Integrations and API gateway (`/api/v1/integrations`)

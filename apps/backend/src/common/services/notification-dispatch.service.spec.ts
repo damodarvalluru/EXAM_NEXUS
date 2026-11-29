@@ -26,12 +26,13 @@ function notification(overrides: Partial<DispatchableNotification> = {}): Dispat
   };
 }
 
-function buildService() {
+function buildService(overrides: Record<string, string> = {}) {
   const values: Record<string, string> = {
     'notifications.emailWebhookUrl': 'https://hooks.example.test/email',
     'notifications.smsWebhookUrl': 'https://hooks.example.test/sms',
     'notifications.fromAddress': 'noreply@example.test',
     'security.encryptionMasterKey': SECRET,
+    ...overrides,
   };
   const config = { get: jest.fn((key: string) => values[key]) } as unknown as ConfigService;
   const template = {
@@ -115,6 +116,29 @@ describe('NotificationDispatchService', () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'notification.dispatch_failed', outcome: 'FAILURE' }));
   });
 
+  it('records a FAILED delivery when no provider is configured', async () => {
+    const { service, http, tx, audit } = buildService({
+      'notifications.emailWebhookUrl': '',
+      'notifications.emailProvider': 'NONE',
+      'notifications.resendApiKey': '',
+    });
+
+    await expect(service.dispatch(notification())).resolves.toBe(false);
+
+    expect(http.request).not.toHaveBeenCalled();
+    expect(tx.notification.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'FAILED',
+        attempts: { increment: 1 },
+        lastError: expect.stringContaining('No delivery provider is configured'),
+      }),
+    }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'notification.dispatch_failed',
+      outcome: 'FAILURE',
+    }));
+  });
+
   it('drains only pending email/SMS rows when explicitly invoked', async () => {
     const { service, tx, audit } = buildService();
     (tx.notification.findMany as jest.Mock).mockResolvedValue([
@@ -126,9 +150,74 @@ describe('NotificationDispatchService', () => {
 
     expect(result).toEqual({ attempted: 2, sent: 2, failed: 0 });
     expect(tx.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { status: 'PENDING', channel: { in: ['EMAIL', 'SMS'] } },
+      where: { status: 'PENDING', channel: { in: ['EMAIL', 'SMS', 'WHATSAPP'] } },
       take: 20,
     }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'notification.drain', newValues: { attempted: 2, sent: 2, failed: 0 } }));
+  });
+
+  it('uses Resend when no email webhook is configured', async () => {
+    const { service, http, tx } = buildService({
+      'notifications.emailWebhookUrl': '',
+      'notifications.emailProvider': 'RESEND',
+      'notifications.resendApiKey': 'test-resend-key',
+      'notifications.resendFrom': 'onboarding@resend.dev',
+    });
+
+    const sent = await service.dispatch(notification({ templateKey: 'verification.approved.email' }));
+
+    expect(sent).toBe(true);
+    const request = (http.request as jest.Mock).mock.calls[0][0];
+    expect(request.url).toBe('https://api.resend.com/emails');
+    expect(request.headers.authorization).toBe('Bearer test-resend-key');
+    expect(JSON.parse(request.body)).toMatchObject({
+      from: 'onboarding@resend.dev',
+      to: ['ops@example.test'],
+    });
+    expect(tx.notification.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ provider: 'RESEND', attempts: { increment: 1 } }),
+    }));
+  });
+
+  it('delivers SMS through Twilio and records the Twilio SID', async () => {
+    const { service, http, tx } = buildService({
+      'notifications.smsWebhookUrl': '',
+      'notifications.twilioSid': 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+      'notifications.twilioAuthToken': 'test-token',
+      'notifications.twilioFrom': '+15550000001',
+    });
+    (http.request as jest.Mock).mockResolvedValueOnce({ ok: true, status: 201, body: JSON.stringify({ sid: 'SM123' }), latencyMs: 20 });
+
+    const sent = await service.dispatch(notification({ channel: 'SMS', subject: null }));
+
+    expect(sent).toBe(true);
+    const request = (http.request as jest.Mock).mock.calls[0][0];
+    expect(request.url).toContain('https://api.twilio.com/2010-04-01/Accounts/AC');
+    expect(request.body).toContain('To=ops%40example.test');
+    expect(tx.notification.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ provider: 'TWILIO', providerMessageId: 'SM123' }),
+    }));
+  });
+
+  it('uses the WhatsApp sender for WHATSAPP notifications', async () => {
+    const { service, http, tx } = buildService({
+      'notifications.smsWebhookUrl': '',
+      'notifications.twilioSid': 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+      'notifications.twilioAuthToken': 'test-token',
+      'notifications.twilioWhatsappFrom': 'whatsapp:+15550000002',
+    });
+
+    const sent = await service.dispatch(notification({
+      channel: 'WHATSAPP',
+      subject: null,
+      templateKey: 'verification.approved.whatsapp',
+    }));
+
+    expect(sent).toBe(true);
+    const request = (http.request as jest.Mock).mock.calls[0][0];
+    expect(request.body).toContain('From=whatsapp%3A%2B15550000002');
+    expect(tx.notification.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ provider: 'TWILIO' }),
+    }));
   });
 });

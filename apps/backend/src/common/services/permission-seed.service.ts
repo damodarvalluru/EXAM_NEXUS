@@ -1,6 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PERMISSION_CATALOGUE } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
+
+/** Keep individual upsert statements small enough for high-latency TiDB links. */
+export const PERMISSION_SEED_BATCH_SIZE = 20;
 
 /** Idempotently seeds the global permission catalogue. */
 @Injectable()
@@ -14,19 +19,25 @@ export class PermissionSeedService implements OnModuleInit {
   }
 
   async seed(): Promise<void> {
-    await this.prisma.withElevated(async (tx) => {
-      for (const permission of PERMISSION_CATALOGUE) {
-        await tx.permission.upsert({
-          where: { key: permission.key },
-          update: { description: permission.description, category: permission.category },
-          create: {
-            key: permission.key,
-            description: permission.description,
-            category: permission.category,
-          },
-        });
-      }
-    });
+    // Raw batched upserts run outside a transaction: a single 60s transaction
+    // over the whole catalogue expires on high-latency TiDB connections, while
+    // each idempotent INSERT ... ON DUPLICATE KEY UPDATE is self-contained.
+    for (let i = 0; i < PERMISSION_CATALOGUE.length; i += PERMISSION_SEED_BATCH_SIZE) {
+      const batch = PERMISSION_CATALOGUE.slice(i, i + PERMISSION_SEED_BATCH_SIZE);
+      const values = Prisma.join(
+        batch.map(
+          (permission) =>
+            Prisma.sql`(${randomUUID()}, ${permission.key}, ${permission.description}, ${permission.category})`,
+        ),
+      );
+      await this.prisma.$executeRaw`
+        INSERT INTO permissions (\`id\`, \`key\`, description, category)
+        VALUES ${values}
+        ON DUPLICATE KEY UPDATE
+          description = VALUES(description),
+          category = VALUES(category)
+      `;
+    }
     this.logger.log(`Permission catalogue ready (${PERMISSION_CATALOGUE.length} permissions)`);
   }
 }

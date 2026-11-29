@@ -40,10 +40,25 @@ function useFilters() {
   const [search, setSearch] = useState('');
   const [outcome, setOutcome] = useState('');
   const [action, setAction] = useState('');
-  return { page, setPage, search, setSearch, outcome, setOutcome, action, setAction };
+  const [method, setMethod] = useState('');
+  const [tenantId, setTenantId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  return {
+    page, setPage, search, setSearch, outcome, setOutcome, action, setAction,
+    method, setMethod, tenantId, setTenantId, from, setFrom, to, setTo,
+  };
 }
 
-function FilterBar({ filters, showAction = false }: { filters: ReturnType<typeof useFilters>; showAction?: boolean }) {
+function FilterBar({
+  filters,
+  showAction = false,
+  showAuth = false,
+}: {
+  filters: ReturnType<typeof useFilters>;
+  showAction?: boolean;
+  showAuth?: boolean;
+}) {
   return (
     <div className="mb-4 flex flex-wrap gap-3">
       <input
@@ -68,6 +83,44 @@ function FilterBar({ filters, showAction = false }: { filters: ReturnType<typeof
           onChange={(event) => { filters.setAction(event.target.value); filters.setPage(1); }}
         />
       )}
+      {showAuth && (
+        <>
+          <select
+            className="input max-w-xs"
+            value={filters.method}
+            onChange={(event) => { filters.setMethod(event.target.value); filters.setPage(1); }}
+          >
+            <option value="">All methods</option>
+            {['PASSWORD', 'PIN', 'TOTP', 'WEBAUTHN', 'GOOGLE', 'SSO_OIDC', 'SSO_SAML', 'API_KEY'].map((value) => (
+              <option key={value} value={value}>{value}</option>
+            ))}
+          </select>
+          <input
+            className="input max-w-xs"
+            placeholder="Tenant ID"
+            value={filters.tenantId}
+            onChange={(event) => { filters.setTenantId(event.target.value); filters.setPage(1); }}
+          />
+          <label className="text-xs text-muted">
+            From
+            <input
+              type="date"
+              className="input mt-1 block"
+              value={filters.from}
+              onChange={(event) => { filters.setFrom(event.target.value); filters.setPage(1); }}
+            />
+          </label>
+          <label className="text-xs text-muted">
+            To
+            <input
+              type="date"
+              className="input mt-1 block"
+              value={filters.to}
+              onChange={(event) => { filters.setTo(event.target.value); filters.setPage(1); }}
+            />
+          </label>
+        </>
+      )}
     </div>
   );
 }
@@ -75,11 +128,18 @@ function FilterBar({ filters, showAction = false }: { filters: ReturnType<typeof
 export function AdminAuthLogsPage() {
   const filters = useFilters();
   const query = useQuery({
-    queryKey: ['admin', 'auth-events', filters.page, filters.search, filters.outcome],
+    queryKey: [
+      'admin', 'auth-events', filters.page, filters.search, filters.outcome,
+      filters.method, filters.tenantId, filters.from, filters.to,
+    ],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ page: String(filters.page), pageSize: '20' });
       if (filters.search) params.set('search', filters.search);
       if (filters.outcome) params.set('outcome', filters.outcome);
+      if (filters.method) params.set('method', filters.method);
+      if (filters.tenantId) params.set('tenantId', filters.tenantId);
+      if (filters.from) params.set('from', `${filters.from}T00:00:00.000Z`);
+      if (filters.to) params.set('to', `${filters.to}T23:59:59.999Z`);
       return apiGet<Page<AuthEventRow>>(`/admin/auth-events?${params.toString()}`, { signal });
     },
   });
@@ -87,7 +147,7 @@ export function AdminAuthLogsPage() {
     <div className="space-y-5">
       <PageHeader title="Authentication logs" subtitle="Real sign-in, PIN, MFA and recovery events." />
       <Card>
-        <FilterBar filters={filters} />
+        <FilterBar filters={filters} showAuth />
         {query.isError ? (
           <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />
         ) : query.isLoading || !query.data ? (

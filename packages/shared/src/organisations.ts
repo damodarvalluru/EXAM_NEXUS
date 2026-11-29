@@ -18,10 +18,22 @@ export interface OrganisationView {
   createdAt: string;
 }
 
+export interface VerificationCriterion {
+  key: string;
+  passed: boolean;
+  detail: string;
+}
+
 export interface VerificationView {
   id: string;
   stage: string;
   status: string;
+  decision: string | null;
+  decisionSource: string | null;
+  reason: string | null;
+  riskLevel: string | null;
+  manualReviewRequired: boolean;
+  criteria: VerificationCriterion[];
   documentKeys: string[];
   notes: string | null;
   reviewerId: string | null;

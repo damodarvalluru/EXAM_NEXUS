@@ -296,6 +296,7 @@ describe('OrganisationsService reactivation', () => {
       userSession: { updateMany: jest.fn(async () => ({ count: 0 })) },
       user: {
         count: jest.fn(async () => 1),
+        findFirst: jest.fn(async () => ({ profile: { firstName: 'Test', lastName: 'Admin' } })),
         findMany: jest.fn(async () => reactivated),
         updateMany: jest.fn(async () => ({ count: 1 })),
       },
@@ -315,7 +316,7 @@ describe('OrganisationsService reactivation', () => {
       new LocalStorageAdapter('/unused'),
     );
 
-    await service.review(TENANT, { decision: 'REACTIVATE' }, principal, request);
+    await service.review(TENANT, { decision: 'REACTIVATE', reason: 'Verified registration evidence' }, principal, request);
 
     expect(tx.user.findMany).toHaveBeenCalledWith({
       where: { tenantId: TENANT, status: 'PENDING_VERIFICATION' },

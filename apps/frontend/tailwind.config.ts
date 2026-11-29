@@ -6,17 +6,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: 'var(--color-canvas)',
-        surface: 'var(--color-surface)',
-        'surface-2': 'var(--color-surface-2)',
-        line: 'var(--color-line)',
-        ink: 'var(--color-ink)',
-        muted: 'var(--color-muted)',
-        brand: 'var(--color-brand)',
-        'brand-strong': 'var(--color-brand-strong)',
-        success: 'var(--color-success)',
-        warning: 'var(--color-warning)',
-        danger: 'var(--color-danger)',
+        canvas: 'rgb(var(--color-canvas-rgb) / <alpha-value>)',
+        surface: 'rgb(var(--color-surface-rgb) / <alpha-value>)',
+        'surface-2': 'rgb(var(--color-surface-2-rgb) / <alpha-value>)',
+        line: 'rgb(var(--color-line-rgb) / <alpha-value>)',
+        ink: 'rgb(var(--color-ink-rgb) / <alpha-value>)',
+        muted: 'rgb(var(--color-muted-rgb) / <alpha-value>)',
+        brand: 'rgb(var(--color-brand-rgb) / <alpha-value>)',
+        'brand-strong': 'rgb(var(--color-brand-strong-rgb) / <alpha-value>)',
+        success: 'rgb(var(--color-success-rgb) / <alpha-value>)',
+        warning: 'rgb(var(--color-warning-rgb) / <alpha-value>)',
+        danger: 'rgb(var(--color-danger-rgb) / <alpha-value>)',
       },
       borderRadius: { xl: '14px', '2xl': '20px' },
       fontFamily: {

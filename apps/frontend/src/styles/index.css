@@ -14,6 +14,17 @@
   --color-success: #047857;
   --color-warning: #b45309;
   --color-danger: #b91c1c;
+  --color-canvas-rgb: 244 247 251;
+  --color-surface-rgb: 255 255 255;
+  --color-surface-2-rgb: 248 250 252;
+  --color-line-rgb: 226 232 240;
+  --color-ink-rgb: 15 23 42;
+  --color-muted-rgb: 100 116 139;
+  --color-brand-rgb: 30 64 175;
+  --color-brand-strong-rgb: 255 255 255;
+  --color-success-rgb: 4 120 87;
+  --color-warning-rgb: 180 83 9;
+  --color-danger-rgb: 185 28 28;
 }
 
 .dark {
@@ -28,6 +39,17 @@
   --color-success: #34d399;
   --color-warning: #fbbf24;
   --color-danger: #f87171;
+  --color-canvas-rgb: 10 17 32;
+  --color-surface-rgb: 16 27 45;
+  --color-surface-2-rgb: 20 34 56;
+  --color-line-rgb: 35 52 77;
+  --color-ink-rgb: 229 237 248;
+  --color-muted-rgb: 148 163 184;
+  --color-brand-rgb: 59 130 246;
+  --color-brand-strong-rgb: 6 16 33;
+  --color-success-rgb: 52 211 153;
+  --color-warning-rgb: 251 191 36;
+  --color-danger-rgb: 248 113 113;
 }
 
 html,
@@ -52,5 +74,74 @@ body {
 @layer components {
   .input {
     @apply w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-ink placeholder:text-muted;
+  }
+
+  .home-panel {
+    @apply rounded-3xl border border-line bg-surface p-6 shadow-[0_18px_45px_rgba(15,23,42,0.07)] sm:p-8;
+  }
+  .home-hero {
+    @apply relative border border-line bg-surface shadow-[0_18px_45px_rgba(15,23,42,0.09)];
+  }
+  .home-primary-action {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-brand-strong no-underline shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md;
+  }
+  .home-secondary-action {
+    @apply inline-flex items-center justify-center rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink no-underline transition duration-200 hover:-translate-y-0.5 hover:bg-surface-2;
+  }
+  .home-eyebrow {
+    @apply text-xs font-semibold uppercase tracking-[0.16em] text-brand;
+  }
+  .home-rank-card {
+    @apply flex items-center gap-3 rounded-2xl border border-line bg-surface-2 p-4 transition duration-200 hover:-translate-y-0.5 hover:shadow-sm;
+  }
+  .home-rank-card:hover {
+    border-color: color-mix(in srgb, var(--color-brand) 30%, var(--color-line));
+  }
+}
+
+.home-enter {
+  animation: home-enter 420ms ease-out both;
+}
+.home-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(1px);
+  opacity: 0.55;
+  animation: home-float 7s ease-in-out infinite;
+}
+.home-orb-one {
+  width: 16rem;
+  height: 16rem;
+  right: -5rem;
+  top: -5rem;
+  background: color-mix(in srgb, var(--color-brand) 22%, transparent);
+}
+.home-orb-two {
+  width: 10rem;
+  height: 10rem;
+  right: 18%;
+  bottom: -5rem;
+  background: color-mix(in srgb, var(--color-success) 17%, transparent);
+  animation-delay: -3s;
+}
+@keyframes home-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes home-float {
+  50% {
+    transform: translateY(12px) translateX(-8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-enter,
+  .home-orb {
+    animation: none;
   }
 }

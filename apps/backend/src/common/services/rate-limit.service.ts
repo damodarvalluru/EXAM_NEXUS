@@ -86,7 +86,12 @@ export class RateLimitService {
 
   /** `failures:login|pin:<ip>:<identifier>` and `failures:mfa|step-up:<userId>`. */
   private belongsToUser(key: string, userId: string, identities: Set<string>): boolean {
-    if (userId && (key === `failures:mfa:${userId}` || key === `failures:step-up:${userId}`)) {
+    if (
+      userId &&
+      (key === `failures:mfa:${userId}` ||
+        key === `failures:step-up:${userId}` ||
+        key === `failures:admin-credentials:${userId}`)
+    ) {
       return true;
     }
     const scoped = /^failures:(?:login|pin):.*:([^:]*)$/.exec(key);

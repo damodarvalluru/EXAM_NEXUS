@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useAuth } from './AuthProvider';
@@ -7,6 +7,8 @@ import { useAuth } from './AuthProvider';
 export function MfaPage() {
   const { challengeToken, verifyMfa, status } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from;
   const [code, setCode] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +37,12 @@ export function MfaPage() {
     setBusy(true);
     try {
       const result = await verifyMfa(code || undefined, recoveryCode || undefined);
-      setDestination(result.user.globalRole ? '/admin/overview' : '/org/dashboard');
+      const roleDestination = result.user.globalRole
+        ? '/admin/overview'
+        : result.user.tenantRoles.includes('CANDIDATE')
+          ? '/candidate/exams'
+          : '/org/dashboard';
+      setDestination(from ?? roleDestination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'MFA verification failed');
     } finally {

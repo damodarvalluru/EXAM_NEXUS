@@ -247,6 +247,7 @@ export class AdminService {
       const where: Prisma.AuthenticationEventWhereInput = {
         ...(query.outcome ? { outcome: query.outcome as Prisma.AuthenticationEventWhereInput['outcome'] } : {}),
         ...(query.method ? { method: query.method as Prisma.AuthenticationEventWhereInput['method'] } : {}),
+        ...(query.tenantId ? { tenantId: query.tenantId } : {}),
         ...(query.search ? { email: { contains: query.search } } : {}),
         ...(query.from || query.to
           ? {

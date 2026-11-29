@@ -11,9 +11,14 @@ import {
   ResetPasswordPage,
   VerifyEmailPage,
 } from './features/auth/AccountLinkPages';
+import { AdminLoginPage } from './features/auth/AdminLoginPage';
 import { LoginPage } from './features/auth/LoginPage';
 import { MfaPage } from './features/auth/MfaPage';
-import { AdminOrganisationDetailPage, AdminOrganisationsPage } from './features/admin/AdminOrganisationsPage';
+import { AdminCredentialsPage } from './features/admin/AdminCredentialsPage';
+import {
+  AdminOrganisationDetailPage,
+  AdminOrganisationsPage,
+} from './features/admin/AdminOrganisationsPage';
 import { AdminOverviewPage } from './features/admin/AdminOverviewPage';
 import { AdminRolesPage } from './features/admin/AdminRolesPage';
 import { AdminUsersPage } from './features/admin/AdminUsersPage';
@@ -50,12 +55,26 @@ import { AdvancedEvaluationPage } from './features/advanced/EvaluationPages';
 import { ResultApprovalPage } from './features/advanced/ResultApprovalPage';
 import { ProctoringPage } from './features/advanced/ProctoringPages';
 import { AdvancedReportsPage } from './features/advanced/ReportsPage';
-import { CertificateVerificationPage, CertificatesPage } from './features/advanced/CertificatePages';
+import {
+  CertificateVerificationPage,
+  CertificatesPage,
+} from './features/advanced/CertificatePages';
 import { ModulePlaceholderPage } from './features/platform/ModulePlaceholderPage';
 import { NotFoundPage } from './features/platform/NotFoundPage';
-import { PlatformPage } from './features/platform/PlatformPage';
+import {
+  ActivityPage,
+  HomePage,
+  InstructionsPage,
+  SettingsPage,
+} from './features/platform/HomePages';
 
-function Protected({ permission, children }: { permission?: string | string[]; children: ReactNode }) {
+function Protected({
+  permission,
+  children,
+}: {
+  permission?: string | string[];
+  children: ReactNode;
+}) {
   return (
     <ProtectedRoute>
       {permission ? <PermissionGate permission={permission}>{children}</PermissionGate> : children}
@@ -76,8 +95,12 @@ function RoutesContent() {
   return (
     <Routes>
       <Route element={<AppShell />}>
-        <Route index element={<PlatformPage />} />
+        <Route index element={<HomePage />} />
+        <Route path="settings" element={<SettingsPage />} />
+        <Route path="activity" element={<ActivityPage />} />
+        <Route path="instructions" element={<InstructionsPage />} />
         <Route path="login" element={<LoginPage />} />
+        <Route path="admin/login" element={<AdminLoginPage />} />
         <Route path="mfa" element={<MfaPage />} />
         <Route path="register" element={<OrganisationRegistrationPage />} />
         <Route path="verify-email" element={<VerifyEmailPage />} />
@@ -86,11 +109,20 @@ function RoutesContent() {
         <Route path="password/reset" element={<ResetPasswordPage />} />
         <Route path="logout" element={<LogoutPage />} />
 
+        <Route path="admin" element={<Navigate to="/admin/overview" replace />} />
         <Route
           path="admin/overview"
           element={
             <Protected permission={PERMISSIONS.PLATFORM_ORGANISATIONS_READ}>
               <AdminOverviewPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/credentials"
+          element={
+            <Protected permission="*">
+              <AdminCredentialsPage />
             </Protected>
           }
         />
@@ -105,7 +137,12 @@ function RoutesContent() {
         <Route
           path="admin/organisations/:id"
           element={
-            <Protected permission={[PERMISSIONS.PLATFORM_VERIFICATION_REVIEW, PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE]}>
+            <Protected
+              permission={[
+                PERMISSIONS.PLATFORM_VERIFICATION_REVIEW,
+                PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE,
+              ]}
+            >
               <AdminOrganisationDetailPage />
             </Protected>
           }
@@ -150,18 +187,102 @@ function RoutesContent() {
             </Protected>
           }
         />
-        <Route path="admin/reports" element={<Protected permission={PERMISSIONS.PLATFORM_REPORTS_READ}><AdminAnalyticsPage /></Protected>} />
-        <Route path="admin/security" element={<Protected permission={PERMISSIONS.PLATFORM_SECURITY_READ}><AdminSecurityCentrePage /></Protected>} />
-        <Route path="admin/incidents" element={<Protected permission={PERMISSIONS.PLATFORM_SECURITY_READ}><AdminSecurityCentrePage /></Protected>} />
-        <Route path="admin/health" element={<Protected permission={PERMISSIONS.PLATFORM_MONITORING_READ}><AdminSystemHealthPage /></Protected>} />
-        <Route path="admin/notifications" element={<Protected permission={PERMISSIONS.PLATFORM_MONITORING_READ}><AdminNotificationsPage /></Protected>} />
-        <Route path="admin/subscriptions" element={<Protected permission={PERMISSIONS.PLATFORM_ORGANISATIONS_READ}><AdminSubscriptionsPage /></Protected>} />
-        <Route path="admin/support" element={<Protected permission={PERMISSIONS.PLATFORM_SUPPORT_MANAGE}><AdminSupportPage /></Protected>} />
-        <Route path="admin/configuration" element={<Protected permission={PERMISSIONS.PLATFORM_CONFIGURATION_MANAGE}><AdminConfigurationPage /></Protected>} />
-        <Route path="admin/live-attempts" element={<Protected permission={PERMISSIONS.PLATFORM_MONITORING_READ}><AdminLiveAttemptsPage /></Protected>} />
-        <Route path="org/integrations" element={<Protected permission={PERMISSIONS.ORG_INTEGRATIONS_READ}><IntegrationsPage /></Protected>} />
-        <Route path="org/api-management" element={<Protected permission={PERMISSIONS.ORG_API_MANAGE}><ApiManagementPage /></Protected>} />
-        <Route path="admin/integration-monitoring" element={<Protected permission={PERMISSIONS.PLATFORM_INTEGRATIONS_READ}><IntegrationMonitoringPage /></Protected>} />
+        <Route
+          path="admin/reports"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_REPORTS_READ}>
+              <AdminAnalyticsPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/security"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_SECURITY_READ}>
+              <AdminSecurityCentrePage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/incidents"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_SECURITY_READ}>
+              <AdminSecurityCentrePage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/health"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_MONITORING_READ}>
+              <AdminSystemHealthPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/notifications"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_MONITORING_READ}>
+              <AdminNotificationsPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/subscriptions"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_ORGANISATIONS_READ}>
+              <AdminSubscriptionsPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/support"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_SUPPORT_MANAGE}>
+              <AdminSupportPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/configuration"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_CONFIGURATION_MANAGE}>
+              <AdminConfigurationPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/live-attempts"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_MONITORING_READ}>
+              <AdminLiveAttemptsPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="org/integrations"
+          element={
+            <Protected permission={PERMISSIONS.ORG_INTEGRATIONS_READ}>
+              <IntegrationsPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="org/api-management"
+          element={
+            <Protected permission={PERMISSIONS.ORG_API_MANAGE}>
+              <ApiManagementPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="admin/integration-monitoring"
+          element={
+            <Protected permission={PERMISSIONS.PLATFORM_INTEGRATIONS_READ}>
+              <IntegrationMonitoringPage />
+            </Protected>
+          }
+        />
 
         <Route
           path="org/dashboard"
@@ -239,7 +360,9 @@ function RoutesContent() {
         <Route
           path="org/evaluation/advanced"
           element={
-            <Protected permission={[PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE]}>
+            <Protected
+              permission={[PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE]}
+            >
               <AdvancedEvaluationPage />
             </Protected>
           }
@@ -247,7 +370,9 @@ function RoutesContent() {
         <Route
           path="org/evaluation/advanced/:attemptId"
           element={
-            <Protected permission={[PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE]}>
+            <Protected
+              permission={[PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE]}
+            >
               <AdvancedEvaluationPage />
             </Protected>
           }

@@ -1,12 +1,28 @@
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppShell } from './app/AppShell';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { NAV_ITEMS, TENANT_NAV_ITEMS } from './config/navigation';
 import { AuthProvider } from './features/auth/AuthProvider';
+import { AdminLoginPage } from './features/auth/AdminLoginPage';
 import { LoginPage } from './features/auth/LoginPage';
 
+vi.mock('./lib/api-client', () => ({
+  apiGet: vi.fn(() => Promise.reject(new Error('Not authenticated'))),
+  apiPost: vi.fn(),
+  publicPost: vi.fn(),
+  getAccessToken: vi.fn(() => null),
+  setAccessToken: vi.fn(),
+  subscribeAccessToken: vi.fn(() => () => undefined),
+}));
+
 describe('Phase 2 and 3 screens', () => {
-  it('renders real password and PIN sign-in modes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('keeps organisation sign-in separate from Super Admin authentication', () => {
     render(
       <MemoryRouter>
         <AuthProvider>
@@ -15,8 +31,67 @@ describe('Phase 2 and 3 screens', () => {
       </MemoryRouter>,
     );
     expect(screen.getByLabelText(/Email or username/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Super Admin PIN/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Sign in$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Continue with Google/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Super Admin PIN/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/PIN/i)).not.toBeInTheDocument();
+  });
+
+  it('renders distinct password and PIN methods in the Super Admin portal', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AdminLoginPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    const passwordTab = screen.getByRole('tab', { name: 'Password' });
+    const pinTab = screen.getByRole('tab', { name: 'PIN' });
+    expect(passwordTab).toHaveAttribute('aria-selected', 'true');
+    expect(pinTab).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByLabelText('Super Admin password')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Super Admin PIN')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Sign in$/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email or username/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Google/i })).not.toBeInTheDocument();
+    expect(container.querySelector('svg')).toBeTruthy();
+
+    fireEvent.click(pinTab);
+    expect(pinTab).toHaveAttribute('aria-selected', 'true');
+    expect(passwordTab).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByLabelText('Super Admin PIN')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Super Admin password')).not.toBeInTheDocument();
+    expect(screen.getByText(/same Super Admin permissions/i)).toBeInTheDocument();
+  });
+
+  it('puts the Super Admin sign-in icon at the far left of the shell', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AppShell />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    const headerStart = container.querySelector('header')?.firstElementChild;
+    expect(headerStart?.querySelector('a[aria-label="Super Admin sign in"]')).toBeTruthy();
+  });
+
+  it('redirects unauthenticated admin routes to the admin login screen', async () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/overview']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/login" element={<p>Admin login screen</p>} />
+            <Route
+              path="/admin/overview"
+              element={<ProtectedRoute><p>Admin overview</p></ProtectedRoute>}
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Admin login screen')).toBeInTheDocument();
+    expect(screen.queryByText('Admin overview')).not.toBeInTheDocument();
   });
 
   it('routes Phase 5 and 6 modules to real working screens', () => {

@@ -1,0 +1,98 @@
+import { useState, type FormEvent } from 'react';
+import { KeyRound, ShieldCheck } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
+import { PageHeader } from '../../components/ui/DataState';
+import { useAuth } from '../auth/AuthProvider';
+
+export function AdminCredentialsPage() {
+  const { changeAdminCredentials } = useAuth();
+  const navigate = useNavigate();
+  const [currentSecret, setCurrentSecret] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const passwordValid = !newPassword || newPassword.length >= 12;
+  const pinValid = !newPin || newPin.length >= 6;
+  const canSubmit = Boolean(currentSecret && (newPassword || newPin)) && passwordValid && pinValid && !busy;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await changeAdminCredentials({
+        currentSecret,
+        ...(newPassword ? { newPassword } : {}),
+        ...(newPin ? { newPin } : {}),
+      });
+      navigate('/admin/login', { replace: true });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Credential change failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Super Admin credentials"
+        subtitle="Rotate the platform password and PIN. All existing sessions are revoked on success."
+      />
+      <Card title="Change credentials" subtitle="Verify with your current password or PIN">
+        <div className="mb-5 flex items-start gap-2 rounded-lg border border-brand/30 bg-brand/10 p-3 text-xs text-brand">
+          <ShieldCheck size={16} className="mt-0.5 shrink-0" />
+          <p>New values are hashed by the backend with Argon2id. Leave a field blank to keep that credential unchanged.</p>
+        </div>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <div>
+            <label htmlFor="current-secret" className="mb-1 block text-xs font-medium">Current password or PIN</label>
+            <input
+              id="current-secret"
+              type="password"
+              className="input"
+              value={currentSecret}
+              onChange={(event) => setCurrentSecret(event.target.value)}
+              autoComplete="current-password"
+              minLength={1}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-password" className="mb-1 block text-xs font-medium">New password (12+ characters)</label>
+            <input
+              id="new-password"
+              type="password"
+              className="input"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              autoComplete="new-password"
+              minLength={12}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-pin" className="mb-1 block text-xs font-medium">New PIN (6+ characters)</label>
+            <input
+              id="new-pin"
+              type="password"
+              className="input"
+              value={newPin}
+              onChange={(event) => setNewPin(event.target.value)}
+              autoComplete="off"
+              minLength={6}
+            />
+          </div>
+          {error && <p className="text-xs text-danger">{error}</p>}
+          <Button type="submit" className="w-full" disabled={!canSubmit}>
+            <KeyRound size={15} className="mr-2" />
+            {busy ? 'Updating…' : 'Update credentials'}
+          </Button>
+        </form>
+      </Card>
+    </div>
+  );
+}

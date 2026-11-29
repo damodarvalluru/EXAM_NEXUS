@@ -406,7 +406,10 @@ export class PlatformAdminService {
       return {
         items: rows.map((row) => ({
           id: row.id, tenantId: row.tenantId, channel: row.channel, templateKey: row.templateKey,
-          recipient: row.recipient, subject: row.subject, status: row.status,
+          recipient: row.recipient, subject: row.subject, body: row.body, status: row.status,
+          provider: row.provider, providerMessageId: row.providerMessageId,
+          providerResponse: row.providerResponse, attempts: row.attempts,
+          lastAttemptAt: iso(row.lastAttemptAt), lastError: row.lastError,
           sentAt: iso(row.sentAt), readAt: iso(row.readAt), createdAt: row.createdAt.toISOString(),
         })),
         total, page: query.page, pageSize: query.pageSize,

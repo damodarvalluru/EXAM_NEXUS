@@ -1,10 +1,40 @@
-export default () => ({
-  app: {
-    environment: process.env.NODE_ENV ?? 'development',
-    port: Number.parseInt(process.env.API_PORT ?? '3000', 10),
-    corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
-    cookieDomain: process.env.COOKIE_DOMAIN ?? 'localhost',
-  },
+export default () => {
+  const environment = process.env.NODE_ENV ?? 'development';
+  const corsOrigins = (process.env.CORS_ORIGINS ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  // Vite can fall back to 5174 when 5173 is occupied. Keep that development
+  // port usable without widening the production allow-list.
+  if (environment !== 'production' && !corsOrigins.includes('http://localhost:5174')) {
+    corsOrigins.push('http://localhost:5174');
+  }
+
+  const configuredAllowlist = (process.env.INTEGRATION_OUTBOUND_ALLOWLIST ?? '')
+    .split(',')
+    .map((host) => host.trim().toLowerCase().replace(/^\./, ''))
+    .filter(Boolean);
+  const firebaseProjectId =
+    process.env.FIREBASE_PROJECT_ID ?? process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? '';
+  const resendApiKey = process.env.RESEND_API_KEY ?? '';
+  const twilioConfigured = Boolean(
+    process.env.TWILIO_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE,
+  );
+  // Provider hosts are permitted only when their credentials are present. The
+  // rest of the integration gateway remains pinned to the configured allow-list.
+  const outboundAllowlist = [...configuredAllowlist];
+  if (firebaseProjectId) outboundAllowlist.push('www.googleapis.com');
+  if (resendApiKey) outboundAllowlist.push('api.resend.com');
+  if (twilioConfigured) outboundAllowlist.push('api.twilio.com');
+
+  return {
+    app: {
+      environment,
+      port: Number.parseInt(process.env.API_PORT ?? '3000', 10),
+      corsOrigin: corsOrigins[0] ?? 'http://localhost:5173',
+      corsOrigins,
+      cookieDomain: process.env.COOKIE_DOMAIN ?? 'localhost',
+    },
   database: {
     url: process.env.DATABASE_URL ?? '',
     directUrl: process.env.DIRECT_URL ?? '',
@@ -30,7 +60,8 @@ export default () => ({
   integrations: {
     // Comma-separated HTTPS hostnames (optionally with leading dot for subdomains).
     // Empty means any public host is permitted; production deployments should pin it.
-    outboundAllowlist: process.env.INTEGRATION_OUTBOUND_ALLOWLIST ?? '',
+    // Configured provider hosts are added above only when credentials exist.
+    outboundAllowlist: [...new Set(outboundAllowlist)].join(','),
     webhookToleranceSeconds: Math.max(
       1,
       Number.parseInt(process.env.WEBHOOK_TOLERANCE_SECONDS ?? '300', 10) || 300,
@@ -58,10 +89,26 @@ export default () => ({
     onCallAlias: process.env.ALERT_ONCALL_ALIAS ?? 'platform-oncall',
     slaMinutes: Math.max(1, Number.parseInt(process.env.ALERT_SLA_MINUTES ?? '60', 10) || 60),
   },
+  firebase: {
+    // Browser keys are safe to expose; all tokens are verified server-side.
+    projectId: firebaseProjectId,
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? '',
+    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? '',
+    appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? '',
+  },
   notifications: {
     emailWebhookUrl: process.env.NOTIFICATION_EMAIL_WEBHOOK_URL ?? '',
     smsWebhookUrl: process.env.NOTIFICATION_SMS_WEBHOOK_URL ?? '',
     fromAddress: process.env.NOTIFICATION_FROM_ADDRESS ?? 'noreply@examnexus.local',
+    emailProvider: process.env.NOTIFICATION_EMAIL_PROVIDER ?? (resendApiKey ? 'RESEND' : 'NONE'),
+    resendApiKey,
+    resendFrom: process.env.RESEND_FROM ?? process.env.NOTIFICATION_FROM_ADDRESS ?? 'onboarding@resend.dev',
+    twilioSid: process.env.TWILIO_SID ?? '',
+    twilioAuthToken: process.env.TWILIO_AUTH_TOKEN ?? '',
+    twilioFrom: process.env.TWILIO_PHONE ?? '',
+    twilioWhatsappFrom: process.env.TWILIO_WHATSAPP_FROM ?? '',
+    contactEmail: process.env.CONTACT_NOTIFY_EMAIL ?? '',
+    contactWhatsapp: process.env.CONTACT_NOTIFY_WHATSAPP ?? '',
   },
   billing: {
     providerBaseUrl: process.env.BILLING_PROVIDER_BASE_URL ?? '',
@@ -69,4 +116,5 @@ export default () => ({
     keySecret: process.env.BILLING_PROVIDER_KEY_SECRET ?? '',
     webhookSecret: process.env.BILLING_WEBHOOK_SECRET ?? '',
   },
-});
+  };
+};

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PERMISSIONS } from '@examnexus/shared';
 import type {
@@ -26,6 +26,15 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Request failed';
 }
 
+function Detail({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-0.5 break-words">{value}</dd>
+    </div>
+  );
+}
+
 function usePaged<T>(key: string, path: string) {
   const [page, setPage] = useState(1);
   const query = useQuery({
@@ -37,16 +46,26 @@ function usePaged<T>(key: string, path: string) {
 
 export function AdminAnalyticsPage() {
   const [range, setRange] = useState<'7d' | '30d' | '90d'>('30d');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ['admin', 'analytics', range],
     queryFn: ({ signal }) => apiGet<AnalyticsReportView>(`/admin/analytics?range=${range}`, { signal }),
   });
   const download = async () => {
-    const blob = await apiDownload(`/admin/analytics/export?kind=attempts&range=${range}`);
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url; anchor.download = `examnexus-attempts-${range}.csv`; anchor.click();
-    URL.revokeObjectURL(url);
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      const blob = await apiDownload(`/admin/analytics/export?kind=attempts&range=${range}`);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = `examnexus-attempts-${range}.csv`; anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setExportError(messageOf(cause));
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   if (query.isError) return <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />;
@@ -57,9 +76,12 @@ export function AdminAnalyticsPage() {
           <select className="rounded-lg border border-line bg-surface px-3 py-2 text-sm" value={range} onChange={(event) => setRange(event.target.value as typeof range)}>
             <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="90d">Last 90 days</option>
           </select>
-          <Button variant="secondary" onClick={() => void download()}>Export CSV</Button>
+          <Button variant="secondary" disabled={exportBusy} onClick={() => void download()}>
+            {exportBusy ? 'Exporting…' : 'Export CSV'}
+          </Button>
         </div>
       } />
+      {exportError && <p className="text-sm text-danger">{exportError}</p>}
       {query.isLoading || !query.data ? <LoadingRows count={8} /> : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -96,10 +118,13 @@ export function AdminSecurityCentrePage() {
   // read-only users must not be offered the matching controls.
   const canManageSecurity = hasPermission(user?.permissions ?? [], PERMISSIONS.PLATFORM_SECURITY_MANAGE);
   const [error, setError] = useState<string | null>(null);
+  const [investigatingId, setInvestigatingId] = useState<string | null>(null);
   const updateAlert = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => apiPatch(`/admin/security/alerts/${id}`, { status }),
-    onSuccess: () => { setError(null); void queryClient.invalidateQueries({ queryKey: ['security-alerts'] }); },
+    onMutate: ({ id }) => { setError(null); setInvestigatingId(id); },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['security-alerts'] }); },
     onError: (err) => setError(messageOf(err)),
+    onSettled: () => setInvestigatingId(null),
   });
   if (alerts.isError) return <ErrorBanner error={alerts.error} onRetry={() => void alerts.refetch()} />;
   if (incidents.isError) return <ErrorBanner error={incidents.error} onRetry={() => void incidents.refetch()} />;
@@ -115,7 +140,15 @@ export function AdminSecurityCentrePage() {
                 <div><p className="font-medium">{alert.title}</p><p className="text-xs text-muted">{alert.category} · {alert.organisation ?? 'Platform'} · {alert.createdAt.slice(0, 10)}</p></div>
                 <div className="flex items-center gap-2">
                   <Badge tone={statusTone(alert.status)}>{alert.status}</Badge>
-                  {alert.status === 'OPEN' && canManageSecurity && <Button variant="secondary" disabled={updateAlert.isPending} onClick={() => updateAlert.mutate({ id: alert.id, status: 'INVESTIGATING' })}>Investigate</Button>}
+                  {alert.status === 'OPEN' && canManageSecurity && (
+                    <Button
+                      variant="secondary"
+                      disabled={investigatingId === alert.id}
+                      onClick={() => updateAlert.mutate({ id: alert.id, status: 'INVESTIGATING' })}
+                    >
+                      {investigatingId === alert.id ? 'Investigating…' : 'Investigate'}
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}
@@ -182,17 +215,60 @@ export function AdminSystemHealthPage() {
 
 export function AdminNotificationsPage() {
   const notifications = usePaged<NotificationView>('notifications', '/admin/notifications');
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  const canDrain = hasPermission(user?.permissions ?? [], PERMISSIONS.PLATFORM_CONFIGURATION_MANAGE);
+  const drain = useMutation({
+    mutationFn: () => apiPost<{ attempted: number; sent: number; failed: number }>('/admin/notifications/drain', { limit: 20 }),
+    onSuccess: async () => {
+      setError(null);
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
+    onError: (err) => setError(messageOf(err)),
+  });
   if (notifications.isError) return <ErrorBanner error={notifications.error} onRetry={() => void notifications.refetch()} />;
   return (
     <div className="space-y-6">
-      <PageHeader title="Notifications" subtitle="Delivery records from the platform notification system." />
+      <PageHeader
+        title="Notifications"
+        subtitle="Provider-backed email, SMS and WhatsApp delivery records."
+        action={canDrain ? (
+          <Button variant="secondary" disabled={drain.isPending} onClick={() => drain.mutate()}>
+            {drain.isPending ? 'Delivering…' : 'Drain pending'}
+          </Button>
+        ) : undefined}
+      />
+      {error && <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-sm text-danger">{error}</p>}
       <Card title="Notification log">
         {notifications.isLoading ? <LoadingRows count={6} /> : !notifications.data?.items.length ? <EmptyState message="No notifications recorded." /> : (
           <div className="space-y-2">
             {notifications.data.items.map((item) => (
-              <div key={item.id} className="flex items-center justify-between rounded border border-line p-2 text-sm">
-                <span>{item.subject ?? item.templateKey ?? item.channel}</span><Badge tone={statusTone(item.status)}>{item.status}</Badge>
-              </div>
+              <details key={item.id} className="rounded border border-line p-3 text-sm">
+                <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">{item.subject ?? item.templateKey ?? item.channel}</span>
+                  <span className="flex items-center gap-2 text-xs text-muted">
+                    <span>{item.channel}</span>
+                    <Badge tone={statusTone(item.status)}>{item.status}</Badge>
+                  </span>
+                </summary>
+                <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <Detail label="Recipient" value={item.recipient} />
+                  <Detail label="Template" value={item.templateKey ?? '—'} />
+                  <Detail label="Provider" value={item.provider ?? 'Not configured'} />
+                  <Detail label="Provider ID" value={item.providerMessageId ?? '—'} />
+                  <Detail label="Attempts" value={String(item.attempts)} />
+                  <Detail label="Last attempt" value={item.lastAttemptAt ? new Date(item.lastAttemptAt).toLocaleString() : '—'} />
+                  <Detail label="Created" value={new Date(item.createdAt).toLocaleString()} />
+                  <Detail label="Sent" value={item.sentAt ? new Date(item.sentAt).toLocaleString() : '—'} />
+                </dl>
+                {item.lastError && <p className="mt-2 text-xs text-danger">{item.lastError}</p>}
+                {item.providerResponse != null && (
+                  <pre className="mt-2 overflow-x-auto rounded bg-surface-2 p-2 text-xs text-muted">
+                    {JSON.stringify(item.providerResponse)}
+                  </pre>
+                )}
+              </details>
             ))}
           </div>
         )}

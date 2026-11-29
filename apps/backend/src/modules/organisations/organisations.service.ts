@@ -22,12 +22,14 @@ import {
   type RegisterOrganisationResult,
   type ReviewDecision,
   type RoleView,
+  type VerificationCriterion,
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../../database/redis.service';
 import { CryptoService } from '../../common/crypto/crypto.service';
 import { AuditService } from '../../common/services/audit.service';
 import { RateLimitService } from '../../common/services/rate-limit.service';
+import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
 import { getStorageAdapter } from '../../common/storage/storage.factory';
 import { STORAGE_ADAPTER, type StorageAdapter } from '../../common/storage/storage.types';
 import { AuthService } from '../auth/auth.service';
@@ -48,6 +50,7 @@ import type {
   VerificationDocumentType,
 } from './dto/organisation.dto';
 import { VERIFICATION_DOCUMENT_TYPES } from './dto/organisation.dto';
+import { assessOrganisationVerification } from './verification-policy';
 
 const STATUS_BY_DECISION: Record<ReviewDecision, string> = {
   APPROVE: 'APPROVED',
@@ -61,6 +64,44 @@ const STATUS_BY_DECISION: Record<ReviewDecision, string> = {
 function readDocumentKeys(value: Prisma.JsonValue | null | undefined): string[] {
   return Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [];
 }
+
+function readCriteria(value: Prisma.JsonValue | null | undefined): VerificationCriterion[] {
+  if (!Array.isArray(value)) return [];
+  const criteria: VerificationCriterion[] = [];
+  for (const item of value) {
+    const record = item as Record<string, unknown>;
+    if (typeof record.key === 'string' && typeof record.passed === 'boolean') {
+      criteria.push({
+        key: record.key,
+        passed: record.passed,
+        detail: typeof record.detail === 'string' ? record.detail : '',
+      });
+    }
+  }
+  return criteria;
+}
+
+/** Providers require E.164 numbers; anything else is skipped rather than guessed. */
+function e164(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? '';
+  if (/^\+[1-9]\d{7,14}$/.test(trimmed)) return trimmed;
+  const digits = trimmed.replace(/[^\d]/g, '');
+  return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
+}
+
+const VERIFICATION_TEMPLATE_KEYS = {
+  submitted: 'verification.submitted.email',
+  approved: {
+    EMAIL: 'verification.approved.email',
+    SMS: 'verification.approved.sms',
+    WHATSAPP: 'verification.approved.whatsapp',
+  },
+  reactivated: {
+    EMAIL: 'verification.reactivated.email',
+    SMS: 'verification.reactivated.sms',
+    WHATSAPP: 'verification.reactivated.whatsapp',
+  },
+} as const;
 
 /** Tenant roles must never be able to carry platform-wide permissions. */
 function assertTenantPermissionKeys(keys: readonly string[]): void {
@@ -84,15 +125,17 @@ function assertVerificationDocumentType(documentType: string): void {
 }
 
 function isSafeFileName(value: string): boolean {
-  return Boolean(value)
-    && value !== '.'
-    && value !== '..'
-    && !value.includes('/')
-    && !value.includes('\\')
-    && !value.includes('..')
-    && !value.includes('\0')
-    && !/^[A-Za-z]:/.test(value)
-    && basename(value) === value;
+  return (
+    Boolean(value) &&
+    value !== '.' &&
+    value !== '..' &&
+    !value.includes('/') &&
+    !value.includes('\\') &&
+    !value.includes('..') &&
+    !value.includes('\0') &&
+    !/^[A-Za-z]:/.test(value) &&
+    basename(value) === value
+  );
 }
 
 /** Object keys are single path segments: separators and traversal are never accepted. */
@@ -131,7 +174,8 @@ function legacyDocumentKey(objectKey: string): ResolvedDocumentKey | null {
   if (separator <= 0 || separator !== objectKey.lastIndexOf('/')) return null;
   const prefix = objectKey.slice(0, separator);
   const tail = objectKey.slice(separator + 1);
-  if (!LEGACY_DOCUMENT_PREFIXES.includes(prefix as (typeof LEGACY_DOCUMENT_PREFIXES)[number])) return null;
+  if (!LEGACY_DOCUMENT_PREFIXES.includes(prefix as (typeof LEGACY_DOCUMENT_PREFIXES)[number]))
+    return null;
   if (!isSafeFileName(tail) || !isSafeFileName(prefix)) return null;
   return { fileName: `${prefix}_${tail}`, downloadName: tail };
 }
@@ -158,7 +202,32 @@ export class OrganisationsService {
     // Optional for legacy unit-test constructors; DI supplies the configured
     // local/S3 adapter in the application and health check paths.
     @Inject(STORAGE_ADAPTER) @Optional() private readonly storageAdapter?: StorageAdapter,
+    // Optional in focused tests; production DI supplies the shared dispatcher.
+    @Optional() private readonly notifications?: NotificationDispatchService,
   ) {}
+
+  /** Public aggregate used by the landing page. No contact or tenant data is exposed. */
+  async topExamProviders(): Promise<Array<{ id: string; name: string; examsConducted: number }>> {
+    return this.prisma.withElevated(async (tx) => {
+      const organisations = await tx.organisation.findMany({
+        where: { status: 'APPROVED', deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          _count: { select: { examinations: { where: { status: 'COMPLETED' } } } },
+        },
+      });
+      return organisations
+        .map((organisation) => ({
+          id: organisation.id,
+          name: organisation.name,
+          examsConducted: organisation._count.examinations,
+        }))
+        .filter((organisation) => organisation.examsConducted > 0)
+        .sort((a, b) => b.examsConducted - a.examsConducted || a.name.localeCompare(b.name))
+        .slice(0, 6);
+    });
+  }
 
   private get storage(): StorageAdapter {
     return this.storageAdapter ?? getStorageAdapter(this.config);
@@ -193,6 +262,17 @@ export class OrganisationsService {
       });
     }
 
+    const assessment = assessOrganisationVerification({
+      name: dto.name,
+      officialEmail,
+      registrationNumber: dto.registrationNumber ?? null,
+      contactPhone: dto.contactPhone ?? null,
+      website: dto.website ?? null,
+      // Client-supplied keys are not proof of an upload. Only object keys
+      // returned by storeRegistrationDocuments() count as evidence.
+      documentKeys: [],
+      adminName: `${dto.admin.firstName} ${dto.admin.lastName}`.trim(),
+    });
     const passwordHash = await this.crypto.hashSecret(dto.admin.password);
     const organisation = await this.prisma.withElevated(async (tx) => {
       const created = await tx.organisation.create({
@@ -204,7 +284,7 @@ export class OrganisationsService {
           registrationNumber: dto.registrationNumber,
           website: dto.website,
           address: (dto.address as Prisma.InputJsonValue) ?? undefined,
-          status: 'SUBMITTED',
+          status: assessment.manualReviewRequired ? 'UNDER_REVIEW' : 'SUBMITTED',
           verificationSubmittedAt: new Date(),
         },
       });
@@ -225,14 +305,24 @@ export class OrganisationsService {
         },
       });
       await tx.organisationMembership.create({
-        data: { tenantId: created.id, userId: admin.id, isPrimary: true, status: 'ACTIVE', joinedAt: new Date() },
+        data: {
+          tenantId: created.id,
+          userId: admin.id,
+          isPrimary: true,
+          status: 'ACTIVE',
+          joinedAt: new Date(),
+        },
       });
       await tx.organisationVerification.create({
         data: {
           tenantId: created.id,
           stage: 'INITIAL',
           status: 'PENDING',
-          documentKeys: dto.documentKeys ?? [],
+          decisionSource: 'DETERMINISTIC_SUPPORT',
+          riskLevel: assessment.riskLevel,
+          manualReviewRequired: assessment.manualReviewRequired,
+          criteria: assessment.criteria as unknown as Prisma.InputJsonValue,
+          documentKeys: [],
           notes: 'Submitted through the public onboarding form',
         },
       });
@@ -247,15 +337,18 @@ export class OrganisationsService {
       const roleIds = await this.seedRoles(tx, created.id, admin.id);
       const adminRoleId = roleIds.get('ORG_ADMIN');
       if (!adminRoleId) throw new Error('ORG_ADMIN role seed failed');
-      await tx.userRole.create({ data: { tenantId: created.id, userId: admin.id, roleId: adminRoleId } });
+      await tx.userRole.create({
+        data: { tenantId: created.id, userId: admin.id, roleId: adminRoleId },
+      });
       await tx.notification.create({
         data: {
           tenantId: created.id,
           userId: admin.id,
           channel: 'EMAIL',
+          templateKey: VERIFICATION_TEMPLATE_KEYS.submitted,
           recipient: adminEmail,
           subject: 'ExamNexus organisation registration received',
-          body: `Organisation ${created.name} (${created.slug}) was submitted for verification.`,
+          body: `Organisation ${created.name} (${created.slug}) was submitted for verification. Risk level: ${assessment.riskLevel}. Reviewer action is recorded in the admin verification queue.`,
         },
       });
       return created;
@@ -285,7 +378,7 @@ export class OrganisationsService {
       slug,
       status: organisation.status,
       ...(dev ? { emailVerificationToken: emailToken } : {}),
-      ...(dev ? {} : { note: 'Verification email queued for delivery.' }),
+      ...(dev ? {} : { note: 'Registration recorded for verification. You will be notified after review.' }),
     };
   }
 
@@ -293,17 +386,29 @@ export class OrganisationsService {
     const key = `invite:${this.crypto.sha256(dto.token)}`;
     const raw = await this.redis.client.get(key);
     if (!raw) {
-      throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Invitation is invalid or expired' });
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Invitation is invalid or expired',
+      });
     }
     const { userId, tenantId } = JSON.parse(raw) as { userId: string; tenantId: string };
     const passwordHash = await this.crypto.hashSecret(dto.password);
     const activated = await this.prisma.withElevated((tx) =>
       tx.user.update({
         where: { id: userId },
-        data: { passwordHash, status: 'ACTIVE', emailVerifiedAt: new Date(), passwordChangedAt: new Date() },
+        data: {
+          passwordHash,
+          status: 'ACTIVE',
+          emailVerifiedAt: new Date(),
+          passwordChangedAt: new Date(),
+        },
       }),
     );
-    await this.clearLockoutCounters({ userId, email: activated.email, username: activated.username });
+    await this.clearLockoutCounters({
+      userId,
+      email: activated.email,
+      username: activated.username,
+    });
     await this.audit.record({
       actorUserId: userId,
       tenantId,
@@ -319,11 +424,17 @@ export class OrganisationsService {
     const organisation = await this.prisma.withElevated((tx) =>
       tx.organisation.findFirst({ where: { slug: slug.toLowerCase(), deletedAt: null } }),
     );
-    if (!organisation) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Organisation not found' });
+    if (!organisation)
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Organisation not found',
+      });
     return this.toOrganisationView(organisation);
   }
 
-  async list(query: OrganisationQueryDto): Promise<{ items: OrganisationView[]; total: number; page: number; pageSize: number }> {
+  async list(
+    query: OrganisationQueryDto,
+  ): Promise<{ items: OrganisationView[]; total: number; page: number; pageSize: number }> {
     const where: Prisma.OrganisationWhereInput = {
       deletedAt: null,
       ...(query.status ? { status: query.status as Prisma.OrganisationWhereInput['status'] } : {}),
@@ -333,6 +444,7 @@ export class OrganisationsService {
               { name: { contains: query.search } },
               { slug: { contains: query.search } },
               { officialEmail: { contains: query.search } },
+              { registrationNumber: { contains: query.search } },
             ],
           }
         : {}),
@@ -347,7 +459,12 @@ export class OrganisationsService {
         }),
         tx.organisation.count({ where }),
       ]);
-      return { items: rows.map((row) => this.toOrganisationView(row)), total, page: query.page, pageSize: query.pageSize };
+      return {
+        items: rows.map((row) => this.toOrganisationView(row)),
+        total,
+        page: query.page,
+        pageSize: query.pageSize,
+      };
     });
   }
 
@@ -367,13 +484,23 @@ export class OrganisationsService {
       ]);
       return { row, counts: { users, members, candidates, examinations, integrations } };
     });
-    if (!organisation) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Organisation not found' });
+    if (!organisation)
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Organisation not found',
+      });
     return {
       ...this.toOrganisationView(organisation.row),
       verifications: organisation.row.verifications.map((item) => ({
         id: item.id,
         stage: item.stage,
         status: item.status,
+        decision: item.decision,
+        decisionSource: item.decisionSource,
+        reason: item.reason,
+        riskLevel: item.riskLevel,
+        manualReviewRequired: item.manualReviewRequired,
+        criteria: readCriteria(item.criteria),
         documentKeys: readDocumentKeys(item.documentKeys),
         notes: item.notes,
         reviewerId: item.reviewerId,
@@ -392,13 +519,42 @@ export class OrganisationsService {
   ): Promise<OrganisationDetail> {
     const current = await this.detail(id);
     const nextStatus = STATUS_BY_DECISION[dto.decision];
+    const approved = dto.decision === 'APPROVE' || dto.decision === 'REACTIVATE';
+    const admin = await this.prisma.withElevated((tx) =>
+      tx.user.findFirst({
+        where: { tenantId: id, deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        select: { profile: { select: { firstName: true, lastName: true } } },
+      }),
+    );
+    const assessment = assessOrganisationVerification({
+      name: current.name,
+      officialEmail: current.officialEmail,
+      registrationNumber: current.registrationNumber,
+      contactPhone: current.contactPhone,
+      website: current.website,
+      documentKeys: current.verifications[0]?.documentKeys ?? [],
+      adminName: admin?.profile ? `${admin.profile.firstName ?? ''} ${admin.profile.lastName ?? ''}`.trim() : null,
+    });
+    if (approved && assessment.manualReviewRequired && !dto.reason?.trim()) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Manual review is required for this risk level; record a reason before approving',
+      });
+    }
+
     const reactivatedUsers: Array<{ id: string; email: string; username: string | null }> = [];
-    await this.prisma.withElevated(async (tx) => {
+    const notificationIds = await this.prisma.withElevated(async (tx) => {
       await tx.organisation.update({
         where: { id },
         data: {
           status: nextStatus as Prisma.OrganisationUpdateInput['status'],
-          approvedAt: dto.decision === 'APPROVE' || dto.decision === 'REACTIVATE' ? new Date() : current.approvedAt ? new Date(current.approvedAt) : null,
+          approvedAt:
+            approved
+              ? new Date()
+              : current.approvedAt
+                ? new Date(current.approvedAt)
+                : null,
           suspendedAt: dto.decision === 'SUSPEND' ? new Date() : null,
         },
       });
@@ -407,13 +563,19 @@ export class OrganisationsService {
           tenantId: id,
           stage: 'REVIEW',
           status: dto.decision,
+          decision: dto.decision,
+          decisionSource: 'MANUAL_REVIEW',
+          reason: dto.reason ?? null,
+          riskLevel: assessment.riskLevel,
+          manualReviewRequired: assessment.manualReviewRequired,
+          criteria: assessment.criteria as unknown as Prisma.InputJsonValue,
           documentKeys: [],
           notes: dto.reason ?? null,
           reviewerId: principal?.userId ?? null,
           reviewedAt: new Date(),
         },
       });
-      if (dto.decision === 'APPROVE' || dto.decision === 'REACTIVATE') {
+      if (approved) {
         reactivatedUsers.push(
           ...(await tx.user.findMany({
             where: { tenantId: id, status: 'PENDING_VERIFICATION' },
@@ -422,7 +584,7 @@ export class OrganisationsService {
         );
         await tx.user.updateMany({
           where: { tenantId: id, status: 'PENDING_VERIFICATION' },
-          data: { status: 'ACTIVE', emailVerifiedAt: new Date() },
+          data: { status: 'ACTIVE' },
         });
       }
       if (dto.decision === 'SUSPEND' || dto.decision === 'REJECT') {
@@ -432,19 +594,43 @@ export class OrganisationsService {
         });
         await this.sessionsRevocationForTenant(id);
       }
-      await tx.notification.create({
-        data: {
-          tenantId: id,
-          channel: 'EMAIL',
-          recipient: current.officialEmail,
-          subject: `Organisation ${dto.decision.toLowerCase()}`,
-          body: dto.reason ?? `Your organisation status is now ${nextStatus}.`,
-        },
-      });
+      const drafts = approved
+        ? this.verificationNotificationDrafts(current, dto.decision as 'APPROVE' | 'REACTIVATE', dto.reason)
+        : [
+            {
+              channel: 'EMAIL' as const,
+              templateKey: 'verification.reviewed.email',
+              recipient: current.officialEmail,
+              subject: `ExamNexus verification ${dto.decision.toLowerCase()}`,
+              body: dto.reason ?? `Your organisation status is now ${nextStatus}.`,
+            },
+          ];
+      const ids: string[] = [];
+      for (const draft of drafts) {
+        const row = await tx.notification.create({
+          data: {
+            tenantId: id,
+            channel: draft.channel as never,
+            templateKey: draft.templateKey,
+            recipient: draft.recipient,
+            subject: draft.subject,
+            body: draft.body,
+          },
+        });
+        ids.push(row.id);
+      }
+      return ids;
     });
     for (const user of reactivatedUsers) {
-      await this.clearLockoutCounters({ userId: user.id, email: user.email, username: user.username });
+      await this.clearLockoutCounters({
+        userId: user.id,
+        email: user.email,
+        username: user.username,
+      });
     }
+    const notificationDelivery = approved
+      ? await this.dispatchCreatedNotifications(notificationIds)
+      : { attempted: 0, sent: 0, failed: 0 };
     await this.audit.record({
       actorUserId: principal?.userId ?? null,
       actorEmail: principal?.email ?? null,
@@ -453,10 +639,51 @@ export class OrganisationsService {
       resourceType: 'organisation',
       resourceId: id,
       previousValues: { status: current.status },
-      newValues: { status: nextStatus, reason: dto.reason ?? null },
+      newValues: {
+        status: nextStatus,
+        reason: dto.reason ?? null,
+        decision: dto.decision,
+        riskLevel: assessment.riskLevel,
+        manualReviewRequired: assessment.manualReviewRequired,
+        notificationIds,
+        notificationDelivery,
+      },
       request,
     });
     return this.detail(id);
+  }
+
+  private verificationNotificationDrafts(
+    organisation: OrganisationDetail,
+    decision: 'APPROVE' | 'REACTIVATE',
+    reason: string | undefined,
+  ): Array<{ channel: 'EMAIL' | 'SMS' | 'WHATSAPP'; templateKey: string; recipient: string; subject: string; body: string }> {
+    const templates = decision === 'APPROVE' ? VERIFICATION_TEMPLATE_KEYS.approved : VERIFICATION_TEMPLATE_KEYS.reactivated;
+    const subject = `ExamNexus verification ${decision.toLowerCase()}`;
+    const body = `Organisation ${organisation.name} (${organisation.slug}) is now ${decision === 'APPROVE' ? 'approved' : 'reactivated'}.${reason ? ` Reviewer note: ${reason}` : ''}`;
+    const drafts: Array<{ channel: 'EMAIL' | 'SMS' | 'WHATSAPP'; templateKey: string; recipient: string; subject: string; body: string }> = [
+      { channel: 'EMAIL', templateKey: templates.EMAIL, recipient: organisation.officialEmail, subject, body },
+    ];
+    const phone = e164(organisation.contactPhone);
+    if (phone) {
+      drafts.push({ channel: 'SMS', templateKey: templates.SMS, recipient: phone, subject, body });
+      drafts.push({ channel: 'WHATSAPP', templateKey: templates.WHATSAPP, recipient: phone, subject, body });
+    }
+    return drafts;
+  }
+
+  private async dispatchCreatedNotifications(
+    ids: string[],
+  ): Promise<{ attempted: number; sent: number; failed: number }> {
+    if (!this.notifications || ids.length === 0) return { attempted: 0, sent: 0, failed: 0 };
+    const rows = await this.prisma.withElevated((tx) =>
+      tx.notification.findMany({ where: { id: { in: ids } } }),
+    );
+    let sent = 0;
+    for (const row of rows) {
+      if (await this.notifications.dispatch(row)) sent += 1;
+    }
+    return { attempted: rows.length, sent, failed: rows.length - sent };
   }
 
   private async sessionsRevocationForTenant(tenantId: string): Promise<void> {
@@ -484,9 +711,20 @@ export class OrganisationsService {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const organisation = await tx.organisation.findUniqueOrThrow({ where: { id: tenantId } });
       const [
-        users, activeUsers, candidates, verifiedCandidates, examinations, scheduledExaminations,
-        liveExaminations, completedExaminations, integrations, connectedIntegrations,
-        failedIntegrations, attempts, recentExaminations, roles,
+        users,
+        activeUsers,
+        candidates,
+        verifiedCandidates,
+        examinations,
+        scheduledExaminations,
+        liveExaminations,
+        completedExaminations,
+        integrations,
+        connectedIntegrations,
+        failedIntegrations,
+        attempts,
+        recentExaminations,
+        roles,
       ] = await Promise.all([
         tx.user.count({ where: { tenantId } }),
         tx.user.count({ where: { tenantId, status: 'ACTIVE' } }),
@@ -515,9 +753,18 @@ export class OrganisationsService {
       return {
         organisation: this.toOrganisationView(organisation),
         counts: {
-          users, activeUsers, candidates, verifiedCandidates, examinations, scheduledExaminations,
-          liveExaminations, completedExaminations, integrations, connectedIntegrations,
-          failedIntegrations, attempts,
+          users,
+          activeUsers,
+          candidates,
+          verifiedCandidates,
+          examinations,
+          scheduledExaminations,
+          liveExaminations,
+          completedExaminations,
+          integrations,
+          connectedIntegrations,
+          failedIntegrations,
+          attempts,
         },
         recentExaminations: recentExaminations.map((exam) => ({
           id: exam.id,
@@ -530,7 +777,12 @@ export class OrganisationsService {
     });
   }
 
-  async updateProfile(tenantId: string, dto: UpdateOrganisationDto, principal: RequestWithContext['principal'], request: RequestWithContext) {
+  async updateProfile(
+    tenantId: string,
+    dto: UpdateOrganisationDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ) {
     const before = await this.prisma.withTenant(tenantId, (tx) =>
       tx.organisation.findUniqueOrThrow({ where: { id: tenantId } }),
     );
@@ -560,7 +812,10 @@ export class OrganisationsService {
     return this.toOrganisationView(updated);
   }
 
-  async listMembers(tenantId: string, query: { page: number; pageSize: number; search?: string }): Promise<{ items: MemberView[]; total: number }> {
+  async listMembers(
+    tenantId: string,
+    query: { page: number; pageSize: number; search?: string },
+  ): Promise<{ items: MemberView[]; total: number }> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const where: Prisma.OrganisationMembershipWhereInput = {
         tenantId,
@@ -625,7 +880,8 @@ export class OrganisationsService {
     if (duplicate) {
       throw new ConflictException({
         code: ERROR_CODES.CONFLICT,
-        message: 'A user with this email already exists. Use a different address or ask the existing account holder to join.',
+        message:
+          'A user with this email already exists. Use a different address or ask the existing account holder to join.',
       });
     }
 
@@ -634,7 +890,10 @@ export class OrganisationsService {
       user = await this.prisma.withTenant(tenantId, async (tx) => {
         const roles = await tx.role.findMany({ where: { tenantId, name: { in: dto.roleNames } } });
         if (roles.length !== new Set(dto.roleNames).size) {
-          throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'One or more roles do not exist' });
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'One or more roles do not exist',
+          });
         }
         const created = await tx.user.create({
           data: {
@@ -648,7 +907,12 @@ export class OrganisationsService {
           data: { tenantId, userId: created.id, firstName: dto.firstName, lastName: dto.lastName },
         });
         await tx.organisationMembership.create({
-          data: { tenantId, userId: created.id, status: 'ACTIVE', invitedBy: principal?.userId ?? null },
+          data: {
+            tenantId,
+            userId: created.id,
+            status: 'ACTIVE',
+            invitedBy: principal?.userId ?? null,
+          },
         });
         await tx.userRole.createMany({
           data: roles.map((role) => ({ tenantId, userId: created.id, roleId: role.id })),
@@ -660,7 +924,8 @@ export class OrganisationsService {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException({
           code: ERROR_CODES.CONFLICT,
-          message: 'A user with this email already exists. Use a different address or ask the existing account holder to join.',
+          message:
+            'A user with this email already exists. Use a different address or ask the existing account holder to join.',
         });
       }
       throw error;
@@ -695,7 +960,10 @@ export class OrganisationsService {
     request: RequestWithContext,
   ): Promise<{ success: true }> {
     if (principal?.userId === userId) {
-      throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'You cannot change your own status' });
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'You cannot change your own status',
+      });
     }
     const target: Array<{ email: string; username: string | null }> = [];
     await this.prisma.withTenant(tenantId, async (tx) => {
@@ -746,7 +1014,10 @@ export class OrganisationsService {
       await this.assertActiveMembership(tx, tenantId, userId);
       const roles = await tx.role.findMany({ where: { tenantId, name: { in: dto.roleNames } } });
       if (roles.length !== new Set(dto.roleNames).size) {
-        throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'One or more roles do not exist' });
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'One or more roles do not exist',
+        });
       }
       await tx.userRole.deleteMany({ where: { tenantId, userId } });
       await tx.userRole.createMany({
@@ -781,7 +1052,10 @@ export class OrganisationsService {
       const roles = await tx.role.findMany({
         where: { tenantId },
         orderBy: { name: 'asc' },
-        include: { permissions: { include: { permission: true } }, _count: { select: { users: true } } },
+        include: {
+          permissions: { include: { permission: true } },
+          _count: { select: { users: true } },
+        },
       });
       return roles.map((role) => ({
         id: role.id,
@@ -803,11 +1077,18 @@ export class OrganisationsService {
   ): Promise<RoleView> {
     const role = await this.prisma.withTenant(tenantId, async (tx) => {
       const existing = await tx.role.findFirst({ where: { tenantId, name: dto.name } });
-      if (existing) throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Role name already exists' });
+      if (existing)
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'Role name already exists',
+        });
       assertTenantPermissionKeys(dto.permissions);
       const permissions = await tx.permission.findMany({ where: { key: { in: dto.permissions } } });
       if (permissions.length !== new Set(dto.permissions).size) {
-        throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Unknown permission key' });
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Unknown permission key',
+        });
       }
       const created = await tx.role.create({
         data: {
@@ -835,17 +1116,34 @@ export class OrganisationsService {
     return (await this.listRoles(tenantId)).find((item) => item.id === role.id)!;
   }
 
-  async updateRole(tenantId: string, roleId: string, dto: CreateRoleDto, principal: RequestWithContext['principal'], request: RequestWithContext): Promise<RoleView> {
+  async updateRole(
+    tenantId: string,
+    roleId: string,
+    dto: CreateRoleDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<RoleView> {
     await this.prisma.withTenant(tenantId, async (tx) => {
       const role = await tx.role.findFirst({ where: { id: roleId, tenantId } });
-      if (!role) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Role not found' });
-      if (role.isSystem) throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'System roles cannot be modified' });
+      if (!role)
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Role not found' });
+      if (role.isSystem)
+        throw new ForbiddenException({
+          code: ERROR_CODES.FORBIDDEN,
+          message: 'System roles cannot be modified',
+        });
       assertTenantPermissionKeys(dto.permissions);
       const permissions = await tx.permission.findMany({ where: { key: { in: dto.permissions } } });
       if (permissions.length !== new Set(dto.permissions).size) {
-        throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Unknown permission key' });
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Unknown permission key',
+        });
       }
-      await tx.role.update({ where: { id: roleId }, data: { name: dto.name, description: dto.description } });
+      await tx.role.update({
+        where: { id: roleId },
+        data: { name: dto.name, description: dto.description },
+      });
       await tx.rolePermission.deleteMany({ where: { roleId } });
       await tx.rolePermission.createMany({
         data: permissions.map((permission) => ({ tenantId, roleId, permissionId: permission.id })),
@@ -864,11 +1162,21 @@ export class OrganisationsService {
     return (await this.listRoles(tenantId)).find((item) => item.id === roleId)!;
   }
 
-  async deleteRole(tenantId: string, roleId: string, principal: RequestWithContext['principal'], request: RequestWithContext): Promise<{ success: true }> {
+  async deleteRole(
+    tenantId: string,
+    roleId: string,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{ success: true }> {
     await this.prisma.withTenant(tenantId, async (tx) => {
       const role = await tx.role.findFirst({ where: { id: roleId, tenantId } });
-      if (!role) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Role not found' });
-      if (role.isSystem) throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'System roles cannot be deleted' });
+      if (!role)
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Role not found' });
+      if (role.isSystem)
+        throw new ForbiddenException({
+          code: ERROR_CODES.FORBIDDEN,
+          message: 'System roles cannot be deleted',
+        });
       await tx.role.delete({ where: { id: roleId } });
     });
     await this.audit.record({
@@ -887,7 +1195,10 @@ export class OrganisationsService {
   // Candidates
   // -------------------------------------------------------------------------
 
-  async listCandidates(tenantId: string, query: { page: number; pageSize: number; search?: string }): Promise<{ items: CandidateView[]; total: number }> {
+  async listCandidates(
+    tenantId: string,
+    query: { page: number; pageSize: number; search?: string },
+  ): Promise<{ items: CandidateView[]; total: number }> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const where: Prisma.CandidateWhereInput = {
         tenantId,
@@ -998,7 +1309,10 @@ export class OrganisationsService {
   // Verification documents (configured storage adapter: local or S3)
   // -------------------------------------------------------------------------
 
-  private async storeRegistrationDocuments(tenantId: string, documents: RegisterDocumentDto[]): Promise<void> {
+  private async storeRegistrationDocuments(
+    tenantId: string,
+    documents: RegisterDocumentDto[],
+  ): Promise<void> {
     if (documents.length > 5) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
@@ -1057,12 +1371,18 @@ export class OrganisationsService {
     request: RequestWithContext,
   ): Promise<{ objectKey: string; documentType: string }> {
     if (tenantId !== organisationId) {
-      throw new ForbiddenException({ code: ERROR_CODES.TENANT_ACCESS_DENIED, message: 'Cross-tenant document upload denied' });
+      throw new ForbiddenException({
+        code: ERROR_CODES.TENANT_ACCESS_DENIED,
+        message: 'Cross-tenant document upload denied',
+      });
     }
     assertSafeObjectKey(tenantId);
     const bytes = Buffer.from(dto.contentBase64, 'base64');
     if (bytes.byteLength === 0 || bytes.byteLength > 10 * 1024 * 1024) {
-      throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Document must be between 1 byte and 10 MB' });
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Document must be between 1 byte and 10 MB',
+      });
     }
     assertVerificationDocumentType(dto.documentType);
     const storage = this.storage;
@@ -1099,7 +1419,11 @@ export class OrganisationsService {
       action: 'organisation.document.upload',
       resourceType: 'file_object',
       resourceId: objectKey,
-      newValues: { documentType: dto.documentType, fileName: dto.fileName, sizeBytes: bytes.byteLength },
+      newValues: {
+        documentType: dto.documentType,
+        fileName: dto.fileName,
+        sizeBytes: bytes.byteLength,
+      },
       request,
     });
     return { objectKey, documentType: dto.documentType };
@@ -1111,14 +1435,18 @@ export class OrganisationsService {
     objectKey: string,
   ): Promise<{ bytes: Buffer; mimeType: string; fileName: string }> {
     if (tenantId && tenantId !== organisationId) {
-      throw new ForbiddenException({ code: ERROR_CODES.TENANT_ACCESS_DENIED, message: 'Cross-tenant document access denied' });
+      throw new ForbiddenException({
+        code: ERROR_CODES.TENANT_ACCESS_DENIED,
+        message: 'Cross-tenant document access denied',
+      });
     }
     assertSafeObjectKey(organisationId);
     const documentKey = resolveDocumentKey(objectKey);
     const file = await this.prisma.withElevated((tx) =>
       tx.fileObject.findFirst({ where: { tenantId: organisationId, objectKey } }),
     );
-    if (!file) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Document not found' });
+    if (!file)
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Document not found' });
     const bytes = await this.storage.get(organisationId, documentKey.fileName);
     return { bytes, mimeType: file.mimeType, fileName: documentKey.downloadName };
   }
@@ -1126,7 +1454,11 @@ export class OrganisationsService {
   // -------------------------------------------------------------------------
 
   /** Best-effort; a missing Redis dependency must never fail a reactivation. */
-  private async clearLockoutCounters(identity: { userId: string; email?: string | null; username?: string | null }) {
+  private async clearLockoutCounters(identity: {
+    userId: string;
+    email?: string | null;
+    username?: string | null;
+  }) {
     await this.rateLimit?.clearUserFailures?.(identity);
   }
 

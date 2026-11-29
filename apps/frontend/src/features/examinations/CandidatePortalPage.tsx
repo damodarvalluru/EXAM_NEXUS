@@ -8,6 +8,7 @@ import type {
   SubmitReceipt,
 } from '@examnexus/shared';
 import { apiGet, apiPost, apiPut } from '../../lib/api-client';
+import { randomId } from '../../lib/id';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -18,8 +19,7 @@ const CHOICE_TYPES = new Set(['SINGLE_CHOICE', 'TRUE_FALSE']);
 const MULTI_TYPES = new Set(['MULTIPLE_CHOICE', 'MATCHING', 'ORDERING']);
 
 function idempotencyKey(prefix: string): string {
-  const uuid = globalThis.crypto?.randomUUID?.();
-  return `${prefix}:${uuid ?? Date.now().toString(36)}`;
+  return `${prefix}:${randomId()}`;
 }
 
 function formatDuration(seconds: number): string {

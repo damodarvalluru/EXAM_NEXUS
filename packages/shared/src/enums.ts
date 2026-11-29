@@ -49,6 +49,7 @@ export const AuthMethod = {
   SSO_OIDC: 'SSO_OIDC',
   SSO_SAML: 'SSO_SAML',
   API_KEY: 'API_KEY',
+  GOOGLE: 'GOOGLE',
 } as const;
 export type AuthMethod = (typeof AuthMethod)[keyof typeof AuthMethod];
 

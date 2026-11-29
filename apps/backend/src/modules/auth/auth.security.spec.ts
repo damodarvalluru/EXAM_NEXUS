@@ -68,7 +68,15 @@ function authFixture(overrides: Record<string, unknown> = {}) {
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...user, ...data })),
       count: jest.fn(async () => 0),
     },
-    superAdminCredential: { update: jest.fn(async () => ({})) },
+    superAdminCredential: {
+      update: jest.fn(async () => ({})),
+      upsert: jest.fn(async () => ({})),
+    },
+    userIdentity: {
+      findUnique: jest.fn(async () => null),
+      upsert: jest.fn(async () => ({})),
+    },
+    organisation: { findFirst: jest.fn(async () => ({ id: 'tenant-1' })) },
     auditLog: { create: jest.fn(async () => ({})) },
     securityAlert: { create: jest.fn(async () => ({})) },
     userRole: { findMany: jest.fn(async () => []) },
@@ -97,20 +105,30 @@ function authFixture(overrides: Record<string, unknown> = {}) {
     clearFailures: jest.fn(async () => undefined),
     clearUserFailures: jest.fn(async () => undefined),
   };
+  const sessions = {
+    create: jest.fn(async () => ({ session: { id: 'session-1' }, token: 'refresh-token' })),
+    revokeAllForUser: jest.fn(async () => undefined),
+    revokeForUser: jest.fn(async () => undefined),
+  };
   const request = { ip: '127.0.0.1', header: jest.fn(() => undefined), principal: undefined };
+  const firebaseTokens = {
+    verify: jest.fn(async () => ({ sub: 'google-sub', email: 'admin@example.invalid' })),
+  };
+  const authEvents = { record: jest.fn(async () => undefined) };
   const service = new AuthService(
     prisma as never,
     redis as never,
     crypto as never,
     {} as never,
     tokens as never,
-    {} as never,
+    sessions as never,
     rateLimit as never,
     { record: jest.fn(async () => undefined) } as never,
-    { record: jest.fn(async () => undefined) } as never,
+    authEvents as never,
     { get: jest.fn() } as never,
+    firebaseTokens as never,
   );
-  return { service, user, tx, redis, crypto, tokens, rateLimit, request };
+  return { service, user, tx, redis, crypto, tokens, rateLimit, sessions, request, firebaseTokens, authEvents };
 }
 
 const internals = (service: AuthService) =>
@@ -257,5 +275,215 @@ describe('email verification', () => {
       expect.objectContaining({ data: expect.objectContaining({ status: 'ACTIVE' }) }),
     );
     expect(redis.client.del).toHaveBeenCalledWith('emailverify:hashed-token');
+  });
+});
+
+describe('dedicated Super Admin authentication', () => {
+  it('accepts a password without any identifier or second secret', async () => {
+    const { service, sessions, request } = authFixture();
+    const outcome = await service.adminLogin({ secret: 'correct-password' }, request as never);
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PASSWORD', request);
+  });
+
+  it('accepts the PIN in the same single-secret field', async () => {
+    const { service, crypto, sessions, request } = authFixture();
+    (crypto.verifySecret as jest.Mock).mockImplementation(async (hash: string) => hash === 'pin-hash');
+    const outcome = await service.adminLogin({ secret: '071006' }, request as never);
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request);
+  });
+
+  it('rejects an invalid secret without creating a session', async () => {
+    const { service, crypto, sessions, request } = authFixture();
+    crypto.verifySecret.mockResolvedValue(false);
+    await expect(service.adminLogin({ secret: 'wrong-secret' }, request as never)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a Super Admin to obtain an organisation session', async () => {
+    const { service, sessions, request } = authFixture();
+    await expect(
+      service.login({ identifier: 'admin@example.invalid', password: 'correct-password' }, request as never),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('hashes rotated credentials and revokes every existing session', async () => {
+    const { service, tx, crypto, sessions, request } = authFixture();
+    const principal = { userId: 'user-1', email: 'admin@example.invalid', globalRole: 'SUPER_ADMIN' };
+    await expect(
+      service.changeAdminCredentials(
+        'user-1',
+        { currentSecret: 'current-secret', newPassword: 'NewPassword123!', newPin: '123456' },
+        principal as never,
+        request as never,
+      ),
+    ).resolves.toEqual({ requiresRelogin: true });
+    expect(crypto.hashSecret).toHaveBeenCalledWith('NewPassword123!');
+    expect(crypto.hashSecret).toHaveBeenCalledWith('123456');
+    expect(tx.superAdminCredential.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: 'user-1' } }),
+    );
+    expect(sessions.revokeAllForUser).toHaveBeenCalledWith('user-1');
+  });
+
+  it('refuses credential rotation for a non-Super Admin', async () => {
+    const { service, sessions, request } = authFixture({ globalRole: 'ORG_ADMIN' });
+    const principal = { userId: 'user-1', email: 'admin@example.invalid', globalRole: 'ORG_ADMIN' };
+    await expect(
+      service.changeAdminCredentials(
+        'user-1',
+        { currentSecret: 'current-secret', newPassword: 'NewPassword123!' },
+        principal as never,
+        request as never,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(sessions.revokeAllForUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('Google organisation sign-in', () => {
+  const EMAIL = 'member@example.invalid';
+
+  function googleFixture(overrides: Record<string, unknown> = {}) {
+    const fixture = authFixture({
+      globalRole: null,
+      tenantId: 'tenant-1',
+      email: EMAIL,
+      emailVerifiedAt: null,
+      memberships: [{ tenantId: 'tenant-1', status: 'ACTIVE' }],
+      ...overrides,
+    });
+    fixture.firebaseTokens.verify.mockResolvedValue({ sub: 'google-sub', email: EMAIL });
+    return fixture;
+  }
+
+  it('links a verified email to an existing non-platform user and issues a GOOGLE session', async () => {
+    const { service, tx, sessions, request, authEvents } = googleFixture();
+    const outcome = await service.firebaseLogin({ idToken: 'id-token-never-logged' }, request as never);
+
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith('user-1', 'tenant-1', 'GOOGLE', request);
+    expect(tx.userIdentity.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { provider_providerUserId: { provider: 'GOOGLE', providerUserId: 'google-sub' } },
+        create: expect.objectContaining({
+          provider: 'GOOGLE',
+          providerUserId: 'google-sub',
+          email: EMAIL,
+          lastUsedAt: expect.any(Date),
+        }),
+        update: expect.objectContaining({ lastUsedAt: expect.any(Date) }),
+      }),
+    );
+    expect(tx.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ emailVerifiedAt: expect.any(Date) }) }),
+    );
+    expect(authEvents.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'GOOGLE',
+        outcome: 'SUCCESS',
+        metadata: expect.objectContaining({ linkedBy: 'verified_email' }),
+      }),
+    );
+    expect(JSON.stringify(authEvents.record.mock.calls)).not.toContain('id-token-never-logged');
+  });
+
+  it('prefers an existing provider identity even when its email differs', async () => {
+    const { service, tx, sessions, request, firebaseTokens } = googleFixture({
+      email: 'other@example.invalid',
+    });
+    (tx.userIdentity.findUnique as jest.Mock).mockResolvedValueOnce({
+      userId: 'user-1',
+      providerUserId: 'google-sub',
+    });
+    firebaseTokens.verify.mockResolvedValueOnce({ sub: 'google-sub', email: 'changed@example.invalid' });
+
+    const outcome = await service.firebaseLogin({ idToken: 'token' }, request as never);
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith('user-1', 'tenant-1', 'GOOGLE', request);
+  });
+
+  it('does not create a user when no email matches', async () => {
+    const { service, tx, sessions, request, firebaseTokens } = googleFixture();
+    firebaseTokens.verify.mockResolvedValueOnce({ sub: 'new-sub', email: 'unknown@example.invalid' });
+    const findUser = tx.user.findFirst as jest.Mock;
+    const original = findUser.getMockImplementation();
+    findUser.mockImplementation(async (args: { where: { email?: string } }) =>
+      args.where.email === EMAIL ? original?.(args) : null,
+    );
+
+    await expect(service.firebaseLogin({ idToken: 'token' }, request as never)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(tx.userIdentity.upsert).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['SUPER_ADMIN', 'PLATFORM_STAFF', 'AUDITOR'])(
+    'refuses platform accounts (%s) even with a valid Google token',
+    async (globalRole) => {
+      const { service, tx, sessions, request, authEvents } = googleFixture({ globalRole });
+      await expect(service.firebaseLogin({ idToken: 'token' }, request as never)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(tx.userIdentity.upsert).not.toHaveBeenCalled();
+      expect(sessions.create).not.toHaveBeenCalled();
+      expect(authEvents.record).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'GOOGLE', outcome: 'FAILURE' }),
+      );
+    },
+  );
+
+  it('does not re-link an account already bound to another Google identity', async () => {
+    const { service, tx, sessions, request } = googleFixture();
+    (tx.userIdentity.findUnique as jest.Mock).mockImplementation(async () => ({
+      userId: 'user-1',
+      providerUserId: 'other-sub',
+    }));
+
+    await expect(service.firebaseLogin({ idToken: 'token' }, request as never)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(tx.userIdentity.upsert).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses access without an approved membership', async () => {
+    const { service, sessions, request, tx } = googleFixture();
+    (tx.organisation.findFirst as jest.Mock).mockResolvedValueOnce(null);
+
+    await expect(service.firebaseLogin({ idToken: 'token' }, request as never)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(tx.userIdentity.upsert).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('returns an MFA challenge for Google login when TOTP is enrolled', async () => {
+    const { service, tokens, request, sessions } = googleFixture({
+      mfaMethods: [{ enabled: true, type: 'TOTP', secretEncrypted: 'secret' }],
+    });
+    const outcome = await service.firebaseLogin({ idToken: 'token' }, request as never);
+
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'MFA_REQUIRED' }));
+    expect(tokens.signChallenge).toHaveBeenCalledWith('user-1', 'GOOGLE', 'tenant-1');
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('records a FAILURE event and issues no session when verification fails', async () => {
+    const { service, sessions, request, authEvents, firebaseTokens } = googleFixture();
+    firebaseTokens.verify.mockRejectedValueOnce(new UnauthorizedException('bad token'));
+
+    await expect(service.firebaseLogin({ idToken: 'bad-token' }, request as never)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(sessions.create).not.toHaveBeenCalled();
+    expect(authEvents.record).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'GOOGLE', outcome: 'FAILURE' }),
+    );
   });
 });

@@ -1,32 +1,36 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ShieldCheck } from 'lucide-react';
 import { useForm } from 'react-hook-form';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useAuth } from './AuthProvider';
+import { getIdTokenWithGoogle, isGoogleSignInConfigured } from './firebase';
 
 const schema = z.object({
   identifier: z.string().min(3, 'Enter your registered identifier'),
-  secret: z.string().min(12, 'Secret must be at least 12 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
 type LoginValues = z.infer<typeof schema>;
 
-type Mode = 'password' | 'pin';
-
-function destination(globalRole: string | null): string {
-  return globalRole ? '/admin/overview' : '/org/dashboard';
+function destination(user: {
+  globalRole: string | null;
+  tenantRoles: string[];
+}): string {
+  if (user.globalRole) return '/admin/overview';
+  if (user.tenantRoles.includes('CANDIDATE')) return '/candidate/exams';
+  return '/org/dashboard';
 }
 
 export function LoginPage() {
-  const [mode, setMode] = useState<Mode>('password');
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const { login, pinLogin } = useAuth();
+  const [googleWorking, setGoogleWorking] = useState(false);
+  const { login, firebaseLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const googleConfigured = isGoogleSignInConfigured();
   const from = (location.state as { from?: string } | null)?.from;
 
   const {
@@ -35,52 +39,44 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({
     resolver: zodResolver(schema),
-    defaultValues: { identifier: '', secret: '' },
+    defaultValues: { identifier: '', password: '' },
   });
 
   const onSubmit = handleSubmit(async (values) => {
     setSubmitError(null);
     try {
-      const result = mode === 'password'
-        ? await login(values.identifier, values.secret)
-        : await pinLogin(values.identifier, values.secret);
+      const result = await login(values.identifier, values.password);
       if (result.status === 'MFA_REQUIRED') {
-        navigate('/mfa');
+        navigate('/mfa', { state: { from } });
         return;
       }
-      navigate(from ?? destination(result.user.globalRole), { replace: true });
+      navigate(from ?? destination(result.user), { replace: true });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Sign-in failed');
     }
   });
 
+  const onGoogle = async () => {
+    setSubmitError(null);
+    setGoogleWorking(true);
+    try {
+      const idToken = await getIdTokenWithGoogle();
+      const result = await firebaseLogin(idToken);
+      if (result.status === 'MFA_REQUIRED') {
+        navigate('/mfa', { state: { from } });
+        return;
+      }
+      navigate(from ?? destination(result.user), { replace: true });
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'Google sign-in failed');
+    } finally {
+      setGoogleWorking(false);
+    }
+  };
+
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 py-10">
-      <Card title="Sign in" subtitle="Super Admin, organisation and candidate portals">
-        <div className="mb-5 flex gap-2 rounded-lg border border-line bg-surface-2 p-1 text-xs">
-          <button
-            type="button"
-            onClick={() => { setMode('password'); setSubmitError(null); }}
-            className={`flex-1 rounded-md px-3 py-2 ${mode === 'password' ? 'bg-surface font-medium text-ink' : 'text-muted'}`}
-          >
-            Password
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode('pin'); setSubmitError(null); }}
-            className={`flex-1 rounded-md px-3 py-2 ${mode === 'pin' ? 'bg-surface font-medium text-ink' : 'text-muted'}`}
-          >
-            Super Admin PIN
-          </button>
-        </div>
-
-        {mode === 'pin' && (
-          <div className="mb-4 flex items-start gap-2 rounded-lg border border-brand/30 bg-brand/10 p-3 text-xs text-brand">
-            <ShieldCheck size={16} className="shrink-0" />
-            <p>PIN login is available only to Super Admins with an enrolled authenticator. MFA is mandatory.</p>
-          </div>
-        )}
-
+      <Card title="Sign in" subtitle="Organisation and candidate portal">
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           <div>
             <label htmlFor="identifier" className="mb-1 block text-xs font-medium">
@@ -95,17 +91,17 @@ export function LoginPage() {
             {errors.identifier && <p className="mt-1 text-xs text-danger">{errors.identifier.message}</p>}
           </div>
           <div>
-            <label htmlFor="secret" className="mb-1 block text-xs font-medium">
-              {mode === 'password' ? 'Password' : 'PIN'}
+            <label htmlFor="password" className="mb-1 block text-xs font-medium">
+              Password
             </label>
             <input
-              id="secret"
+              id="password"
               type="password"
-              autoComplete={mode === 'password' ? 'current-password' : 'off'}
+              autoComplete="current-password"
               className="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm"
-              {...register('secret')}
+              {...register('password')}
             />
-            {errors.secret && <p className="mt-1 text-xs text-danger">{errors.secret.message}</p>}
+            {errors.password && <p className="mt-1 text-xs text-danger">{errors.password.message}</p>}
           </div>
           {submitError && <p className="text-xs text-danger">{submitError}</p>}
           <Button type="submit" className="w-full" disabled={isSubmitting}>
@@ -113,10 +109,29 @@ export function LoginPage() {
           </Button>
         </form>
 
+        <div className="my-4 flex items-center gap-3 text-xs text-muted">
+          <span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" />
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full"
+          onClick={onGoogle}
+          disabled={!googleConfigured || googleWorking || isSubmitting}
+        >
+          {googleWorking ? 'Opening Google…' : 'Continue with Google'}
+        </Button>
+        {!googleConfigured && (
+          <p className="mt-2 text-xs text-muted">
+            Google sign-in is not configured for this deployment. Use your registered email or
+            username.
+          </p>
+        )}
+
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-          <a href="/register" className="text-brand no-underline">Register an organisation</a>
-          <a href="/password/forgot" className="text-brand no-underline">Forgot password?</a>
-          <a href="/verify-certificate" className="text-brand no-underline">Verify a certificate</a>
+          <Link to="/register" className="text-brand no-underline">Register an organisation</Link>
+          <Link to="/password/forgot" className="text-brand no-underline">Forgot password?</Link>
+          <Link to="/verify-certificate" className="text-brand no-underline">Verify a certificate</Link>
         </div>
       </Card>
     </div>

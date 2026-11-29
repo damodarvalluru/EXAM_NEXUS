@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { suggestMarks, AI_EVALUATOR_VERSION } from './ai-evaluator';
 import { assessRisk, classify, parseThresholds, RISK_MODEL_VERSION } from './risk-engine';
 import { buildCertificatePdf } from './certificate-pdf';
+import { CertificatesService } from './certificates.service';
 import { ResultsService } from './results.service';
 
 describe('Phase 7 deterministic evaluation', () => {
@@ -82,6 +83,80 @@ describe('Phase 7 certificate document', () => {
     expect(pdf.subarray(0, 8).toString('latin1')).toBe('%PDF-1.4');
     expect(pdf.toString('latin1')).toContain('/Type /Catalog');
     expect(pdf.toString('latin1')).toContain('%%EOF');
+  });
+});
+
+describe('Phase 7 public certificate verification', () => {
+  const issuedAt = new Date('2026-01-01T00:00:00.000Z');
+  const certificateRow = {
+    id: 'certificate-1',
+    certificateNumber: 'EXN-2026-ABC12345',
+    verificationCode: 'a'.repeat(40),
+    resultId: 'result-1',
+    revokedAt: null,
+    issuedAt,
+    result: {
+      score: 9,
+      maxScore: 10,
+      status: 'PUBLISHED',
+      candidate: { firstName: 'Ada', lastName: 'Lovelace', candidateCode: 'C-1' },
+      examination: { title: 'Databases' },
+    },
+  };
+
+  function buildService(row: unknown = certificateRow) {
+    const findUnique = jest.fn().mockResolvedValue(row);
+    const prisma = {
+      withElevated: jest.fn(async (work: (tx: unknown) => Promise<unknown>) =>
+        work({ certificate: { findUnique } }),
+      ),
+    };
+    return {
+      service: new CertificatesService(prisma as never, { record: jest.fn() } as never),
+      findUnique,
+      prisma,
+    };
+  }
+
+  it('returns verification details for a published, unrevoked certificate', async () => {
+    const { service, findUnique } = buildService();
+    await expect(service.verify(certificateRow.verificationCode.toUpperCase())).resolves.toEqual({
+      valid: true,
+      certificateNumber: certificateRow.certificateNumber,
+      candidateName: 'Ada Lovelace',
+      examinationTitle: 'Databases',
+      score: 9,
+      maxScore: 10,
+      issuedAt: issuedAt.toISOString(),
+    });
+    expect(findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { verificationCode: certificateRow.verificationCode } }),
+    );
+  });
+
+  it('does not query the database for malformed codes', async () => {
+    const { service, prisma } = buildService();
+    await expect(service.verify('bad code')).resolves.toEqual({ valid: false, reason: 'NOT_FOUND' });
+    expect(prisma.withElevated).not.toHaveBeenCalled();
+  });
+
+  it('reports revoked and unpublished certificates', async () => {
+    const revoked = buildService({ ...certificateRow, revokedAt: new Date() });
+    await expect(revoked.service.verify(certificateRow.verificationCode)).resolves.toEqual({
+      valid: false,
+      reason: 'REVOKED',
+      certificateNumber: certificateRow.certificateNumber,
+    });
+
+    const unpublished = buildService({
+      ...certificateRow,
+      result: { ...certificateRow.result, status: 'PENDING' },
+    });
+    await expect(unpublished.service.verify(certificateRow.verificationCode)).resolves.toEqual({
+      valid: false,
+      reason: 'RESULT_NOT_PUBLISHED',
+      certificateNumber: certificateRow.certificateNumber,
+    });
   });
 });
 

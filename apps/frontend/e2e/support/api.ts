@@ -256,7 +256,7 @@ export async function signIn(page: Page, persona: Persona, expectedUrl?: string 
   const credentials = credentialsFor(persona);
   await page.goto('/login');
   await page.locator('#identifier').fill(credentials.identifier);
-  await page.locator('#secret').fill(credentials.secret);
+  await page.locator('#password').fill(credentials.secret);
   await page.getByRole('button', { name: 'Sign in' }).click();
   if (expectedUrl) {
     await expect(page).toHaveURL(expectedUrl);

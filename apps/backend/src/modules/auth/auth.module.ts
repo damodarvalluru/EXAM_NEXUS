@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { CommonModule } from '../../common/common.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { FirebaseTokenService } from './firebase-token.service';
 import { TokenService } from './token.service';
 import { PrincipalService } from './principal.service';
 import { SessionService } from './session.service';
@@ -10,7 +11,7 @@ import { SessionService } from './session.service';
 @Module({
   imports: [CommonModule, JwtModule.register({})],
   controllers: [AuthController],
-  providers: [AuthService, TokenService, PrincipalService, SessionService],
-  exports: [AuthService, TokenService, PrincipalService, SessionService],
+  providers: [AuthService, TokenService, PrincipalService, SessionService, FirebaseTokenService],
+  exports: [AuthService, TokenService, PrincipalService, SessionService, FirebaseTokenService],
 })
 export class AuthModule {}

@@ -1,21 +1,7 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Patch,
-  Post,
-  Query,
-  Req,
-  Res,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import {
-  PERMISSIONS,
-  type Principal,
-} from '@examnexus/shared';
+import { PERMISSIONS, type Principal } from '@examnexus/shared';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { TenantScoped } from '../../common/decorators/tenant-scoped.decorator';
@@ -65,6 +51,15 @@ export class OrganisationsController {
     return this.organisations.findBySlug(slug);
   }
 
+  @Public()
+  @Get('top-exam-providers')
+  @ApiOperation({
+    summary: 'Public list of approved organisations, ranked by completed examinations',
+  })
+  topExamProviders() {
+    return this.organisations.topExamProviders();
+  }
+
   @Get()
   @RequirePermissions(PERMISSIONS.PLATFORM_ORGANISATIONS_READ)
   @ApiOperation({ summary: 'List organisations with filters and pagination' })
@@ -102,7 +97,11 @@ export class OrganisationsController {
   @RequirePermissions(PERMISSIONS.ORG_PROFILE_MANAGE)
   @Patch('me')
   @ApiOperation({ summary: 'Update organisation profile and branding' })
-  updateProfile(@Body() dto: UpdateOrganisationDto, @CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
+  updateProfile(
+    @Body() dto: UpdateOrganisationDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
     return this.organisations.updateProfile(principal.tenantId!, dto, principal, request);
   }
 
@@ -118,7 +117,11 @@ export class OrganisationsController {
   @RequirePermissions(PERMISSIONS.ORG_USERS_MANAGE)
   @Post('me/users')
   @ApiOperation({ summary: 'Invite an organisation user' })
-  inviteUser(@Body() dto: InviteUserDto, @CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
+  inviteUser(
+    @Body() dto: InviteUserDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
     return this.organisations.inviteUser(principal.tenantId!, dto, principal, request);
   }
 
@@ -132,7 +135,13 @@ export class OrganisationsController {
     @CurrentPrincipal() principal: Principal,
     @Req() request: RequestWithContext,
   ) {
-    return this.organisations.updateUserStatus(principal.tenantId!, userId, dto, principal, request);
+    return this.organisations.updateUserStatus(
+      principal.tenantId!,
+      userId,
+      dto,
+      principal,
+      request,
+    );
   }
 
   @TenantScoped()
@@ -168,7 +177,11 @@ export class OrganisationsController {
   @RequirePermissions(PERMISSIONS.ORG_ROLES_MANAGE)
   @Post('me/roles')
   @ApiOperation({ summary: 'Create a custom organisation role' })
-  createRole(@Body() dto: CreateRoleDto, @CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
+  createRole(
+    @Body() dto: CreateRoleDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
     return this.organisations.createRole(principal.tenantId!, dto, principal, request);
   }
 
@@ -189,7 +202,11 @@ export class OrganisationsController {
   @RequirePermissions(PERMISSIONS.ORG_ROLES_MANAGE)
   @Delete('me/roles/:roleId')
   @ApiOperation({ summary: 'Delete a custom organisation role' })
-  deleteRole(@Param('roleId') roleId: string, @CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
+  deleteRole(
+    @Param('roleId') roleId: string,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
     return this.organisations.deleteRole(principal.tenantId!, roleId, principal, request);
   }
 
@@ -205,7 +222,11 @@ export class OrganisationsController {
   @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
   @Post('me/candidates')
   @ApiOperation({ summary: 'Register a candidate in the current organisation' })
-  createCandidate(@Body() dto: CreateCandidateDto, @CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
+  createCandidate(
+    @Body() dto: CreateCandidateDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
     return this.organisations.createCandidate(principal.tenantId!, dto, principal, request);
   }
 
@@ -219,7 +240,13 @@ export class OrganisationsController {
     @CurrentPrincipal() principal: Principal,
     @Req() request: RequestWithContext,
   ) {
-    return this.organisations.updateCandidateStatus(principal.tenantId!, candidateId, dto.status, principal, request);
+    return this.organisations.updateCandidateStatus(
+      principal.tenantId!,
+      candidateId,
+      dto.status,
+      principal,
+      request,
+    );
   }
 
   @TenantScoped()
@@ -231,7 +258,13 @@ export class OrganisationsController {
     @CurrentPrincipal() principal: Principal,
     @Req() request: RequestWithContext,
   ) {
-    return this.organisations.uploadDocument(principal.tenantId!, principal.tenantId!, dto, principal, request);
+    return this.organisations.uploadDocument(
+      principal.tenantId!,
+      principal.tenantId!,
+      dto,
+      principal,
+      request,
+    );
   }
 
   @RequirePermissions(PERMISSIONS.PLATFORM_VERIFICATION_REVIEW)
@@ -256,7 +289,10 @@ export class OrganisationsController {
     return this.organisations.detail(id);
   }
 
-  @RequirePermissions(PERMISSIONS.PLATFORM_VERIFICATION_REVIEW, PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE)
+  @RequirePermissions(
+    PERMISSIONS.PLATFORM_VERIFICATION_REVIEW,
+    PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE,
+  )
   @Post(':id/review')
   @ApiOperation({ summary: 'Approve, reject, suspend or request more information' })
   review(

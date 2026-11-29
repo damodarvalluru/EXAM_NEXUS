@@ -19,7 +19,10 @@ import type { RequestWithContext } from '../../common/middleware/request-context
 import { AuthService } from './auth.service';
 import { SessionService, REFRESH_TOKEN_TTL_SECONDS } from './session.service';
 import {
+  AdminLoginDto,
+  ChangeAdminCredentialsDto,
   ChangePasswordDto,
+  FirebaseLoginDto,
   ForgotPasswordDto,
   LoginDto,
   MfaConfirmDto,
@@ -52,12 +55,44 @@ export class AuthController {
   }
 
   @Public()
+  @Post('firebase')
+  @ApiOperation({ summary: 'Google organisation sign-in with a Firebase ID token' })
+  async firebaseLogin(
+    @Body() dto: FirebaseLoginDto,
+    @Req() request: RequestWithContext,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const outcome = await this.auth.firebaseLogin(dto, request);
+    if (outcome.refreshToken) this.setRefreshCookie(response, outcome.refreshToken);
+    return outcome.result;
+  }
+
+  @Public()
   @Post('pin')
   @ApiOperation({ summary: 'Dedicated Super Admin PIN login (requires MFA)' })
   async pinLogin(@Body() dto: PinLoginDto, @Req() request: RequestWithContext, @Res({ passthrough: true }) response: Response) {
     const outcome = await this.auth.pinLogin(dto, request);
     if (outcome.refreshToken) this.setRefreshCookie(response, outcome.refreshToken);
     return outcome.result;
+  }
+
+  @Public()
+  @Post('admin/login')
+  @ApiOperation({ summary: 'Super Admin login with one secret (password or PIN)' })
+  async adminLogin(@Body() dto: AdminLoginDto, @Req() request: RequestWithContext, @Res({ passthrough: true }) response: Response) {
+    const outcome = await this.auth.adminLogin(dto, request);
+    if (outcome.refreshToken) this.setRefreshCookie(response, outcome.refreshToken);
+    return outcome.result;
+  }
+
+  @Post('admin/credentials')
+  @ApiOperation({ summary: 'Change the Super Admin password and/or PIN' })
+  async changeAdminCredentials(
+    @Body() dto: ChangeAdminCredentialsDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.auth.changeAdminCredentials(principal.userId, dto, principal, request);
   }
 
   @Public()
@@ -110,8 +145,8 @@ export class AuthController {
 
   @Post('sessions/:id/revoke')
   @ApiOperation({ summary: 'Revoke one session' })
-  async revokeSession(@Param('id') id: string): Promise<{ success: true }> {
-    await this.sessions.revoke(id);
+  async revokeSession(@Param('id') id: string, @CurrentPrincipal() principal: Principal): Promise<{ success: true }> {
+    await this.sessions.revokeForUser(id, principal.userId);
     return { success: true };
   }
 
@@ -220,8 +255,8 @@ export class AuthController {
   private assertOrigin(request: Request): void {
     if (this.config.get<string>('app.environment') !== 'production') return;
     const origin = request.header('origin');
-    const expected = this.config.getOrThrow<string>('app.corsOrigin');
-    if (!origin || origin !== expected) {
+    const expected = this.config.getOrThrow<string[]>('app.corsOrigins');
+    if (!origin || !expected.includes(origin)) {
       throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'Origin check failed' });
     }
   }

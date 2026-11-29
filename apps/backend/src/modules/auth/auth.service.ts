@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -34,8 +35,12 @@ import {
   stepUpSessionKey,
 } from './token.service';
 import { permissionsForGlobalRole } from './principal.service';
+import { FirebaseTokenService, type VerifiedFirebaseToken } from './firebase-token.service';
 import type {
+  AdminLoginDto,
+  ChangeAdminCredentialsDto,
   ChangePasswordDto,
+  FirebaseLoginDto,
   LoginDto,
   MfaVerifyDto,
   PinLoginDto,
@@ -71,6 +76,7 @@ export class AuthService {
     private readonly audit: AuditService,
     private readonly authEvents: AuthEventService,
     private readonly config: ConfigService,
+    private readonly firebaseTokens: FirebaseTokenService,
   ) {
     // Equalise verification cost for unknown identifiers.
     this.dummyHash = this.crypto.hashSecret('not-a-real-password-9f8e7d6c');
@@ -86,6 +92,24 @@ export class AuthService {
       user?.passwordHash ?? (await this.dummyHash),
       dto.password,
     );
+
+    // A Super Admin must never obtain an organisation session through the
+    // organisation login route, even when the correct password is supplied.
+    if (user?.globalRole === 'SUPER_ADMIN' && passwordValid) {
+      await this.authEvents.record({
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        method: 'PASSWORD',
+        outcome: 'FAILURE',
+        request,
+        metadata: { reason: 'super_admin_must_use_admin_login' },
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Use the Super Admin sign-in page',
+      });
+    }
 
     if (!user || !passwordValid || !user.passwordHash || this.isLocked(user)) {
       if (user && !passwordValid && !this.isLocked(user)) {
@@ -113,6 +137,145 @@ export class AuthService {
 
     await this.onSuccess(user, 'login', key, request);
     return this.issueLogin(user, 'PASSWORD', request);
+  }
+
+  /**
+   * Google sign-in only authenticates an existing, approved organisation user.
+   * A valid Google token never creates a user, a membership or a platform role.
+   */
+  async firebaseLogin(dto: FirebaseLoginDto, request: RequestWithContext): Promise<AuthOutcome<LoginResult>> {
+    const ipKey = `${request.ip ?? 'unknown'}:google`;
+    await this.rateLimit.consume('firebase-login', ipKey, 10, 300);
+
+    let verified: VerifiedFirebaseToken;
+    try {
+      verified = await this.firebaseTokens.verify(dto.idToken);
+    } catch (error) {
+      await this.recordFirebaseFailure(request, { reason: 'google_token_rejected' });
+      throw error;
+    }
+
+    const email = verified.email.toLowerCase();
+    const key = `${request.ip ?? 'unknown'}:${email}`;
+    const identity = await this.prisma.withElevated((tx) =>
+      tx.userIdentity.findUnique({
+        where: {
+          provider_providerUserId: { provider: 'GOOGLE', providerUserId: verified.sub },
+        },
+      }),
+    );
+
+    const user = identity ? await this.findUserById(identity.userId) : await this.findUserByEmail(email);
+    if (!user) {
+      await this.rateLimit.recordFailure('firebase-login', key, 15 * 60);
+      await this.recordFirebaseFailure(request, { email, reason: 'no_linked_account' });
+      throw new UnauthorizedException({
+        code: ERROR_CODES.UNAUTHENTICATED,
+        message: 'No account is linked to this Google identity',
+      });
+    }
+
+    const userKey = `${request.ip ?? 'unknown'}:${user.email}`;
+    if (user.globalRole) {
+      await this.rateLimit.recordFailure('firebase-login', userKey, 15 * 60);
+      await this.recordFirebaseFailure(request, {
+        userId: user.id,
+        email: user.email,
+        reason: 'platform_account_google_denied',
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Google sign-in is not available for platform accounts',
+      });
+    }
+
+    const linkedIdentity = await this.prisma.withElevated((tx) =>
+      tx.userIdentity.findUnique({ where: { userId_provider: { userId: user.id, provider: 'GOOGLE' } } }),
+    );
+    if (linkedIdentity && linkedIdentity.providerUserId !== verified.sub) {
+      await this.recordFirebaseFailure(request, {
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        reason: 'account_linked_to_another_google_identity',
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'This account is linked to a different Google identity',
+      });
+    }
+
+    if (this.isLocked(user)) {
+      await this.registerFailure(user, 'firebase-login', userKey, request);
+      await this.recordFirebaseFailure(request, {
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        reason: 'account_locked',
+      });
+      throw new UnauthorizedException({
+        code: ERROR_CODES.UNAUTHENTICATED,
+        message: 'Invalid credentials or account unavailable',
+      });
+    }
+    if (user.status !== 'ACTIVE') {
+      await this.recordFirebaseFailure(request, {
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        reason: 'account_not_active',
+      });
+      throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'Account is not active' });
+    }
+
+    // Mirror PrincipalService: the tenant chosen for the session must belong to
+    // an approved, non-deleted organisation with an active membership.
+    const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId;
+    const approved = tenantId
+      ? await this.prisma.withElevated((tx) =>
+          tx.organisation.findFirst({
+            where: { id: tenantId, status: 'APPROVED', deletedAt: null },
+            select: { id: true },
+          }),
+        )
+      : null;
+    if (!approved) {
+      await this.recordFirebaseFailure(request, {
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        reason: 'no_approved_membership',
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Account has no approved organisation membership',
+      });
+    }
+
+    const now = new Date();
+    await this.prisma.withElevated(async (tx) => {
+      await tx.userIdentity.upsert({
+        where: { provider_providerUserId: { provider: 'GOOGLE', providerUserId: verified.sub } },
+        create: {
+          tenantId,
+          userId: user.id,
+          provider: 'GOOGLE',
+          providerUserId: verified.sub,
+          email,
+          lastUsedAt: now,
+        },
+        update: { tenantId, email, lastUsedAt: now },
+      });
+      if (!user.emailVerifiedAt) {
+        await tx.user.update({ where: { id: user.id }, data: { emailVerifiedAt: now } });
+      }
+    });
+
+    await this.onSuccess(user, 'firebase-login', userKey, request, 'GOOGLE', {
+      provider: 'GOOGLE',
+      linkedBy: identity ? 'provider_identity' : 'verified_email',
+    });
+    return this.issueLogin(user, 'GOOGLE', request);
   }
 
   async pinLogin(dto: PinLoginDto, request: RequestWithContext): Promise<AuthOutcome<LoginResult>> {
@@ -170,6 +333,143 @@ export class AuthService {
     }
     await this.onSuccess(user, 'pin', key, request);
     return this.issueLogin(user, 'PIN', request);
+  }
+
+  /**
+   * Dedicated Super Admin sign-in: one secret field accepts either the initial
+   * password or the initial PIN. No identifier, second secret or MFA step is
+   * required, while Redis rate limits and lockouts still apply.
+   */
+  async adminLogin(dto: AdminLoginDto, request: RequestWithContext): Promise<AuthOutcome<LoginResult>> {
+    const key = `admin:${request.ip ?? 'unknown'}`;
+    await this.rateLimit.consume('admin-login', key, 10, 300);
+
+    const user = await this.findAdminUser();
+    const dummyHash = await this.dummyHash;
+    const passwordValid = await this.crypto.verifySecret(user?.passwordHash ?? dummyHash, dto.secret);
+    const pinValid = user?.superAdminPin && !this.isPinLocked(user.superAdminPin)
+      ? await this.crypto.verifySecret(user.superAdminPin.pinHash, dto.secret)
+      : await this.crypto.verifySecret(dummyHash, dto.secret);
+    const method: AuthMethod = passwordValid ? 'PASSWORD' : 'PIN';
+
+    if (
+      !user ||
+      user.globalRole !== 'SUPER_ADMIN' ||
+      user.status !== 'ACTIVE' ||
+      this.isLocked(user) ||
+      (!passwordValid && !pinValid)
+    ) {
+      if (user) await this.registerFailure(user, 'admin-login', key, request);
+      await this.authEvents.record({
+        userId: user?.id ?? null,
+        tenantId: null,
+        email: user?.email ?? null,
+        method,
+        outcome: 'FAILURE',
+        request,
+        metadata: { route: 'admin-login' },
+      });
+      throw new UnauthorizedException({
+        code: ERROR_CODES.UNAUTHENTICATED,
+        message: 'Invalid Super Admin secret or account unavailable',
+      });
+    }
+
+    await this.onSuccess(user, 'admin-login', key, request, method);
+    return this.issueLogin(user, method, request, true);
+  }
+
+  /** Authenticated Super Admin credential rotation; stores only new salted hashes. */
+  async changeAdminCredentials(
+    userId: string,
+    dto: ChangeAdminCredentialsDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{ requiresRelogin: true }> {
+    const key = `admin-credentials:${userId}`;
+    await this.rateLimit.consume('admin-credentials', key, 5, 300);
+    if (!dto.newPassword && !dto.newPin) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Provide a new password, a new PIN, or both',
+      });
+    }
+
+    const user = await this.findUserById(userId);
+    if (!user || user.globalRole !== 'SUPER_ADMIN') {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only the Super Admin can change Super Admin credentials',
+      });
+    }
+
+    const dummyHash = await this.dummyHash;
+    const currentPasswordValid = user.passwordHash
+      ? await this.crypto.verifySecret(user.passwordHash, dto.currentSecret)
+      : await this.crypto.verifySecret(dummyHash, dto.currentSecret);
+    const currentPinValid = user.superAdminPin && !this.isPinLocked(user.superAdminPin)
+      ? await this.crypto.verifySecret(user.superAdminPin.pinHash, dto.currentSecret)
+      : await this.crypto.verifySecret(dummyHash, dto.currentSecret);
+    if (!currentPasswordValid && !currentPinValid) {
+      await this.rateLimit.recordFailure('admin-credentials', key, 15 * 60);
+      await this.audit.record({
+        actorUserId: userId,
+        actorEmail: principal?.email ?? user.email,
+        action: 'auth.admin_credentials.change_failed',
+        resourceType: 'super_admin_credential',
+        outcome: 'FAILURE',
+        request,
+      });
+      throw new UnauthorizedException({
+        code: ERROR_CODES.UNAUTHENTICATED,
+        message: 'Current Super Admin secret is incorrect',
+      });
+    }
+
+    const passwordHash = dto.newPassword ? await this.crypto.hashSecret(dto.newPassword) : null;
+    const pinHash = dto.newPin ? await this.crypto.hashSecret(dto.newPin) : null;
+    const now = new Date();
+    await this.prisma.withElevated(async (tx) => {
+      if (passwordHash) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { passwordHash, passwordChangedAt: now, failedLoginCount: 0, lockedUntil: null, status: 'ACTIVE' },
+        });
+      }
+      if (pinHash) {
+        await tx.superAdminCredential.upsert({
+          where: { userId },
+          create: {
+            userId,
+            pinHash,
+            pinUpdatedAt: now,
+            rotationRequired: false,
+            failedAttempts: 0,
+            lockedUntil: null,
+          },
+          update: {
+            pinHash,
+            pinUpdatedAt: now,
+            rotationRequired: false,
+            failedAttempts: 0,
+            lockedUntil: null,
+          },
+        });
+      }
+    });
+    await this.sessions.revokeAllForUser(userId);
+    await this.rateLimit.clearFailures('admin-credentials', key);
+    await this.rateLimit.clearUserFailures({ userId, email: user.email, username: user.username });
+    await this.audit.record({
+      actorUserId: userId,
+      actorEmail: principal?.email ?? user.email,
+      action: 'auth.admin_credentials.changed',
+      resourceType: 'super_admin_credential',
+      resourceId: userId,
+      newValues: { passwordChanged: Boolean(passwordHash), pinChanged: Boolean(pinHash) },
+      request,
+    });
+    return { requiresRelogin: true };
   }
 
   async verifyMfa(dto: MfaVerifyDto, request: RequestWithContext): Promise<AuthOutcome<{
@@ -551,9 +851,14 @@ export class AuthService {
     };
   }
 
-  private async issueLogin(user: AuthUser, method: AuthMethod, request: Request): Promise<AuthOutcome<LoginResult>> {
+  private async issueLogin(
+    user: AuthUser,
+    method: AuthMethod,
+    request: Request,
+    skipMfa = false,
+  ): Promise<AuthOutcome<LoginResult>> {
     const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId ?? null;
-    if (user.mfaMethods.some((item) => item.enabled && item.type === 'TOTP')) {
+    if (!skipMfa && user.mfaMethods.some((item) => item.enabled && item.type === 'TOTP')) {
       return {
         result: {
           status: 'MFA_REQUIRED',
@@ -585,6 +890,8 @@ export class AuthService {
     scope: string,
     key: string,
     request: RequestWithContext,
+    method?: AuthMethod,
+    metadata?: Record<string, unknown>,
   ): Promise<void> {
     await this.rateLimit.clearFailures(scope, key);
     await this.prisma.withElevated(async (tx) => {
@@ -619,9 +926,31 @@ export class AuthService {
       userId: user.id,
       tenantId: user.tenantId,
       email: user.email,
-      method: scope === 'pin' ? 'PIN' : scope === 'mfa' ? 'TOTP' : 'PASSWORD',
+      method: method ?? (scope === 'pin' ? 'PIN' : scope === 'mfa' ? 'TOTP' : 'PASSWORD'),
       outcome: 'SUCCESS',
       request,
+      ...(metadata ? { metadata } : {}),
+    });
+  }
+
+  /** Auth-event metadata never carries the raw Google ID token. */
+  private async recordFirebaseFailure(
+    request: RequestWithContext,
+    details: {
+      userId?: string | null;
+      tenantId?: string | null;
+      email?: string | null;
+      reason: string;
+    },
+  ): Promise<void> {
+    await this.authEvents.record({
+      userId: details.userId ?? null,
+      tenantId: details.tenantId ?? null,
+      email: details.email ?? null,
+      method: 'GOOGLE',
+      outcome: 'FAILURE',
+      request,
+      metadata: { reason: details.reason },
     });
   }
 
@@ -722,6 +1051,35 @@ export class AuthService {
           deletedAt: null,
         },
         include: { profile: true, mfaMethods: true, superAdminPin: true, memberships: true, recoveryCodes: true },
+      }),
+    );
+    return user ? this.expireLock(user) : null;
+  }
+
+  /** Google linking matches the verified email only, never a username. */
+  private async findUserByEmail(email: string): Promise<AuthUser | null> {
+    const user = await this.prisma.withElevated((tx) =>
+      tx.user.findFirst({
+        where: { email, deletedAt: null },
+        include: { profile: true, mfaMethods: true, superAdminPin: true, memberships: true, recoveryCodes: true },
+      }),
+    );
+    return user ? this.expireLock(user) : null;
+  }
+
+  /** The dedicated admin endpoint never accepts an identifier from the client. */
+  private async findAdminUser(): Promise<AuthUser | null> {
+    const user = await this.prisma.withElevated((tx) =>
+      tx.user.findFirst({
+        where: { globalRole: 'SUPER_ADMIN', deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          profile: true,
+          mfaMethods: true,
+          superAdminPin: true,
+          memberships: true,
+          recoveryCodes: true,
+        },
       }),
     );
     return user ? this.expireLock(user) : null;

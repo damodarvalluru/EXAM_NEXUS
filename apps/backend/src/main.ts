@@ -50,8 +50,18 @@ async function bootstrap(): Promise<void> {
     }),
   );
   app.use(cookieParser());
+  const corsOrigins = config.getOrThrow<string[]>('app.corsOrigins');
   app.enableCors({
-    origin: config.getOrThrow<string>('app.corsOrigin'),
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
+      if (!origin || corsOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error('Origin not allowed by CORS'));
+    },
     credentials: true,
   });
 

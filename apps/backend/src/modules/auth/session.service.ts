@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import type { AuthMethod, SessionView } from '@examnexus/shared';
@@ -6,6 +6,7 @@ import { ERROR_CODES } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../../database/redis.service';
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { stepUpSessionKey } from './token.service';
 
 export const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
@@ -108,6 +109,23 @@ export class SessionService {
         data: { revokedAt: new Date() },
       }),
     );
+  }
+
+  /** A user may revoke only their own sessions. */
+  async revokeForUser(sessionId: string, userId: string): Promise<void> {
+    const result = await this.prisma.withElevated((tx) =>
+      tx.userSession.updateMany({
+        where: { id: sessionId, userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    );
+    if (!result.count) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Session not found',
+      });
+    }
+    await this.redis.client.del(stepUpSessionKey(sessionId));
   }
 
   async revokeFamily(familyId: string): Promise<void> {

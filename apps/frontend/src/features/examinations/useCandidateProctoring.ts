@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ProctorEventType, ProctorSessionView } from '@examnexus/shared';
 import { apiPost } from '../../lib/api-client';
+import { randomId } from '../../lib/id';
 
 const HEARTBEAT_MS = 60_000;
 const ROTATE_CHECK_MS = 30_000;
@@ -10,7 +11,7 @@ const ROTATE_BEFORE_MS = 2 * 60_000;
 function stableDeviceId(): string {
   const existing = sessionStorage.getItem('examnexus.proctor.device');
   if (existing) return existing;
-  const generated = globalThis.crypto?.randomUUID?.() ?? `browser-${Date.now()}`;
+  const generated = `browser-${randomId()}`;
   sessionStorage.setItem('examnexus.proctor.device', generated);
   return generated;
 }

@@ -22,7 +22,14 @@ interface AuthContextValue {
   status: AuthStatus;
   challengeToken: string | null;
   login: (identifier: string, password: string) => Promise<LoginResult>;
+  firebaseLogin: (idToken: string) => Promise<LoginResult>;
   pinLogin: (identifier: string, pin: string) => Promise<LoginResult>;
+  adminLogin: (secret: string) => Promise<LoginResult>;
+  changeAdminCredentials: (input: {
+    currentSecret: string;
+    newPassword?: string;
+    newPin?: string;
+  }) => Promise<{ requiresRelogin: true }>;
   verifyMfa: (code?: string, recoveryCode?: string) => Promise<AuthenticatedResult>;
   stepUp: (input: { password?: string; pin?: string; code?: string }) => Promise<StepUpResult>;
   logout: () => Promise<void>;
@@ -85,10 +92,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [acceptLoginResult],
   );
 
+  const firebaseLogin = useCallback(
+    async (idToken: string) =>
+      acceptLoginResult(await publicPost<LoginResult>('/auth/firebase', { idToken })),
+    [acceptLoginResult],
+  );
+
   const pinLogin = useCallback(
     async (identifier: string, pin: string) =>
       acceptLoginResult(await publicPost<LoginResult>('/auth/pin', { identifier, pin })),
     [acceptLoginResult],
+  );
+
+  const adminLogin = useCallback(
+    async (secret: string) =>
+      acceptLoginResult(await publicPost<LoginResult>('/auth/admin/login', { secret })),
+    [acceptLoginResult],
+  );
+
+  const changeAdminCredentials = useCallback(
+    async (input: { currentSecret: string; newPassword?: string; newPin?: string }) => {
+      const result = await apiPost<{ requiresRelogin: true }>('/auth/admin/credentials', input);
+      setAccessToken(null);
+      setChallengeToken(null);
+      setUser(null);
+      setStatus('unauthenticated');
+      queryClient.clear();
+      return result;
+    },
+    [],
   );
 
   const verifyMfa = useCallback(async (code?: string, recoveryCode?: string) => {
@@ -123,8 +155,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, status, challengeToken, login, pinLogin, verifyMfa, stepUp, logout, refreshUser }),
-    [user, status, challengeToken, login, pinLogin, verifyMfa, stepUp, logout, refreshUser],
+    () => ({
+      user,
+      status,
+      challengeToken,
+      login,
+      firebaseLogin,
+      pinLogin,
+      adminLogin,
+      changeAdminCredentials,
+      verifyMfa,
+      stepUp,
+      logout,
+      refreshUser,
+    }),
+    [
+      user,
+      status,
+      challengeToken,
+      login,
+      firebaseLogin,
+      pinLogin,
+      adminLogin,
+      changeAdminCredentials,
+      verifyMfa,
+      stepUp,
+      logout,
+      refreshUser,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,0 +1,291 @@
+import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowRight,
+  BookOpenText,
+  CheckCircle2,
+  ClipboardList,
+  KeyRound,
+  LockKeyhole,
+  Settings2,
+  Sparkles,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { PERMISSIONS, type AttemptSummaryView, type CandidateExamView } from '@examnexus/shared';
+import { apiGet } from '../../lib/api-client';
+import { hasPermission } from '../../components/auth/PermissionGate';
+import { useAuth } from '../auth/AuthProvider';
+
+interface OrganisationRank {
+  id: string;
+  name: string;
+  examsConducted: number;
+}
+
+function LoginPrompt({ title = 'Your account, ready when you are.' }: { title?: string }) {
+  return (
+    <section className="home-panel mx-auto max-w-xl text-center">
+      <LockKeyhole className="mx-auto text-brand" size={28} />
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight">{title}</h1>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">
+        Sign in to continue with your ExamNexus account, or create an organisation account to get
+        started.
+      </p>
+      <div className="mt-6 flex justify-center gap-3">
+        <Link to="/login" className="home-primary-action">
+          Log in <ArrowRight size={16} />
+        </Link>
+        <Link to="/register" className="home-secondary-action">
+          Sign up
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+export function HomePage() {
+  const { status, user } = useAuth();
+  const organisations = useQuery({
+    queryKey: ['home', 'top-organisations'],
+    queryFn: ({ signal }) =>
+      apiGet<OrganisationRank[]>('/organisations/top-exam-providers', { signal }),
+  });
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-8 home-enter">
+      <section className="home-hero overflow-hidden rounded-3xl px-6 py-10 sm:px-10 sm:py-14">
+        <div className="relative z-10 max-w-2xl">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-brand">
+            <Sparkles size={15} /> ExamNexus
+          </p>
+          <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink sm:text-5xl">
+            Exams, connected with confidence.
+          </h1>
+          <p className="mt-4 max-w-xl text-sm leading-7 text-muted sm:text-base">
+            A focused place for organisations, teams, and candidates to manage secure examinations.
+          </p>
+          {status === 'authenticated' && user ? (
+            <p className="mt-6 inline-flex rounded-full border border-brand/20 bg-brand/10 px-4 py-2 text-sm font-medium text-brand">
+              Welcome back, {user.profile?.firstName ?? user.email}.
+            </p>
+          ) : (
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Link to="/login" className="home-primary-action">
+                Log in <ArrowRight size={16} />
+              </Link>
+              <Link to="/register" className="home-secondary-action">
+                Create an account
+              </Link>
+            </div>
+          )}
+        </div>
+        <div aria-hidden="true" className="home-orb home-orb-one" />
+        <div aria-hidden="true" className="home-orb home-orb-two" />
+      </section>
+
+      <section className="home-panel">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="home-eyebrow">Trusted examination partners</p>
+            <h2 className="mt-1 text-xl font-semibold tracking-tight">
+              Top organisations by completed exams
+            </h2>
+          </div>
+          <p className="text-xs text-muted">Live database data</p>
+        </div>
+        {organisations.isLoading ? (
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[1, 2, 3].map((item) => (
+              <div key={item} className="h-20 animate-pulse rounded-2xl bg-surface-2" />
+            ))}
+          </div>
+        ) : null}
+        {organisations.isError ? (
+          <p className="mt-5 rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm text-warning">
+            Organisation data is temporarily unavailable. Please try again shortly.
+          </p>
+        ) : null}
+        {!organisations.isLoading && !organisations.isError && !organisations.data?.length ? (
+          <p className="mt-5 rounded-xl border border-line bg-surface-2 p-5 text-sm text-muted">
+            No approved organisations with completed exams are available yet.
+          </p>
+        ) : null}
+        {organisations.data?.length ? (
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {organisations.data.map((organisation, index) => (
+              <article key={organisation.id} className="home-rank-card">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-brand/10 text-sm font-bold text-brand">
+                  {index + 1}
+                </span>
+                <div>
+                  <h3 className="font-medium">{organisation.name}</h3>
+                  <p className="mt-1 text-xs text-muted">
+                    {organisation.examsConducted} completed{' '}
+                    {organisation.examsConducted === 1 ? 'exam' : 'exams'}
+                  </p>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const { status, user } = useAuth();
+  if (status !== 'authenticated') return <LoginPrompt title="Sign in to view your settings." />;
+  const canManage = hasPermission(
+    user?.permissions ?? [],
+    PERMISSIONS.PLATFORM_CONFIGURATION_MANAGE,
+  );
+  const isSuperAdmin = user?.globalRole === 'SUPER_ADMIN';
+  return (
+    <section className="home-panel mx-auto max-w-2xl home-enter">
+      <Settings2 className="text-brand" size={28} />
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight">Settings</h1>
+      <p className="mt-2 text-sm leading-6 text-muted">
+        Settings are protected by your account permissions.
+      </p>
+      {canManage ? (
+        <div className="mt-6 rounded-2xl border border-brand/20 bg-brand/10 p-5">
+          <p className="font-medium text-brand">Platform administrator access</p>
+          <p className="mt-1 text-sm text-muted">
+            You can review and change platform configuration settings.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link to="/admin/configuration" className="home-primary-action">
+              Open platform settings <ArrowRight size={16} />
+            </Link>
+            {isSuperAdmin && (
+              <Link to="/admin/credentials" className="home-secondary-action">
+                Change admin credentials <KeyRound size={16} />
+              </Link>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-6 rounded-2xl border border-line bg-surface-2 p-5">
+          <p className="font-medium">Read-only access</p>
+          <p className="mt-1 text-sm text-muted">
+            There are no platform settings available for your role. Only authenticated Super Admins
+            can change platform settings.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ActivityPage() {
+  const { status, user } = useAuth();
+  const isCandidate = Boolean(user?.tenantRoles?.includes('CANDIDATE'));
+  const attempts = useQuery({
+    queryKey: ['home', 'activity'],
+    queryFn: ({ signal }) => apiGet<AttemptSummaryView[]>('/candidate/attempts', { signal }),
+    enabled: status === 'authenticated' && isCandidate,
+  });
+  if (status !== 'authenticated') return <LoginPrompt title="Log in to view your activity." />;
+  return (
+    <section className="home-panel mx-auto max-w-3xl home-enter">
+      <ClipboardList className="text-brand" size={28} />
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight">Activity</h1>
+      <p className="mt-2 text-sm text-muted">Your recent examination activity, when available.</p>
+      {!isCandidate ? (
+        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+          No personal examination activity is available for this account.
+        </p>
+      ) : attempts.isLoading ? (
+        <div className="mt-6 space-y-3">
+          {[1, 2, 3].map((item) => (
+            <div key={item} className="h-16 animate-pulse rounded-xl bg-surface-2" />
+          ))}
+        </div>
+      ) : attempts.isError ? (
+        <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+          Your activity could not be loaded. Please try again.
+        </p>
+      ) : !attempts.data?.length ? (
+        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+          You have no examination activity yet.
+        </p>
+      ) : (
+        <div className="mt-6 space-y-3">
+          {attempts.data.slice(0, 10).map((attempt) => (
+            <div
+              key={attempt.id}
+              className="flex items-center justify-between gap-3 rounded-2xl border border-line p-4"
+            >
+              <div>
+                <p className="font-medium">{attempt.examinationTitle}</p>
+                <p className="mt-1 text-xs text-muted">
+                  Attempt {attempt.attemptNumber} ·{' '}
+                  {attempt.submittedAt
+                    ? new Date(attempt.submittedAt).toLocaleDateString()
+                    : 'Not submitted'}
+                </p>
+              </div>
+              <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
+                {attempt.status.replaceAll('_', ' ')}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function InstructionsPage() {
+  const { status, user } = useAuth();
+  const isCandidate = Boolean(user?.tenantRoles?.includes('CANDIDATE'));
+  const exams = useQuery({
+    queryKey: ['home', 'instructions'],
+    queryFn: ({ signal }) => apiGet<CandidateExamView[]>('/candidate/exams', { signal }),
+    enabled: status === 'authenticated' && isCandidate,
+  });
+  if (status !== 'authenticated')
+    return <LoginPrompt title="Log in to view your examination instructions." />;
+  return (
+    <section className="home-panel mx-auto max-w-3xl home-enter">
+      <BookOpenText className="text-brand" size={28} />
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight">Guidelines & instructions</h1>
+      <p className="mt-2 text-sm text-muted">
+        Published by the organisation that created your examination.
+      </p>
+      {!isCandidate ? (
+        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+          No examination instructions are available for this account.
+        </p>
+      ) : exams.isLoading ? (
+        <div className="mt-6 h-28 animate-pulse rounded-xl bg-surface-2" />
+      ) : exams.isError ? (
+        <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+          Instructions could not be loaded. Please try again.
+        </p>
+      ) : !exams.data?.some((exam) => exam.instructions) ? (
+        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+          No published examination instructions are available yet.
+        </p>
+      ) : (
+        <div className="mt-6 space-y-4">
+          {exams.data
+            .filter((exam) => exam.instructions)
+            .map((exam) => (
+              <article key={exam.id} className="rounded-2xl border border-line p-5">
+                <h2 className="font-medium">{exam.title}</h2>
+                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted">
+                  {exam.instructions}
+                </p>
+                {exam.available && (
+                  <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-success">
+                    <CheckCircle2 size={14} /> Available to take
+                  </p>
+                )}
+              </article>
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}

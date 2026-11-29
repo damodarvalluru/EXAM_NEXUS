@@ -48,6 +48,7 @@ enum AuthMethod {
   SSO_OIDC
   SSO_SAML
   API_KEY
+  GOOGLE
 }
 
 enum MfaType {
@@ -206,6 +207,7 @@ enum NotificationChannel {
   IN_APP
   WEBHOOK
   PUSH
+  WHATSAPP
 }
 
 enum SubscriptionStatus {
@@ -273,18 +275,25 @@ model Organisation {
 }
 
 model OrganisationVerification {
-  id           String       @id @default(uuid()) @db.VarChar(36)
-  tenantId     String       @db.VarChar(36)
-  organisation Organisation @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  stage        String       @db.VarChar(80)
-  status       String       @db.VarChar(40)
-  documentKeys Json?
-  notes        String?      @db.Text
-  reviewerId   String?      @db.VarChar(36)
-  reviewedAt   DateTime?
-  createdAt    DateTime     @default(now())
+  id                   String       @id @default(uuid()) @db.VarChar(36)
+  tenantId             String       @db.VarChar(36)
+  organisation         Organisation @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  stage                String       @db.VarChar(80)
+  status               String       @db.VarChar(40)
+  decision             String?      @db.VarChar(40)
+  decisionSource       String?      @db.VarChar(40)
+  reason               String?      @db.Text
+  riskLevel            String?      @db.VarChar(20)
+  manualReviewRequired Boolean      @default(false)
+  criteria             Json?
+  documentKeys         Json?
+  notes                String?      @db.Text
+  reviewerId           String?      @db.VarChar(36)
+  reviewedAt           DateTime?
+  createdAt            DateTime     @default(now())
 
   @@index([tenantId, createdAt])
+  @@index([tenantId, decision])
   @@map("organisation_verifications")
 }
 
@@ -315,6 +324,7 @@ model User {
   mfaMethods         MfaMethod[]
   recoveryCodes      RecoveryCode[]
   superAdminPin      SuperAdminCredential?
+  identities         UserIdentity[]
   auditLogs          AuditLog[]
   notifications      Notification[]
   createdRoles       Role[]                   @relation("RoleCreatedBy")
@@ -344,6 +354,24 @@ model UserProfile {
   updatedAt   DateTime @updatedAt
 
   @@map("user_profiles")
+}
+
+/** Verified external sign-in identities. A token never grants a platform role. */
+model UserIdentity {
+  id             String   @id @default(uuid()) @db.VarChar(36)
+  tenantId       String?  @db.VarChar(36)
+  userId         String   @db.VarChar(36)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider       String   @db.VarChar(40)
+  providerUserId String   @db.VarChar(320)
+  email          String?  @db.VarChar(320)
+  lastUsedAt     DateTime?
+  createdAt      DateTime @default(now())
+
+  @@unique([provider, providerUserId])
+  @@unique([userId, provider])
+  @@index([tenantId, provider])
+  @@map("user_identities")
 }
 
 model OrganisationMembership {
@@ -1255,7 +1283,12 @@ model Notification {
   subject           String?             @db.VarChar(300)
   body              String              @db.Text
   status            String              @default("PENDING") @db.VarChar(40)
+  provider          String?             @db.VarChar(80)
   providerMessageId String?             @db.VarChar(200)
+  providerResponse  Json?
+  attempts          Int                 @default(0)
+  lastAttemptAt     DateTime?
+  lastError         String?             @db.Text
   sentAt            DateTime?
   readAt            DateTime?
   createdAt         DateTime            @default(now())
