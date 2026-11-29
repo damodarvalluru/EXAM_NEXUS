@@ -69,9 +69,10 @@ describe('LocalStorageAdapter', () => {
     await expect(adapter.check()).resolves.toEqual({ status: 'up', adapter: 'local', path: root });
   });
 
-  it('reports down when the root is missing', async () => {
+  it('creates a missing root before reporting readiness', async () => {
     await rm(root, { recursive: true, force: true });
-    await expect(adapter.check()).resolves.toEqual({ status: 'down', adapter: 'local', path: root });
+    await expect(adapter.check()).resolves.toEqual({ status: 'up', adapter: 'local', path: root });
+    expect((await stat(root)).isDirectory()).toBe(true);
   });
 
   it('reports down when the root is a file', async () => {

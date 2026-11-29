@@ -39,6 +39,9 @@ export class LocalStorageAdapter implements StorageAdapter {
   async check(): Promise<StorageHealth> {
     const path = resolve(this.root);
     try {
+      // A managed deployment may not ship an empty storage directory. Creating
+      // it here keeps readiness honest while matching put()'s existing behaviour.
+      await mkdir(path, { recursive: true });
       const info = await stat(path);
       return { status: info.isDirectory() ? 'up' : 'down', adapter: this.name, path };
     } catch {
