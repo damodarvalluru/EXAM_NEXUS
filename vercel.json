@@ -1,0 +1,29 @@
+{
+  "$schema": "openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "installCommand": "corepack enable && corepack prepare pnpm@12.3.4 --activate && pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm --filter @examnexus/shared build && pnpm --filter @examnexus/web build",
+  "outputDirectory": "apps/frontend/dist",
+  "routes": [
+    {
+      "src": "/api/(.*)",
+      "dest": "${BACKEND_URL}/api/$1",
+      "env": ["BACKEND_URL"]
+    },
+    {
+      "src": "/health/(.*)",
+      "dest": "${BACKEND_URL}/health/$1",
+      "env": ["BACKEND_URL"]
+    },
+    {
+      "src": "/docs/(.*)",
+      "dest": "${BACKEND_URL}/docs/$1",
+      "env": ["BACKEND_URL"]
+    },
+    {
+      "src": "/docs",
+      "dest": "${BACKEND_URL}/docs",
+      "env": ["BACKEND_URL"]
+    }
+  ]
+}
