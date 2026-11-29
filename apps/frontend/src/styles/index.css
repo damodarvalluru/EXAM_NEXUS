@@ -97,6 +97,68 @@ body {
   .home-rank-card:hover {
     border-color: color-mix(in srgb, var(--color-brand) 30%, var(--color-line));
   }
+  .guidelines-hero {
+    @apply relative overflow-hidden border border-line bg-surface shadow-[0_18px_45px_rgba(15,23,42,0.07)];
+    background-image: radial-gradient(
+      circle at 92% 12%,
+      color-mix(in srgb, var(--color-brand) 14%, transparent),
+      transparent 42%
+    );
+  }
+  .guideline-section {
+    @apply transition duration-200;
+  }
+  .guideline-section:hover {
+    border-color: color-mix(in srgb, var(--color-brand) 24%, var(--color-line));
+  }
+  .home-procedure-card {
+    @apply flex h-full flex-col rounded-2xl border border-line bg-surface-2 p-4 transition duration-200;
+  }
+  .home-procedure-card:hover {
+    border-color: color-mix(in srgb, var(--color-brand) 28%, var(--color-line));
+    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
+    transform: translateY(-2px);
+  }
+  .admin-metric-card {
+    @apply relative overflow-hidden rounded-2xl border border-line bg-surface p-5 shadow-card transition duration-200;
+    animation: admin-metric-enter 420ms ease-out both;
+  }
+  .admin-metric-card::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--color-brand) 55%, transparent),
+      transparent
+    );
+    opacity: 0.7;
+  }
+  .admin-metric-card:hover {
+    border-color: color-mix(in srgb, var(--color-brand) 30%, var(--color-line));
+    box-shadow: 0 16px 32px rgba(15, 23, 42, 0.09);
+    transform: translateY(-2px);
+  }
+  .admin-metric-icon {
+    @apply grid h-9 w-9 shrink-0 place-items-center rounded-xl;
+  }
+  .admin-metric-icon-brand {
+    @apply bg-brand/10 text-brand;
+  }
+  .admin-metric-icon-warning {
+    @apply bg-warning/10 text-warning;
+  }
+  .admin-metric-icon-success {
+    @apply bg-success/10 text-success;
+  }
+  .admin-panel {
+    @apply transition duration-200;
+  }
+  .admin-panel:hover {
+    border-color: color-mix(in srgb, var(--color-brand) 22%, var(--color-line));
+  }
 }
 
 .home-enter {
@@ -139,9 +201,67 @@ body {
     transform: translateY(12px) translateX(-8px);
   }
 }
+.admin-dashboard-enter {
+  animation: admin-dashboard-enter 480ms ease-out both;
+}
+@keyframes admin-dashboard-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes admin-metric-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (max-width: 640px) {
+  .home-panel,
+  .guidelines-hero,
+  .guideline-section {
+    min-width: 0;
+    border-radius: 1.25rem;
+    padding: 1.125rem;
+  }
+  .home-hero {
+    border-radius: 1.25rem;
+    padding: 1.5rem 1.25rem;
+  }
+  .home-primary-action,
+  .home-secondary-action {
+    width: 100%;
+  }
+  .guidelines-hero > div:first-child {
+    gap: 0.75rem;
+  }
+  .guidelines-page h1,
+  .guidelines-page h2,
+  .guidelines-page h3,
+  .guidelines-page p {
+    overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 641px) and (max-width: 1024px) {
+  .home-panel,
+  .guidelines-hero,
+  .guideline-section {
+    padding: 1.5rem;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .home-enter,
-  .home-orb {
+  .home-orb,
+  .admin-dashboard-enter,
+  .admin-metric-card {
     animation: none;
   }
 }

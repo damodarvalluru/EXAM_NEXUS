@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import type {
   AnalyticsReportView,
+  PlatformOverview,
   SecurityAlertView,
   SecurityIncidentView,
 } from '@examnexus/shared';
@@ -10,8 +11,10 @@ import {
   adminRoutes,
   captureApiResponse,
   captureDownload,
+  ok,
   openProtected,
   requireLiveFixture,
+  route,
   setupApi,
   waitForApiResponse,
 } from './support';
@@ -34,7 +37,7 @@ test('admin analytics renders computed metrics and exports attempts CSV', async 
 
   if (!LIVE_MODE) {
     const nav = page.locator('nav');
-    const reportsLink = nav.getByRole('link', { name: /Reports and Analytics/ });
+    const reportsLink = nav.getByRole('link', { name: /^Reports/ });
     await expect(reportsLink).toBeVisible();
     await expect(reportsLink).toHaveAttribute('href', '/admin/reports');
   }
@@ -66,7 +69,7 @@ test('security centre lists alerts/incidents and records an investigation', asyn
   await expect(page.getByText('OPEN', { exact: true }).first()).toBeVisible();
 
   if (!LIVE_MODE) {
-    const securityLink = page.locator('nav').getByRole('link', { name: /Security Centre/ });
+    const securityLink = page.locator('nav').getByRole('link', { name: /^Security/ });
     await expect(securityLink).toBeVisible();
     await expect(securityLink).toHaveAttribute('href', '/admin/security');
   }

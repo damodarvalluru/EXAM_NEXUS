@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 import {
   ArrowRight,
   BookOpenText,
@@ -82,6 +83,86 @@ export function HomePage() {
         <div aria-hidden="true" className="home-orb home-orb-two" />
       </section>
 
+      <section className="home-panel" aria-labelledby="home-procedures-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="home-eyebrow">App procedures</p>
+            <h2 id="home-procedures-heading" className="mt-1 text-xl font-semibold tracking-tight">
+              Start with the right process
+            </h2>
+          </div>
+          <p className="text-xs text-muted">Steps follow the current ExamNexus workflow</p>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <ProcedureCard
+            icon={<KeyRound size={18} />}
+            title="Register"
+            text="Create an organisation account and submit verification evidence."
+            steps={[
+              'Enter organisation and primary administrator details.',
+              'Add registration documents where available.',
+              'Confirm the administrator email from the verification message.',
+            ]}
+            link={{ to: '/register', label: 'Open registration' }}
+          />
+          <ProcedureCard
+            icon={<CheckCircle2 size={18} />}
+            title="Verify"
+            text="Review the recorded evidence and the human decision."
+            steps={[
+              'Decision support records criteria and a risk level.',
+              'An authorised reviewer records approve, request info, reject or suspend.',
+              'The reason and reviewer remain in the verification history.',
+            ]}
+            link={{ to: '/guidelines', label: 'Read verification procedure' }}
+          />
+          <ProcedureCard
+            icon={<ClipboardList size={18} />}
+            title="Take an exam"
+            text="Find an assigned examination and follow its published instructions."
+            steps={[
+              'Open My Examinations and check availability.',
+              'Start the attempt and use the server-controlled timer.',
+              'Save answers, then submit the examination.',
+            ]}
+            link={{ to: '/candidate/exams', label: 'Open my examinations' }}
+          />
+          <ProcedureCard
+            icon={<LockKeyhole size={18} />}
+            title="Exam restrictions"
+            text="Understand the controls configured for an examination."
+            steps={[
+              'Duration, attempts and availability come from the examination record.',
+              'Security policy fields define browser, camera, URL and reconnection controls.',
+              'Proctoring signals are advisory and never auto-disqualify a candidate.',
+            ]}
+            link={{ to: '/guidelines', label: 'Read restriction guidance' }}
+          />
+          <ProcedureCard
+            icon={<BookOpenText size={18} />}
+            title="Guideline Book"
+            text="Open the complete Instruction Center."
+            steps={[
+              'Review registration and verification procedures.',
+              'Check examination rules, restrictions and advisory review.',
+              'See where no platform-wide fine schedule is configured.',
+            ]}
+            link={{ to: '/guidelines', label: 'Open Guideline Book' }}
+          />
+          <ProcedureCard
+            icon={<Sparkles size={18} />}
+            title="Platform status"
+            text="Inspect live activity and account settings."
+            steps={[
+              'Activity shows recent examination attempts when available.',
+              'Settings links to permitted platform administration screens.',
+              'Access is governed by the account permissions in your session.',
+            ]}
+            link={{ to: '/activity', label: 'View activity' }}
+          />
+        </div>
+      </section>
+
       <section className="home-panel">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -129,6 +210,43 @@ export function HomePage() {
         ) : null}
       </section>
     </div>
+  );
+}
+
+function ProcedureCard({
+  icon,
+  title,
+  text,
+  steps,
+  link,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
+  steps: string[];
+  link: { to: string; label: string };
+}) {
+  return (
+    <article className="home-procedure-card">
+      <div className="flex items-center gap-2">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand">
+          {icon}
+        </span>
+        <h3 className="text-sm font-semibold tracking-tight">{title}</h3>
+      </div>
+      <p className="mt-3 text-sm leading-6 text-muted">{text}</p>
+      <ol className="mt-3 space-y-1.5 text-xs leading-5 text-muted">
+        {steps.map((step, index) => (
+          <li key={step} className="flex gap-2">
+            <span className="font-semibold text-brand">{index + 1}.</span>
+            <span>{step}</span>
+          </li>
+        ))}
+      </ol>
+      <Link to={link.to} className="mt-auto pt-4 text-xs font-semibold text-brand underline">
+        {link.label}
+      </Link>
+    </article>
   );
 }
 
@@ -244,48 +362,103 @@ export function InstructionsPage() {
     queryFn: ({ signal }) => apiGet<CandidateExamView[]>('/candidate/exams', { signal }),
     enabled: status === 'authenticated' && isCandidate,
   });
-  if (status !== 'authenticated')
-    return <LoginPrompt title="Log in to view your examination instructions." />;
+
   return (
-    <section className="home-panel mx-auto max-w-3xl home-enter">
-      <BookOpenText className="text-brand" size={28} />
-      <h1 className="mt-4 text-2xl font-semibold tracking-tight">Guidelines & instructions</h1>
-      <p className="mt-2 text-sm text-muted">
-        Published by the organisation that created your examination.
-      </p>
-      {!isCandidate ? (
-        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
-          No examination instructions are available for this account.
+    <div className="mx-auto max-w-4xl space-y-6 home-enter">
+      <section className="home-panel">
+        <BookOpenText className="text-brand" size={28} />
+        <h1 className="mt-4 text-2xl font-semibold tracking-tight">Guidelines & instructions</h1>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
+          A concise overview of the instructions and guidelines that apply in ExamNexus. The
+          complete, source-backed guidance is available in the Instruction Center.
         </p>
-      ) : exams.isLoading ? (
-        <div className="mt-6 h-28 animate-pulse rounded-xl bg-surface-2" />
-      ) : exams.isError ? (
-        <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
-          Instructions could not be loaded. Please try again.
-        </p>
-      ) : !exams.data?.some((exam) => exam.instructions) ? (
-        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
-          No published examination instructions are available yet.
-        </p>
-      ) : (
-        <div className="mt-6 space-y-4">
-          {exams.data
-            .filter((exam) => exam.instructions)
-            .map((exam) => (
-              <article key={exam.id} className="rounded-2xl border border-line p-5">
-                <h2 className="font-medium">{exam.title}</h2>
-                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted">
-                  {exam.instructions}
-                </p>
-                {exam.available && (
-                  <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-success">
-                    <CheckCircle2 size={14} /> Available to take
-                  </p>
-                )}
-              </article>
-            ))}
+        <div className="mt-6 grid gap-3 sm:grid-cols-3">
+          <InstructionOverview
+            icon={<BookOpenText size={17} />}
+            title="Exam instructions"
+            text="Published by the organisation that created the examination and repeated inside the attempt."
+          />
+          <InstructionOverview
+            icon={<CheckCircle2 size={17} />}
+            title="Verification"
+            text="Evidence is checked, a risk level is recorded, and an authorised reviewer decides the outcome."
+          />
+          <InstructionOverview
+            icon={<LockKeyhole size={17} />}
+            title="Attempt controls"
+            text="Server-controlled timing, configured security policies, and advisory proctoring review."
+          />
         </div>
+      </section>
+
+      {status !== 'authenticated' ? (
+        <LoginPrompt title="Log in to view your examination instructions." />
+      ) : (
+        <section className="home-panel">
+          <h2 className="text-lg font-semibold tracking-tight">Your examination instructions</h2>
+          <p className="mt-1 text-sm text-muted">
+            Published by the organisation that created your examination.
+          </p>
+          {!isCandidate ? (
+            <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+              No examination instructions are available for this account.
+            </p>
+          ) : exams.isLoading ? (
+            <div className="mt-6 h-28 animate-pulse rounded-xl bg-surface-2" />
+          ) : exams.isError ? (
+            <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+              Instructions could not be loaded. Please try again.
+            </p>
+          ) : !exams.data?.some((exam) => exam.instructions) ? (
+            <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+              No published examination instructions are available yet.
+            </p>
+          ) : (
+            <div className="mt-6 space-y-4">
+              {exams.data
+                .filter((exam) => exam.instructions)
+                .map((exam) => (
+                  <article key={exam.id} className="rounded-2xl border border-line p-5">
+                    <h3 className="font-medium">{exam.title}</h3>
+                    <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted">
+                      {exam.instructions}
+                    </p>
+                    {exam.available && (
+                      <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-success">
+                        <CheckCircle2 size={14} /> Available to take
+                      </p>
+                    )}
+                  </article>
+                ))}
+            </div>
+          )}
+        </section>
       )}
-    </section>
+
+      <div className="flex justify-center">
+        <Link to="/guidelines" className="home-primary-action">
+          View the Guideline Book / Instruction Center <ArrowRight size={16} />
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function InstructionOverview({
+  icon,
+  title,
+  text,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
+}) {
+  return (
+    <article className="rounded-2xl border border-line bg-surface-2 p-4">
+      <span className="flex items-center gap-2 text-sm font-semibold text-brand">
+        {icon} {title}
+      </span>
+      <p className="mt-2 text-sm leading-6 text-muted">{text}</p>
+    </article>
   );
 }

@@ -61,6 +61,7 @@ import {
 } from './features/advanced/CertificatePages';
 import { ModulePlaceholderPage } from './features/platform/ModulePlaceholderPage';
 import { NotFoundPage } from './features/platform/NotFoundPage';
+import { GuidelinesPage } from './features/platform/GuidelinesPage';
 import {
   ActivityPage,
   HomePage,
@@ -99,6 +100,7 @@ function RoutesContent() {
         <Route path="settings" element={<SettingsPage />} />
         <Route path="activity" element={<ActivityPage />} />
         <Route path="instructions" element={<InstructionsPage />} />
+        <Route path="guidelines" element={<GuidelinesPage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="admin/login" element={<AdminLoginPage />} />
         <Route path="mfa" element={<MfaPage />} />
