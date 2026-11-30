@@ -895,6 +895,9 @@ export class AuthService {
     const otpKey = `pwdreset:otp:${identityHash}`;
     const codeHash = this.crypto.sha256(`${code}:${user.id}:${identityHash}`);
     const expiresAt = new Date(Date.now() + MOBILE_OTP_TTL_SECONDS * 1000).toISOString();
+    // A resend starts a fresh OTP attempt window; stale failures must not be
+    // allowed to consume a code the user has not received yet.
+    await this.rateLimit.clearFailures('password-reset-otp', identityHash);
     await this.redis.client.set(
       otpKey,
       JSON.stringify({ userId: user.id, codeHash, expiresAt }),
@@ -910,6 +913,9 @@ export class AuthService {
 
     // Use the existing notification pipeline so SMS delivery follows the
     // deployment's configured webhook/Twilio provider and stays auditable.
+    // The persisted row deliberately omits the OTP; only the in-memory object
+    // handed to the provider carries the secret, so a database read cannot
+    // reveal a code that may still be valid.
     const notification = await this.prisma.withElevated((tx) =>
       tx.notification.create({
         data: {
@@ -919,7 +925,7 @@ export class AuthService {
           templateKey: 'auth.password_reset.otp',
           recipient: normalized,
           subject: null,
-          body: `Your ExamNexus password reset code is ${code}. It expires in 10 minutes.`,
+          body: 'Your ExamNexus password reset code was sent by SMS. It expires in 10 minutes.',
           status: 'PENDING',
         },
         select: {
@@ -934,7 +940,13 @@ export class AuthService {
         },
       }),
     );
-    const delivered = await this.notifications.dispatch(notification, request);
+    const delivered = await this.notifications.dispatch(
+      {
+        ...notification,
+        body: `Your ExamNexus password reset code is ${code}. It expires in 10 minutes.`,
+      },
+      request,
+    );
     const development = this.config.get<string>('app.environment') !== 'production';
     if (!delivered && !development) {
       await this.redis.client.del(otpKey);

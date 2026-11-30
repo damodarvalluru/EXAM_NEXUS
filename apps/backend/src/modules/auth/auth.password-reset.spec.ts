@@ -177,6 +177,10 @@ describe('mobile-number password reset', () => {
       expect.objectContaining({ channel: 'SMS', recipient: MOBILE }),
       fixture.request,
     );
+    const createdBody = (fixture.tx.notification.create as jest.Mock).mock.calls[0][0].data.body as string;
+    const dispatchedBody = (fixture.notifications.dispatch as jest.Mock).mock.calls[0][0].body as string;
+    expect(createdBody).not.toContain(issued.code!);
+    expect(dispatchedBody).toContain(issued.code!);
     const otpKey = `pwdreset:otp:${sha(MOBILE)}`;
     const stored = JSON.parse(fixture.redis.store.get(otpKey)!) as {
       userId: string;
@@ -252,6 +256,28 @@ describe('mobile-number password reset', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('clears stale OTP failures when a fresh code is sent', async () => {
+    const fixture = passwordResetFixture();
+    const first = await fixture.service.requestMobilePasswordReset(MOBILE, fixture.request);
+    const wrongCode = first.code === '000000' ? '111111' : '000000';
+    await expect(
+      fixture.service.verifyMobilePasswordReset(MOBILE, wrongCode, fixture.request),
+    ).rejects.toThrow('Invalid or expired OTP');
+
+    fixture.redis.store.delete(`pwdreset:otp:cooldown:${sha(MOBILE)}`);
+    (fixture.rateLimit.recordFailure as jest.Mock).mockResolvedValue(1);
+    const renewed = await fixture.service.requestMobilePasswordReset(MOBILE, fixture.request);
+    expect(fixture.rateLimit.clearFailures).toHaveBeenCalledWith('password-reset-otp', sha(MOBILE));
+
+    await expect(
+      fixture.service.verifyMobilePasswordReset(MOBILE, wrongCode, fixture.request),
+    ).rejects.toThrow('Invalid or expired OTP');
+    expect(fixture.redis.store.has(`pwdreset:otp:${sha(MOBILE)}`)).toBe(true);
+    await expect(
+      fixture.service.verifyMobilePasswordReset(MOBILE, renewed.code!, fixture.request),
+    ).resolves.toEqual({ ticket: expect.any(String), expiresIn: 300 });
   });
 
   it('applies shared rate limits to OTP requests, verification and confirmation', async () => {
