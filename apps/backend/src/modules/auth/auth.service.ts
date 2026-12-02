@@ -881,6 +881,9 @@ export class AuthService {
       throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
     }
 
+    // A per-number cap still applies when an attacker rotates source IPs.
+    await this.rateLimit.consume('password-reset-mobile', identityHash, 5, 15 * 60);
+
     const cooldownKey = `pwdreset:otp:cooldown:${identityHash}`;
     const cooldownUntilRaw = await this.redis.client.get(cooldownKey);
     const cooldownUntil = Number(cooldownUntilRaw);

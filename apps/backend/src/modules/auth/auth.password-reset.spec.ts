@@ -13,6 +13,8 @@ interface FixtureOptions {
   userOverrides?: Record<string, unknown>;
   delivered?: boolean;
   environment?: string;
+  /** Exercises the digits-only SQL lookup rather than the typed fallback. */
+  useRaw?: boolean;
 }
 
 function passwordResetFixture(options: FixtureOptions = {}) {
@@ -58,18 +60,27 @@ function passwordResetFixture(options: FixtureOptions = {}) {
       ),
     },
     notification: {
-      create: jest.fn(async () => ({
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
         id: 'notification-1',
         tenantId: user.tenantId,
         channel: 'SMS',
         templateKey: 'auth.password_reset.otp',
-        recipient: MOBILE,
+        recipient: String(data.recipient ?? MOBILE),
         subject: null,
-        body: 'code',
+        body: String(data.body ?? 'code'),
         status: 'PENDING',
       })),
     },
   };
+  if (options.useRaw) {
+    const results = [
+      user.profile?.phone ? [{ userId: user.id, phone: user.profile.phone }] : [],
+      options.candidate?.userId ? [{ userId: options.candidate.userId, phone: options.candidate.phone }] : [],
+      options.organisation ? [{ id: options.organisation.id, contactPhone: options.organisation.contactPhone }] : [],
+    ];
+    let call = 0;
+    (tx as unknown as { $queryRaw: jest.Mock }).$queryRaw = jest.fn(async () => results[call++] ?? []);
+  }
   const prisma = {
     withElevated: jest.fn(async (work: (transaction: unknown) => Promise<unknown>) => work(tx)),
   };
@@ -290,6 +301,13 @@ describe('mobile-number password reset', () => {
       900,
     );
     expect(fixture.rateLimit.consume).toHaveBeenCalledWith('password-reset-ip', '127.0.0.1', 30, 900);
+    // A per-number cap also protects against an attacker rotating source IPs.
+    expect(fixture.rateLimit.consume).toHaveBeenCalledWith(
+      'password-reset-mobile',
+      sha(MOBILE),
+      5,
+      900,
+    );
     await fixture.service.verifyMobilePasswordReset(MOBILE, issued.code!, fixture.request);
     expect(fixture.rateLimit.consume).toHaveBeenCalledWith(
       'password-reset-verify',
@@ -441,5 +459,46 @@ describe('mobile-number password reset', () => {
     expect(fixture.audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'auth.password_reset.completed', outcome: 'SUCCESS' }),
     );
+  });
+
+  it('combines a selected country code with a local number before matching', async () => {
+    const fixture = passwordResetFixture({ profilePhone: '+91 99129 88310', useRaw: true });
+    const issued = await fixture.service.requestMobilePasswordReset('99129 88310', fixture.request, '+91');
+
+    expect(issued.code).toMatch(/^\d{6}$/);
+    expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'SMS', recipient: '+919912988310' }),
+      fixture.request,
+    );
+    const stored = JSON.parse(fixture.redis.store.get(`pwdreset:otp:${sha('+919912988310')}`)!) as {
+      userId: string;
+    };
+    expect(stored.userId).toBe('user-1');
+  });
+
+  it('matches legacy stored values containing spaces through the SQL lookup', async () => {
+    const fixture = passwordResetFixture({ profilePhone: '+1 (555) 123-4567', useRaw: true });
+    const issued = await fixture.service.requestMobilePasswordReset('+1 555 123 4567', fixture.request);
+
+    expect(issued.code).toMatch(/^\d{6}$/);
+    expect((fixture.tx as unknown as { $queryRaw: jest.Mock }).$queryRaw).toHaveBeenCalledTimes(3);
+    expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ recipient: '+15551234567' }),
+      fixture.request,
+    );
+  });
+
+  it('rejects unknown country codes and numbers that do not name the registered subscriber', async () => {
+    const malformed = passwordResetFixture({ useRaw: true });
+    await expect(
+      malformed.service.requestMobilePasswordReset('+999123456789', malformed.request),
+    ).rejects.toThrow(MISMATCH_MESSAGE);
+    expect(malformed.notifications.dispatch).not.toHaveBeenCalled();
+
+    const mismatch = passwordResetFixture({ profilePhone: '+15551234567', useRaw: true });
+    await expect(
+      mismatch.service.requestMobilePasswordReset('+15551234568', mismatch.request),
+    ).rejects.toThrow(MISMATCH_MESSAGE);
+    expect(mismatch.notifications.dispatch).not.toHaveBeenCalled();
   });
 });
