@@ -80,7 +80,7 @@ export function LoginPage() {
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           <div>
             <label htmlFor="identifier" className="mb-1 block text-xs font-medium">
-              Email or username
+              Official organisation email or username
             </label>
             <input
               id="identifier"
@@ -123,7 +123,7 @@ export function LoginPage() {
         </Button>
         {!googleConfigured && (
           <p className="mt-2 text-xs text-muted">
-            Google sign-in is not configured for this deployment. Use your registered email or
+            Google sign-in is not configured for this deployment. Use your registered official email or
             username.
           </p>
         )}

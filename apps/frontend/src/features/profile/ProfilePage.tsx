@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MfaEnrollment, RecoveryCodesResult, SessionView, UserView } from '@examnexus/shared';
+import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
@@ -125,8 +126,9 @@ export function ProfilePage() {
           <Card title="Password" subtitle="Changing the password revokes every active session.">
             <div className="space-y-2">
               <input className="input" type="password" placeholder="Current password" value={passwordInput.currentPassword} onChange={(event) => setPasswordInput({ ...passwordInput, currentPassword: event.target.value })} />
-              <input className="input" type="password" placeholder="New password (12+ characters)" value={passwordInput.newPassword} onChange={(event) => setPasswordInput({ ...passwordInput, newPassword: event.target.value })} />
-              <Button disabled={changePassword.isPending || !passwordInput.currentPassword || passwordInput.newPassword.length < 12} onClick={() => changePassword.mutate()}>Change password</Button>
+              <input className="input" type="password" placeholder="New password" value={passwordInput.newPassword} onChange={(event) => setPasswordInput({ ...passwordInput, newPassword: event.target.value })} />
+              <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+              <Button disabled={changePassword.isPending || !passwordInput.currentPassword || !isStrongPassword(passwordInput.newPassword)} onClick={() => changePassword.mutate()}>Change password</Button>
             </div>
           </Card>
         </div>

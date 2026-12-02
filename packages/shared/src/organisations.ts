@@ -3,8 +3,10 @@ import type { OrganisationStatus, UserStatus } from './enums';
 export interface OrganisationView {
   id: string;
   name: string;
+  legalName: string | null;
   slug: string;
   registrationNumber: string | null;
+  totalStudents: number | null;
   officialEmail: string;
   contactPhone: string | null;
   website: string | null;

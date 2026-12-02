@@ -3,24 +3,39 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle2, FileUp } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { publicPost } from '../../lib/api-client';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 
+const DOCUMENT_TYPES = [
+  { value: 'REGISTRATION', label: 'Legal registration certificate' },
+  { value: 'GOVERNMENT_APPROVAL', label: 'Government approval' },
+  { value: 'ADDITIONAL', label: 'Supporting document' },
+  { value: 'ID_PROOF', label: 'ID proof' },
+  { value: 'ADDRESS_PROOF', label: 'Address proof' },
+] as const;
+
+const strongPassword = z
+  .string()
+  .max(200)
+  .refine(isStrongPassword, 'Use 12+ characters with uppercase, lowercase, number and special character');
+
 const schema = z.object({
   name: z.string().min(2).max(255),
+  legalName: z.string().min(2).max(255),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and hyphens'),
   officialEmail: z.string().email(),
-  registrationNumber: z.string().optional(),
-  contactPhone: z.string().optional(),
-  website: z.string().optional(),
-  addressLine: z.string().optional(),
-  city: z.string().optional(),
-  country: z.string().optional(),
+  registrationNumber: z.string().max(120).optional(),
+  contactPhone: z.string().min(8).max(32),
+  website: z.string().min(3).max(500),
+  totalStudents: z.coerce.number().int().min(1).max(10_000_000),
+  addressLine: z.string().min(1).max(255),
+  city: z.string().min(1).max(120),
+  country: z.string().min(2).max(120),
   adminFirstName: z.string().min(1).max(120),
   adminLastName: z.string().min(1).max(120),
-  adminEmail: z.string().email(),
-  adminPassword: z.string().min(12, 'Use at least 12 characters'),
+  adminPassword: strongPassword,
 });
 
 type FormValues = z.infer<typeof schema>;
@@ -45,13 +60,13 @@ interface RegistrationResult {
   note?: string;
 }
 
-function readFile(file: File): Promise<RegisterDocumentPayload> {
+function readFile(file: File, documentType: string): Promise<RegisterDocumentPayload> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const result = String(reader.result);
       resolve({
-        documentType: 'REGISTRATION',
+        documentType,
         fileName: file.name,
         mimeType: file.type || 'application/octet-stream',
         contentBase64: result.slice(result.indexOf(',') + 1),
@@ -64,6 +79,7 @@ function readFile(file: File): Promise<RegisterDocumentPayload> {
 
 export function OrganisationRegistrationPage() {
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
+  const [documentType, setDocumentType] = useState<string>('REGISTRATION');
   const [result, setResult] = useState<RegistrationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,8 +92,17 @@ export function OrganisationRegistrationPage() {
 
   const addDocuments = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []).slice(0, 5 - documents.length);
-    setDocuments((current) => [...current, ...files.map((file) => ({ documentType: 'REGISTRATION', file }))]);
+    setDocuments((current) => [
+      ...current,
+      ...files.map((file) => ({ documentType, file })),
+    ]);
     event.target.value = '';
+  };
+
+  const updateDocumentType = (index: number, value: string) => {
+    setDocuments((current) =>
+      current.map((document, position) => (position === index ? { ...document, documentType: value } : document)),
+    );
   };
 
   const submit = handleSubmit(async (values) => {
@@ -86,23 +111,26 @@ export function OrganisationRegistrationPage() {
     try {
       const payload = {
         name: values.name,
+        legalName: values.legalName,
         slug: values.slug,
         officialEmail: values.officialEmail,
         registrationNumber: values.registrationNumber || undefined,
-        contactPhone: values.contactPhone || undefined,
-        website: values.website || undefined,
+        contactPhone: values.contactPhone,
+        website: values.website,
+        totalStudents: values.totalStudents,
         address: {
           line: values.addressLine,
           city: values.city,
           country: values.country,
         },
         admin: {
-          email: values.adminEmail,
           password: values.adminPassword,
           firstName: values.adminFirstName,
           lastName: values.adminLastName,
         },
-        documents: await Promise.all(documents.map(({ file }) => readFile(file))),
+        documents: await Promise.all(
+          documents.map(({ file, documentType: type }) => readFile(file, type)),
+        ),
       };
       const response = await publicPost<RegistrationResult>('/organisations/register', payload);
       setResult(response);
@@ -122,7 +150,7 @@ export function OrganisationRegistrationPage() {
             <div>
               <p className="text-sm">Organisation <strong>{result.slug}</strong> was received with status {result.status}.</p>
               <p className="mt-2 text-xs text-muted">
-                Verification documents are stored against this organisation. The administrator account activates after email verification and platform review.
+                Verification documents are stored against this organisation. The organisation and its administrator account become available only after document review and platform approval.
               </p>
               {result.emailVerificationToken && (
                 <div className="mt-4 rounded-lg border border-line bg-surface-2 p-3 text-xs">
@@ -145,28 +173,36 @@ export function OrganisationRegistrationPage() {
     <div className="mx-auto max-w-3xl space-y-5 py-8">
       <div>
         <h1 className="text-2xl font-semibold">Register an organisation</h1>
-        <p className="mt-1 text-sm text-muted">All values are sent to the live registration API. Nothing is simulated.</p>
+        <p className="mt-1 text-sm text-muted">
+          Create the only organisation account. Organisation benefits unlock after document verification and platform approval.
+        </p>
       </div>
       <Card title="Organisation details">
         <form onSubmit={submit} className="space-y-4" noValidate>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Legal name" error={errors.name?.message}>
+            <Field label="Official organisation name" error={errors.name?.message}>
               <input className="input" {...register('name')} />
+            </Field>
+            <Field label="Registered legal name" error={errors.legalName?.message}>
+              <input className="input" {...register('legalName')} />
             </Field>
             <Field label="URL slug" error={errors.slug?.message}>
               <input className="input" {...register('slug')} />
             </Field>
-            <Field label="Official email" error={errors.officialEmail?.message}>
-              <input className="input" type="email" {...register('officialEmail')} />
+            <Field label="Total students" error={errors.totalStudents?.message}>
+              <input className="input" type="number" min={1} {...register('totalStudents')} />
+            </Field>
+            <Field label="Official email (sign-in)" error={errors.officialEmail?.message}>
+              <input className="input" type="email" autoComplete="email" {...register('officialEmail')} />
+            </Field>
+            <Field label="Registered mobile number (password reset)" error={errors.contactPhone?.message}>
+              <input className="input" type="tel" autoComplete="tel" {...register('contactPhone')} />
             </Field>
             <Field label="Registration number" error={errors.registrationNumber?.message}>
               <input className="input" {...register('registrationNumber')} />
             </Field>
-            <Field label="Contact phone" error={errors.contactPhone?.message}>
-              <input className="input" {...register('contactPhone')} />
-            </Field>
             <Field label="Website" error={errors.website?.message}>
-              <input className="input" {...register('website')} />
+              <input className="input" type="url" {...register('website')} />
             </Field>
             <Field label="Address line" error={errors.addressLine?.message}>
               <input className="input" {...register('addressLine')} />
@@ -180,6 +216,7 @@ export function OrganisationRegistrationPage() {
           </div>
 
           <h2 className="pt-2 text-sm font-semibold">Primary administrator</h2>
+          <p className="text-xs text-muted">This account signs in with the official organisation email above.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="First name" error={errors.adminFirstName?.message}>
               <input className="input" {...register('adminFirstName')} />
@@ -187,22 +224,53 @@ export function OrganisationRegistrationPage() {
             <Field label="Last name" error={errors.adminLastName?.message}>
               <input className="input" {...register('adminLastName')} />
             </Field>
-            <Field label="Email" error={errors.adminEmail?.message}>
-              <input className="input" type="email" {...register('adminEmail')} />
-            </Field>
-            <Field label="Password (12+ characters)" error={errors.adminPassword?.message}>
-              <input className="input" type="password" {...register('adminPassword')} />
+            <Field
+              label="Password"
+              error={errors.adminPassword?.message}
+              hint={PASSWORD_REQUIREMENTS.join(' · ')}
+            >
+              <input className="input" type="password" autoComplete="new-password" {...register('adminPassword')} />
             </Field>
           </div>
 
           <div className="rounded-xl border border-line bg-surface-2 p-4">
             <label className="mb-2 flex items-center gap-2 text-sm font-medium">
-              <FileUp size={16} /> Verification documents (optional, max 5 × 10 MB)
+              <FileUp size={16} /> Verification documents (max 5 × 10 MB)
             </label>
-            <input type="file" multiple onChange={addDocuments} className="text-xs" />
+            <p className="mb-3 text-xs text-muted">
+              Upload the legal registration certificate, government approval and at least one supporting document.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-medium">
+                <span className="mb-1 block">Category for new files</span>
+                <select className="input" value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
+                  {DOCUMENT_TYPES.map((type) => (
+                    <option key={type.value} value={type.value}>{type.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs font-medium">
+                <span className="mb-1 block">Files</span>
+                <input type="file" multiple onChange={addDocuments} className="text-xs" />
+              </label>
+            </div>
             {documents.length > 0 && (
-              <ul className="mt-2 space-y-1 text-xs text-muted">
-                {documents.map(({ file }, index) => <li key={`${file.name}-${index}`}>{file.name}</li>)}
+              <ul className="mt-3 space-y-2 text-xs text-muted">
+                {documents.map(({ file, documentType: type }, index) => (
+                  <li key={`${file.name}-${index}`} className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                    <select
+                      className="input max-w-[220px]"
+                      value={type}
+                      onChange={(event) => updateDocumentType(index, event.target.value)}
+                      aria-label={`Category for ${file.name}`}
+                    >
+                      {DOCUMENT_TYPES.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </li>
+                ))}
               </ul>
             )}
           </div>
@@ -215,11 +283,12 @@ export function OrganisationRegistrationPage() {
   );
 }
 
-function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block">
       <span className="mb-1 block text-xs font-medium">{label}</span>
       {children}
+      {hint && <span className="mt-1 block text-xs text-muted">{hint}</span>}
       {error && <span className="mt-1 block text-xs text-danger">{error}</span>}
     </label>
   );

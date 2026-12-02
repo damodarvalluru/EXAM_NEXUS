@@ -2,11 +2,13 @@ import { assessOrganisationVerification } from './verification-policy';
 
 const complete = {
   name: 'Exam Academy',
+  legalName: 'Exam Academy Private Limited',
   officialEmail: 'office@examacademy.example',
   registrationNumber: 'REG-1234',
   contactPhone: '+15551234567',
   website: 'https://examacademy.example',
-  documentKeys: ['REGISTRATION_1'],
+  totalStudents: 450,
+  documentKeys: ['REGISTRATION_1', 'GOVERNMENT_APPROVAL_1', 'ADDITIONAL_1'],
   adminName: 'Ada Admin',
 };
 
@@ -40,6 +42,33 @@ describe('assessOrganisationVerification', () => {
     expect(assessment.manualReviewRequired).toBe(true);
   });
 
+  it('requires legal registration, government approval and supporting evidence separately', () => {
+    const assessment = assessOrganisationVerification({
+      ...complete,
+      documentKeys: ['REGISTRATION_1'],
+    });
+    expect(assessment.riskLevel).toBe('HIGH');
+    expect(assessment.manualReviewRequired).toBe(true);
+    expect(assessment.criteria).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'registration_documents', passed: true }),
+        expect.objectContaining({ key: 'government_approval_documents', passed: false }),
+        expect.objectContaining({ key: 'supporting_documents', passed: false }),
+      ]),
+    );
+  });
+
+  it('records legal name and student population as verification evidence', () => {
+    const assessment = assessOrganisationVerification({ ...complete, legalName: '', totalStudents: 0 });
+    expect(assessment.manualReviewRequired).toBe(true);
+    expect(assessment.criteria).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'legal_name', passed: false }),
+        expect.objectContaining({ key: 'total_students', passed: false }),
+      ]),
+    );
+  });
+
   it('uses deterministic criteria only and records every check', () => {
     const assessment = assessOrganisationVerification({ ...complete, name: 'X', contactPhone: null });
     expect(assessment.criteria.map((criterion) => criterion.key)).toEqual([
@@ -48,7 +77,11 @@ describe('assessOrganisationVerification', () => {
       'website_present',
       'website_email_match',
       'contact_phone',
+      'legal_name',
+      'total_students',
       'registration_documents',
+      'government_approval_documents',
+      'supporting_documents',
       'admin_identity',
       'organisation_name',
     ]);

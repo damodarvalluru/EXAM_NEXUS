@@ -108,11 +108,13 @@ export const ADMIN_USER = makeUser({
 const ORGANISATION: OrganisationView = {
   id: 'org-e2e-1',
   name: 'E2E Training Organisation',
+  legalName: 'E2E Training Organisation Private Limited',
   slug: 'e2e-training',
   registrationNumber: 'E2E-REG-001',
   officialEmail: 'ops@e2e.test',
   contactPhone: null,
   website: null,
+  totalStudents: 250,
   logoKey: null,
   primaryColour: null,
   address: null,

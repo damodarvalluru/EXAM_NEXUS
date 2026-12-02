@@ -155,6 +155,7 @@ export class AuthService {
         message: 'Account is not active',
       });
     }
+    await this.assertApprovedOrganisation(user);
 
     await this.onSuccess(user, 'login', key, request);
     return this.issueLogin(user, 'PASSWORD', request);
@@ -510,6 +511,9 @@ export class AuthService {
     if (!user || user.status !== 'ACTIVE') {
       throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
     }
+    // An organisation may have been suspended or rejected after the password
+    // step; MFA must not complete a login that the password step would refuse.
+    await this.assertApprovedOrganisation(user);
 
     let accepted = false;
     if (dto.code) {
@@ -1546,12 +1550,44 @@ export class AuthService {
     return this.findUserById([...matches][0]!);
   }
 
+  /** Platform accounts have no tenant. Tenant accounts need an approved organisation. */
+  private async assertApprovedOrganisation(user: AuthUser): Promise<void> {
+    const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId;
+    if (!tenantId) return;
+    const approved = await this.prisma.withElevated((tx) =>
+      tx.organisation.findFirst({
+        where: { id: tenantId, status: 'APPROVED', deletedAt: null },
+        select: { id: true },
+      }),
+    );
+    if (!approved) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Organisation access requires an approved, active registration',
+      });
+    }
+  }
+
   private async findUser(identifier: string): Promise<AuthUser | null> {
     const user = await this.prisma.withElevated((tx) =>
       tx.user.findFirst({
         where: {
-          OR: [{ email: identifier }, { username: identifier }],
           deletedAt: null,
+          OR: [
+            { email: identifier },
+            { username: identifier },
+            // Organisations sign in with the official email even when the
+            // primary administrator was created with a different address.
+            {
+              memberships: {
+                some: {
+                  isPrimary: true,
+                  status: 'ACTIVE',
+                  organisation: { officialEmail: identifier, deletedAt: null },
+                },
+              },
+            },
+          ],
         },
         include: { profile: true, mfaMethods: true, superAdminPin: true, memberships: true, recoveryCodes: true },
       }),

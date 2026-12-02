@@ -114,7 +114,7 @@ test('sets a new password without an old password and accepts repeated resets', 
     const confirmPromise = waitForApiRequest(page, 'POST', '/auth/password/mobile/confirm');
     await page.getByRole('button', { name: 'Verify code' }).click();
     await expect(page).toHaveURL(/\/password\/reset$/);
-    await page.locator('input[type="password"]').fill(`new-password-${attempt}-123`);
+    await page.locator('input[type="password"]').fill(`NewPass${attempt}!2345`);
     await page.getByRole('button', { name: 'Reset password' }).click();
 
     const request = await confirmPromise;

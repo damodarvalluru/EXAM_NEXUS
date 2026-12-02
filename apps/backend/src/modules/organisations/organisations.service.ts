@@ -252,7 +252,9 @@ export class OrganisationsService {
   async register(dto: RegisterOrganisationDto): Promise<RegisterOrganisationResult> {
     const slug = dto.slug.toLowerCase();
     const officialEmail = dto.officialEmail.toLowerCase().trim();
-    const adminEmail = dto.admin.email.toLowerCase().trim();
+    const adminEmail = (dto.admin.email ?? dto.officialEmail).toLowerCase().trim();
+    const documents = dto.documents ?? [];
+    this.assertRegistrationDocuments(documents);
 
     const conflict = await this.prisma.withElevated(async (tx) => {
       const org = await tx.organisation.findFirst({
@@ -274,30 +276,20 @@ export class OrganisationsService {
       });
     }
 
-    const assessment = assessOrganisationVerification({
-      name: dto.name,
-      officialEmail,
-      registrationNumber: dto.registrationNumber ?? null,
-      contactPhone: dto.contactPhone ?? null,
-      website: dto.website ?? null,
-      // Client-supplied keys are not proof of an upload. Only object keys
-      // returned by storeRegistrationDocuments() count as evidence.
-      documentKeys: [],
-      adminName: `${dto.admin.firstName} ${dto.admin.lastName}`.trim(),
-    });
     const passwordHash = await this.crypto.hashSecret(dto.admin.password);
     const organisation = await this.prisma.withElevated(async (tx) => {
       const created = await tx.organisation.create({
         data: {
           name: dto.name.trim(),
+          legalName: dto.legalName.trim(),
           slug,
           officialEmail,
-          contactPhone: dto.contactPhone,
+          contactPhone: dto.contactPhone.trim(),
           registrationNumber: dto.registrationNumber,
-          website: dto.website,
-          address: (dto.address as Prisma.InputJsonValue) ?? undefined,
-          status: assessment.manualReviewRequired ? 'UNDER_REVIEW' : 'SUBMITTED',
-          verificationSubmittedAt: new Date(),
+          website: dto.website.trim(),
+          totalStudents: dto.totalStudents,
+          address: dto.address as unknown as Prisma.InputJsonValue,
+          status: 'DRAFT',
         },
       });
       const admin = await tx.user.create({
@@ -314,6 +306,7 @@ export class OrganisationsService {
           userId: admin.id,
           firstName: dto.admin.firstName,
           lastName: dto.admin.lastName,
+          phone: dto.contactPhone.trim(),
         },
       });
       await tx.organisationMembership.create({
@@ -323,19 +316,6 @@ export class OrganisationsService {
           isPrimary: true,
           status: 'ACTIVE',
           joinedAt: new Date(),
-        },
-      });
-      await tx.organisationVerification.create({
-        data: {
-          tenantId: created.id,
-          stage: 'INITIAL',
-          status: 'PENDING',
-          decisionSource: 'DETERMINISTIC_SUPPORT',
-          riskLevel: assessment.riskLevel,
-          manualReviewRequired: assessment.manualReviewRequired,
-          criteria: assessment.criteria as unknown as Prisma.InputJsonValue,
-          documentKeys: [],
-          notes: 'Submitted through the public onboarding form',
         },
       });
       await tx.subscription.create({
@@ -352,23 +332,63 @@ export class OrganisationsService {
       await tx.userRole.create({
         data: { tenantId: created.id, userId: admin.id, roleId: adminRoleId },
       });
+      return created;
+    });
+
+    // Uploaded object keys are the only accepted evidence. Client-supplied
+    // document keys are deliberately ignored.
+    const documentKeys = documents.length
+      ? await this.storeRegistrationDocuments(organisation.id, documents)
+      : [];
+    const assessment = assessOrganisationVerification({
+      name: organisation.name,
+      legalName: organisation.legalName,
+      officialEmail,
+      registrationNumber: dto.registrationNumber ?? null,
+      contactPhone: dto.contactPhone,
+      website: dto.website,
+      totalStudents: dto.totalStudents,
+      documentKeys,
+      adminName: `${dto.admin.firstName} ${dto.admin.lastName}`.trim(),
+    });
+    const status: 'UNDER_REVIEW' | 'SUBMITTED' = assessment.manualReviewRequired
+      ? 'UNDER_REVIEW'
+      : 'SUBMITTED';
+
+    await this.prisma.withElevated(async (tx) => {
+      await tx.organisation.update({
+        where: { id: organisation.id },
+        data: { status, verificationSubmittedAt: new Date() },
+      });
+      await tx.organisationVerification.create({
+        data: {
+          tenantId: organisation.id,
+          stage: 'INITIAL',
+          status: 'PENDING',
+          decisionSource: 'DETERMINISTIC_SUPPORT',
+          riskLevel: assessment.riskLevel,
+          manualReviewRequired: assessment.manualReviewRequired,
+          criteria: assessment.criteria as unknown as Prisma.InputJsonValue,
+          documentKeys: documentKeys as unknown as Prisma.InputJsonValue,
+          notes: 'Submitted through the public onboarding form',
+        },
+      });
+      const primaryMembership = await tx.organisationMembership.findFirst({
+        where: { tenantId: organisation.id, isPrimary: true },
+        select: { userId: true },
+      });
       await tx.notification.create({
         data: {
-          tenantId: created.id,
-          userId: admin.id,
+          tenantId: organisation.id,
+          userId: primaryMembership?.userId ?? null,
           channel: 'EMAIL',
           templateKey: VERIFICATION_TEMPLATE_KEYS.submitted,
           recipient: adminEmail,
           subject: 'ExamNexus organisation registration received',
-          body: `Organisation ${created.name} (${created.slug}) was submitted for verification. Risk level: ${assessment.riskLevel}. Reviewer action is recorded in the admin verification queue.`,
+          body: `Organisation ${organisation.name} (${organisation.slug}) was submitted for verification. Risk level: ${assessment.riskLevel}. Reviewer action is recorded in the admin verification queue.`,
         },
       });
-      return created;
     });
-
-    if (dto.documents?.length) {
-      await this.storeRegistrationDocuments(organisation.id, dto.documents);
-    }
 
     await this.audit.record({
       actorUserId: null,
@@ -377,7 +397,7 @@ export class OrganisationsService {
       action: 'organisation.register',
       resourceType: 'organisation',
       resourceId: organisation.id,
-      newValues: { name: organisation.name, slug, status: organisation.status },
+      newValues: { name: organisation.name, slug, status },
     });
 
     const emailToken = await this.auth.issueEmailVerification(
@@ -388,7 +408,7 @@ export class OrganisationsService {
     return {
       organisationId: organisation.id,
       slug,
-      status: organisation.status,
+      status,
       ...(dev ? { emailVerificationToken: emailToken } : {}),
       ...(dev ? {} : { note: 'Registration recorded for verification. You will be notified after review.' }),
     };
@@ -556,10 +576,12 @@ export class OrganisationsService {
     );
     const assessment = assessOrganisationVerification({
       name: current.name,
+      legalName: current.legalName,
       officialEmail: current.officialEmail,
       registrationNumber: current.registrationNumber,
       contactPhone: current.contactPhone,
       website: current.website,
+      totalStudents: current.totalStudents,
       documentKeys: current.verifications[0]?.documentKeys ?? [],
       adminName: admin?.profile ? `${admin.profile.firstName ?? ''} ${admin.profile.lastName ?? ''}`.trim() : null,
     });
@@ -1341,25 +1363,14 @@ export class OrganisationsService {
   private async storeRegistrationDocuments(
     tenantId: string,
     documents: RegisterDocumentDto[],
-  ): Promise<void> {
-    if (documents.length > 5) {
-      throw new BadRequestException({
-        code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'A maximum of five verification documents may be submitted',
-      });
-    }
+  ): Promise<string[]> {
+    this.assertRegistrationDocuments(documents);
     assertSafeObjectKey(tenantId);
     const storage = this.storage;
 
     const objectKeys: string[] = [];
     for (const document of documents) {
       const bytes = Buffer.from(document.contentBase64, 'base64');
-      if (bytes.byteLength === 0 || bytes.byteLength > 10 * 1024 * 1024) {
-        throw new BadRequestException({
-          code: ERROR_CODES.VALIDATION_ERROR,
-          message: `Document ${document.fileName} must be between 1 byte and 10 MB`,
-        });
-      }
       assertVerificationDocumentType(document.documentType);
       const objectKey = `${document.documentType}_${randomUUID()}`;
       await storage.put(tenantId, objectKey, bytes);
@@ -1378,18 +1389,27 @@ export class OrganisationsService {
         }),
       );
     }
-    await this.prisma.withTenant(tenantId, async (tx) => {
-      const verification = await tx.organisationVerification.findFirst({
-        where: { tenantId },
-        orderBy: { createdAt: 'desc' },
+    return objectKeys;
+  }
+
+  /** Fails registration before any organisation row exists when evidence is invalid. */
+  private assertRegistrationDocuments(documents: RegisterDocumentDto[]): void {
+    if (documents.length > 5) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'A maximum of five verification documents may be submitted',
       });
-      if (verification) {
-        await tx.organisationVerification.update({
-          where: { id: verification.id },
-          data: { documentKeys: [...readDocumentKeys(verification.documentKeys), ...objectKeys] },
+    }
+    for (const document of documents) {
+      const bytes = Buffer.from(document.contentBase64, 'base64');
+      if (bytes.byteLength === 0 || bytes.byteLength > 10 * 1024 * 1024) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `Document ${document.fileName} must be between 1 byte and 10 MB`,
         });
       }
-    });
+      assertVerificationDocumentType(document.documentType);
+    }
   }
 
   async uploadDocument(
@@ -1541,6 +1561,7 @@ export class OrganisationsService {
   private toOrganisationView(row: {
     id: string;
     name: string;
+    legalName: string | null;
     slug: string;
     registrationNumber: string | null;
     officialEmail: string;
@@ -1549,6 +1570,7 @@ export class OrganisationsService {
     logoKey: string | null;
     primaryColour: string | null;
     address: Prisma.JsonValue;
+    totalStudents: number | null;
     status: string;
     verificationSubmittedAt: Date | null;
     approvedAt: Date | null;
@@ -1559,6 +1581,7 @@ export class OrganisationsService {
     return {
       id: row.id,
       name: row.name,
+      legalName: row.legalName ?? null,
       slug: row.slug,
       registrationNumber: row.registrationNumber,
       officialEmail: row.officialEmail,
@@ -1567,6 +1590,7 @@ export class OrganisationsService {
       logoKey: row.logoKey,
       primaryColour: row.primaryColour,
       address: row.address,
+      totalStudents: row.totalStudents ?? null,
       status: row.status as OrganisationView['status'],
       verificationSubmittedAt: row.verificationSubmittedAt?.toISOString() ?? null,
       approvedAt: row.approvedAt?.toISOString() ?? null,

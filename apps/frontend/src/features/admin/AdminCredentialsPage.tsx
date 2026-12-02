@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { PageHeader } from '../../components/ui/DataState';
+import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { useAuth } from '../auth/AuthProvider';
 
 export function AdminCredentialsPage() {
@@ -15,7 +16,7 @@ export function AdminCredentialsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const passwordValid = !newPassword || newPassword.length >= 12;
+  const passwordValid = !newPassword || isStrongPassword(newPassword);
   const pinValid = !newPin || newPin.length >= 6;
   const canSubmit = Boolean(currentSecret && (newPassword || newPin)) && passwordValid && pinValid && !busy;
 
@@ -73,6 +74,7 @@ export function AdminCredentialsPage() {
               autoComplete="new-password"
               minLength={12}
             />
+            <p className="mt-1 text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
           </div>
           <div>
             <label htmlFor="new-pin" className="mb-1 block text-xs font-medium">New PIN (6+ characters)</label>

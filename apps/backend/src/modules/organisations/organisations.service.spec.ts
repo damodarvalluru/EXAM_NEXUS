@@ -266,11 +266,13 @@ describe('OrganisationsService reactivation', () => {
     const organisation = {
       id: TENANT,
       name: 'Test Org',
+      legalName: 'Test Org Private Limited',
       slug: 'test-org',
       registrationNumber: null,
       officialEmail: 'office@example.invalid',
       contactPhone: null,
       website: null,
+      totalStudents: 100,
       logoKey: null,
       primaryColour: null,
       address: null,

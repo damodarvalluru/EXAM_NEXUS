@@ -7,6 +7,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
 export class LoginDto {
   @IsString()
@@ -57,7 +58,7 @@ export class ChangeAdminCredentialsDto {
 
   @IsOptional()
   @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   newPassword?: string;
 
@@ -126,8 +127,7 @@ export class ChangePasswordDto {
   @MaxLength(200)
   currentPassword!: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   newPassword!: string;
 }
@@ -143,8 +143,7 @@ export class ResetPasswordDto {
   @IsNotEmpty()
   token!: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   newPassword!: string;
 }
@@ -195,8 +194,7 @@ export class ConfirmMobilePasswordResetDto {
   @MaxLength(200)
   ticket!: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   newPassword!: string;
 }

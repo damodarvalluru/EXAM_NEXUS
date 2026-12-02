@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CountryCode } from 'libphonenumber-js';
+import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { publicPost } from '../../lib/api-client';
@@ -73,12 +74,13 @@ export function AcceptInvitationPage() {
   };
   return (
     <div className="mx-auto max-w-md py-10">
-      <Card title="Accept invitation" subtitle="Set a password of at least 12 characters to activate your account.">
+      <Card title="Accept invitation" subtitle="Set a strong password to activate your account.">
         <form onSubmit={submit} className="space-y-3">
           <input className="input" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Invitation token" />
           <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
+          <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
           <Feedback error={error} message={message} />
-          <Button type="submit" disabled={busy || !token || password.length < 12} className="w-full">{busy ? 'Activating…' : 'Accept invitation'}</Button>
+          <Button type="submit" disabled={busy || !token || !isStrongPassword(password)} className="w-full">{busy ? 'Activating…' : 'Accept invitation'}</Button>
         </form>
       </Card>
     </div>
@@ -264,7 +266,7 @@ export function ResetPasswordPage() {
 
   return (
     <div className="mx-auto max-w-md py-10">
-      <Card title="Choose a new password" subtitle="Use at least 12 characters. Your old password is not required.">
+      <Card title="Choose a new password" subtitle="Use a strong password. Your old password is not required.">
         {done ? (
           <>
             <p className="text-xs text-success">{message ?? 'Password reset. You can sign in now.'}</p>
@@ -273,8 +275,9 @@ export function ResetPasswordPage() {
         ) : (
           <form onSubmit={submit} className="space-y-3">
             <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
+            <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
             <Feedback error={error} message={message} />
-            <Button type="submit" disabled={busy || password.length < 12} className="w-full">{busy ? 'Resetting…' : 'Reset password'}</Button>
+            <Button type="submit" disabled={busy || !isStrongPassword(password)} className="w-full">{busy ? 'Resetting…' : 'Reset password'}</Button>
           </form>
         )}
       </Card>

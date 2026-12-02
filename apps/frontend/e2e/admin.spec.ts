@@ -87,11 +87,13 @@ function reviewDetail(): OrganisationDetail {
   return {
     id: REVIEW_ORG_ID,
     name: 'E2E Review Academy',
+    legalName: 'E2E Review Academy Private Limited',
     slug: 'e2e-review-academy',
     registrationNumber: null,
     officialEmail: 'office@e2e-review.test',
     contactPhone: null,
     website: null,
+    totalStudents: 120,
     logoKey: null,
     primaryColour: null,
     address: null,

@@ -24,12 +24,18 @@ export interface VerificationAssessment {
 
 export interface VerificationAssessmentInput {
   name: string;
+  legalName: string | null;
   officialEmail: string;
   registrationNumber: string | null;
   contactPhone: string | null;
   website: string | null;
+  totalStudents: number | null;
   documentKeys: string[];
   adminName?: string | null;
+}
+
+function hasDocumentType(documentKeys: string[], type: string): boolean {
+  return documentKeys.some((key) => key.startsWith(`${type}_`));
 }
 
 function domainOf(value: string | null | undefined): string | null {
@@ -71,13 +77,36 @@ export function assessOrganisationVerification(input: VerificationAssessmentInpu
 
   const digits = (input.contactPhone ?? '').replace(/[^\d]/g, '');
   add('contact_phone', digits.length >= 8 && digits.length <= 15, 'Contact phone is a plausible international number');
-  add('registration_documents', input.documentKeys.length > 0, 'At least one registration document was uploaded');
+
+  add('legal_name', Boolean(input.legalName?.trim()), 'Registered legal name is present');
+  add(
+    'total_students',
+    Number.isInteger(input.totalStudents) && (input.totalStudents ?? 0) > 0,
+    'Total student population is recorded',
+  );
+
+  add('registration_documents', hasDocumentType(input.documentKeys, 'REGISTRATION'),
+    'Legal organisation registration document was uploaded');
+  add('government_approval_documents', hasDocumentType(input.documentKeys, 'GOVERNMENT_APPROVAL'),
+    'Government approval document was uploaded');
+  add(
+    'supporting_documents',
+    ['ADDITIONAL', 'ID_PROOF', 'ADDRESS_PROOF'].some((type) => hasDocumentType(input.documentKeys, type)),
+    'Supporting verification document was uploaded',
+  );
+
   add('admin_identity', Boolean(input.adminName?.trim()), 'Primary administrator has a full name');
-  add('organisation_name', input.name.trim().length >= 3, 'Legal name is complete');
+  add('organisation_name', input.name.trim().length >= 3, 'Official organisation name is complete');
 
   const failed = criteria.filter((criterion) => !criterion.passed);
   const criticalFailure = failed.some((criterion) =>
-    ['registration_number', 'website_email_match', 'registration_documents'].includes(criterion.key),
+    [
+      'registration_number',
+      'website_email_match',
+      'registration_documents',
+      'government_approval_documents',
+      'supporting_documents',
+    ].includes(criterion.key),
   );
   const riskLevel: VerificationAssessment['riskLevel'] =
     criticalFailure || failed.length >= 3 ? 'HIGH' : failed.length >= 1 ? 'MODERATE' : 'LOW';

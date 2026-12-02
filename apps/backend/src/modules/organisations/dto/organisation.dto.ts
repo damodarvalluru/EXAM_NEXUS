@@ -6,30 +6,41 @@ import {
   IsDateString,
   IsEmail,
   IsIn,
+  IsInt,
   IsObject,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
+import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 import type { ReviewDecision } from '@examnexus/shared';
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Only these values may become part of a verification document object key. */
-export const VERIFICATION_DOCUMENT_TYPES = ['ADDITIONAL', 'REGISTRATION', 'ID_PROOF', 'ADDRESS_PROOF'] as const;
+export const VERIFICATION_DOCUMENT_TYPES = [
+  'ADDITIONAL',
+  'REGISTRATION',
+  'GOVERNMENT_APPROVAL',
+  'ID_PROOF',
+  'ADDRESS_PROOF',
+] as const;
 export type VerificationDocumentType = (typeof VERIFICATION_DOCUMENT_TYPES)[number];
 
 export class RegisterAdminDto {
+  /** Optional for compatibility; the organisation's official email is the default sign-in. */
+  @IsOptional()
   @IsEmail()
   @MaxLength(320)
-  email!: string;
+  email?: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   password!: string;
 
@@ -40,6 +51,23 @@ export class RegisterAdminDto {
   @IsString()
   @MaxLength(120)
   lastName!: string;
+}
+
+export class RegisterAddressDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  line!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  city!: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  country!: string;
 }
 
 export class RegisterDocumentDto {
@@ -62,10 +90,17 @@ export class RegisterDocumentDto {
 }
 
 export class RegisterOrganisationDto {
+  /** Official organisation name shown across the platform. */
   @IsString()
   @MinLength(2)
   @MaxLength(255)
   name!: string;
+
+  /** Registered legal name, which may differ from the trading name. */
+  @IsString()
+  @MinLength(2)
+  @MaxLength(255)
+  legalName!: string;
 
   @IsString()
   @Matches(SLUG_PATTERN)
@@ -81,19 +116,27 @@ export class RegisterOrganisationDto {
   @MaxLength(120)
   registrationNumber?: string;
 
-  @IsOptional()
+  /** Required for mobile-based password recovery and verification contact. */
   @IsString()
+  @MinLength(8)
   @MaxLength(32)
-  contactPhone?: string;
+  contactPhone!: string;
 
-  @IsOptional()
   @IsString()
+  @MinLength(3)
   @MaxLength(500)
-  website?: string;
+  website!: string;
 
-  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10_000_000)
+  @Type(() => Number)
+  totalStudents!: number;
+
   @IsObject()
-  address?: Record<string, unknown>;
+  @ValidateNested()
+  @Type(() => RegisterAddressDto)
+  address!: RegisterAddressDto;
 
   @IsOptional()
   @IsArray()
@@ -260,8 +303,7 @@ export class AcceptInvitationDto {
   @MaxLength(200)
   token!: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   password!: string;
 }
