@@ -10,7 +10,6 @@ import {
   IsObject,
   IsOptional,
   IsString,
-  Matches,
   Max,
   MaxLength,
   Min,
@@ -20,8 +19,6 @@ import {
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 import type { ReviewDecision } from '@examnexus/shared';
-
-const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Only these values may become part of a verification document object key. */
 export const VERIFICATION_DOCUMENT_TYPES = [
@@ -85,7 +82,7 @@ export class RegisterDocumentDto {
 
   @IsString()
   @IsBase64()
-  @MaxLength(12_000_000)
+  @MaxLength(14_000_000)
   contentBase64!: string;
 }
 
@@ -101,11 +98,6 @@ export class RegisterOrganisationDto {
   @MinLength(2)
   @MaxLength(255)
   legalName!: string;
-
-  @IsString()
-  @Matches(SLUG_PATTERN)
-  @MaxLength(120)
-  slug!: string;
 
   @IsEmail()
   @MaxLength(320)
@@ -219,7 +211,7 @@ export class DocumentUploadDto {
 
   @IsString()
   @IsBase64()
-  @MaxLength(12_000_000)
+  @MaxLength(14_000_000)
   contentBase64!: string;
 }
 

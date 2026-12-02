@@ -1,4 +1,4 @@
-import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { PERMISSIONS } from '@examnexus/shared';
@@ -295,6 +295,36 @@ describe('dedicated Super Admin authentication', () => {
     expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request);
   });
 
+  it('accepts the PIN through the dedicated digits-only pin field', async () => {
+    const { service, crypto, sessions, request } = authFixture();
+    (crypto.verifySecret as jest.Mock).mockImplementation(async (hash: string) => hash === 'pin-hash');
+    const outcome = await service.adminLogin({ pin: '071006' }, request as never);
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request);
+  });
+
+  it('accepts a password containing special characters through the password field', async () => {
+    const { service, crypto, sessions, request } = authFixture();
+    (crypto.verifySecret as jest.Mock).mockImplementation(async (hash: string) => hash === 'password-hash');
+    const outcome = await service.adminLogin({ password: 'Damodarv@7106' }, request as never);
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PASSWORD', request);
+  });
+
+  it('rejects a PIN that contains non-digit characters', async () => {
+    const { service, sessions, request } = authFixture();
+    await expect(service.adminLogin({ pin: '07a006' }, request as never)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects an empty admin login payload', async () => {
+    const { service, sessions, request } = authFixture();
+    await expect(service.adminLogin({}, request as never)).rejects.toBeInstanceOf(BadRequestException);
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid secret without creating a session', async () => {
     const { service, crypto, sessions, request } = authFixture();
     crypto.verifySecret.mockResolvedValue(false);
@@ -329,6 +359,23 @@ describe('dedicated Super Admin authentication', () => {
       expect.objectContaining({ where: { userId: 'user-1' } }),
     );
     expect(sessions.revokeAllForUser).toHaveBeenCalledWith('user-1');
+  });
+
+  it('rejects a new PIN that is not digits-only before writing anything', async () => {
+    const { service, crypto, tx, request } = authFixture();
+    const principal = { userId: 'user-1', email: 'admin@example.invalid', globalRole: 'SUPER_ADMIN' };
+    // The constructor hashes a dummy secret once; ignore that baseline call.
+    crypto.hashSecret.mockClear();
+    await expect(
+      service.changeAdminCredentials(
+        'user-1',
+        { currentSecret: 'current-secret', newPin: '12ab56' },
+        principal as never,
+        request as never,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(crypto.hashSecret).not.toHaveBeenCalled();
+    expect(tx.superAdminCredential.upsert).not.toHaveBeenCalled();
   });
 
   it('refuses credential rotation for a non-Super Admin', async () => {

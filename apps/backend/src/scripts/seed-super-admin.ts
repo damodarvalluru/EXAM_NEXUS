@@ -94,7 +94,7 @@ async function main(): Promise<void> {
   const password = required('SUPER_ADMIN_PASSWORD');
   const pin = required('SUPER_ADMIN_PIN');
   if (password.length < 12) throw new Error('SUPER_ADMIN_PASSWORD must be at least 12 characters');
-  if (pin.length < 12) throw new Error('SUPER_ADMIN_PIN must be at least 12 characters');
+  if (!/^\d{6,12}$/.test(pin)) throw new Error('SUPER_ADMIN_PIN must be 6-12 digits');
 
   const [passwordHash, pinHash] = await Promise.all([hash(password, ARGON2_OPTIONS), hash(pin, ARGON2_OPTIONS)]);
   const secret = generateTotpSecret();

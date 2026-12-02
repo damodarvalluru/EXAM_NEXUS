@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { PageHeader } from '../../components/ui/DataState';
-import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
+import { PASSWORD_REQUIREMENTS, PIN_MAX_LENGTH, PIN_REQUIREMENTS, isStrongPassword, isValidPin } from '@examnexus/shared';
 import { useAuth } from '../auth/AuthProvider';
 
 export function AdminCredentialsPage() {
@@ -17,7 +17,7 @@ export function AdminCredentialsPage() {
   const [busy, setBusy] = useState(false);
 
   const passwordValid = !newPassword || isStrongPassword(newPassword);
-  const pinValid = !newPin || newPin.length >= 6;
+  const pinValid = !newPin || isValidPin(newPin);
   const canSubmit = Boolean(currentSecret && (newPassword || newPin)) && passwordValid && pinValid && !busy;
 
   const submit = async (event: FormEvent) => {
@@ -77,16 +77,20 @@ export function AdminCredentialsPage() {
             <p className="mt-1 text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
           </div>
           <div>
-            <label htmlFor="new-pin" className="mb-1 block text-xs font-medium">New PIN (6+ characters)</label>
+            <label htmlFor="new-pin" className="mb-1 block text-xs font-medium">New PIN</label>
             <input
               id="new-pin"
               type="password"
+              inputMode="numeric"
               className="input"
               value={newPin}
-              onChange={(event) => setNewPin(event.target.value)}
+              onChange={(event) =>
+                setNewPin(event.target.value.replace(/\D/g, '').slice(0, PIN_MAX_LENGTH))
+              }
               autoComplete="off"
-              minLength={6}
+              maxLength={PIN_MAX_LENGTH}
             />
+            <p className="mt-1 text-xs text-muted">{PIN_REQUIREMENTS.join(' · ')}</p>
           </div>
           {error && <p className="text-xs text-danger">{error}</p>}
           <Button type="submit" className="w-full" disabled={!canSubmit}>

@@ -250,7 +250,6 @@ export class OrganisationsService {
   // -------------------------------------------------------------------------
 
   async register(dto: RegisterOrganisationDto): Promise<RegisterOrganisationResult> {
-    const slug = dto.slug.toLowerCase();
     const officialEmail = dto.officialEmail.toLowerCase().trim();
     const adminEmail = (dto.admin.email ?? dto.officialEmail).toLowerCase().trim();
     const documents = dto.documents ?? [];
@@ -260,7 +259,6 @@ export class OrganisationsService {
       const org = await tx.organisation.findFirst({
         where: {
           OR: [
-            { slug },
             { officialEmail },
             ...(dto.registrationNumber ? [{ registrationNumber: dto.registrationNumber }] : []),
           ],
@@ -278,6 +276,8 @@ export class OrganisationsService {
 
     const passwordHash = await this.crypto.hashSecret(dto.admin.password);
     const organisation = await this.prisma.withElevated(async (tx) => {
+      // The slug is derived server-side; registration no longer requires one.
+      const slug = await this.generateUniqueSlug(tx, dto.name);
       const created = await tx.organisation.create({
         data: {
           name: dto.name.trim(),
@@ -397,7 +397,7 @@ export class OrganisationsService {
       action: 'organisation.register',
       resourceType: 'organisation',
       resourceId: organisation.id,
-      newValues: { name: organisation.name, slug, status },
+      newValues: { name: organisation.name, slug: organisation.slug, status },
     });
 
     const emailToken = await this.auth.issueEmailVerification(
@@ -407,11 +407,39 @@ export class OrganisationsService {
     const dev = this.config.get<string>('app.environment') !== 'production';
     return {
       organisationId: organisation.id,
-      slug,
+      slug: organisation.slug,
       status,
       ...(dev ? { emailVerificationToken: emailToken } : {}),
       ...(dev ? {} : { note: 'Registration recorded for verification. You will be notified after review.' }),
     };
+  }
+
+  /**
+   * Derives a URL-safe slug from the organisation name. Slugs are an internal
+   * routing concern, so registration never asks the applicant for one.
+   */
+  private async generateUniqueSlug(tx: Prisma.TransactionClient, name: string): Promise<string> {
+    const base =
+      name
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 100) || 'organisation';
+
+    for (let suffix = 1; suffix <= 1_000; suffix += 1) {
+      const candidate = (suffix === 1 ? base : `${base}-${suffix}`).slice(0, 120);
+      const existing = await tx.organisation.findFirst({
+        where: { slug: candidate },
+        select: { id: true },
+      });
+      if (!existing) return candidate;
+    }
+    throw new ConflictException({
+      code: ERROR_CODES.CONFLICT,
+      message: 'Could not allocate a unique organisation slug',
+    });
   }
 
   async acceptInvitation(dto: AcceptInvitationDto): Promise<{ success: true }> {

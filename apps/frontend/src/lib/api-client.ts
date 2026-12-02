@@ -62,6 +62,15 @@ async function readBody<T>(response: Response): Promise<ApiResponse<T>> {
   try {
     return (await response.json()) as ApiResponse<T>;
   } catch {
+    // Express emits an HTML 413 when the JSON body exceeds the configured
+    // limit; surface that as a readable error instead of a parse failure.
+    if (response.status === 413) {
+      throw new ApiError(
+        'The request is too large. Reduce the upload size and try again.',
+        413,
+        'PAYLOAD_TOO_LARGE',
+      );
+    }
     throw new ApiError('Server returned an invalid response', response.status, 'INVALID_RESPONSE');
   }
 }

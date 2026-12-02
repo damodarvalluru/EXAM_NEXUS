@@ -42,6 +42,7 @@ export default () => {
       port: Number.parseInt(process.env.API_PORT ?? '3000', 10),
       corsOrigin: corsOrigins[0] ?? 'http://localhost:5173',
       corsOrigins,
+      jsonBodyLimit: process.env.API_JSON_BODY_LIMIT?.trim() || '25mb',
       cookieDomain: process.env.COOKIE_DOMAIN ?? 'localhost',
     },
   database: {

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsDateString, IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { PIN_PATTERN } from '@examnexus/shared';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
@@ -45,8 +46,7 @@ export class UpdatePlatformUserStatusDto {
 
 export class RotatePinDto {
   @IsString()
-  @MinLength(12)
-  @MaxLength(200)
+  @Matches(PIN_PATTERN, { message: 'PIN must be 6-12 digits' })
   newPin!: string;
 }
 

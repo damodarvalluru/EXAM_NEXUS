@@ -15,6 +15,7 @@ import { Prisma } from '@prisma/client';
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js';
 import {
   ERROR_CODES,
+  isValidPin,
   type AuthMethod,
   type LoginResult,
   type MfaEnrollment,
@@ -358,21 +359,55 @@ export class AuthService {
   }
 
   /**
-   * Dedicated Super Admin sign-in: one secret field accepts either the initial
-   * password or the initial PIN. No identifier, second secret or MFA step is
+   * Dedicated Super Admin sign-in. The password and PIN are separate fields
+   * with separate validation rules; `secret` is still accepted from older
+   * clients and checks both. No identifier, second secret or MFA step is
    * required, while Redis rate limits and lockouts still apply.
    */
   async adminLogin(dto: AdminLoginDto, request: RequestWithContext): Promise<AuthOutcome<LoginResult>> {
     const key = `admin:${request.ip ?? 'unknown'}`;
     await this.rateLimit.consume('admin-login', key, 10, 300);
 
+    if (dto.password && dto.pin) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Provide either the password or the PIN, not both',
+      });
+    }
+    if (dto.pin && !isValidPin(dto.pin)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'PIN must be 6-12 digits',
+      });
+    }
+    const password = dto.password ?? (dto.pin ? undefined : dto.secret);
+    const pin = dto.pin ?? (dto.password ? undefined : dto.secret);
+    if (!password && !pin) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Provide the Super Admin password or PIN',
+      });
+    }
+
     const user = await this.findAdminUser();
     const dummyHash = await this.dummyHash;
-    const passwordValid = await this.crypto.verifySecret(user?.passwordHash ?? dummyHash, dto.secret);
-    const pinValid = user?.superAdminPin && !this.isPinLocked(user.superAdminPin)
-      ? await this.crypto.verifySecret(user.superAdminPin.pinHash, dto.secret)
-      : await this.crypto.verifySecret(dummyHash, dto.secret);
-    const method: AuthMethod = passwordValid ? 'PASSWORD' : 'PIN';
+    const passwordValid = password
+      ? await this.crypto.verifySecret(user?.passwordHash ?? dummyHash, password)
+      : false;
+    const pinValid = pin
+      ? user?.superAdminPin && !this.isPinLocked(user.superAdminPin)
+        ? await this.crypto.verifySecret(user.superAdminPin.pinHash, pin)
+        : await this.crypto.verifySecret(dummyHash, pin)
+      : false;
+    // Explicit fields keep their own method for audit purposes. A legacy
+    // combined `secret` is classified by whichever verification succeeded.
+    const method: AuthMethod = dto.password
+      ? 'PASSWORD'
+      : dto.pin
+        ? 'PIN'
+        : passwordValid
+          ? 'PASSWORD'
+          : 'PIN';
 
     if (
       !user ||
@@ -414,6 +449,12 @@ export class AuthService {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
         message: 'Provide a new password, a new PIN, or both',
+      });
+    }
+    if (dto.newPin && !isValidPin(dto.newPin)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'PIN must be 6-12 digits',
       });
     }
 

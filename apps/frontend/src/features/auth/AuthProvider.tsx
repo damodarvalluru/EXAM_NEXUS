@@ -24,7 +24,7 @@ interface AuthContextValue {
   login: (identifier: string, password: string) => Promise<LoginResult>;
   firebaseLogin: (idToken: string) => Promise<LoginResult>;
   pinLogin: (identifier: string, pin: string) => Promise<LoginResult>;
-  adminLogin: (secret: string) => Promise<LoginResult>;
+  adminLogin: (credentials: { password?: string; pin?: string }) => Promise<LoginResult>;
   changeAdminCredentials: (input: {
     currentSecret: string;
     newPassword?: string;
@@ -105,8 +105,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const adminLogin = useCallback(
-    async (secret: string) =>
-      acceptLoginResult(await publicPost<LoginResult>('/auth/admin/login', { secret })),
+    async (credentials: { password?: string; pin?: string }) =>
+      acceptLoginResult(await publicPost<LoginResult>('/auth/admin/login', credentials)),
     [acceptLoginResult],
   );
 

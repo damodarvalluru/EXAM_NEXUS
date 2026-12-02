@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { ERROR_CODES } from '@examnexus/shared';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
@@ -13,8 +15,38 @@ import { ApiRequestLogMiddleware } from './modules/integrations/api-request-log.
 
 async function bootstrap(): Promise<void> {
   // rawBody keeps the exact bytes needed to verify HMAC-signed webhooks.
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  // Body parsing is registered explicitly below so the Super Admin/inbound
+  // limits are not capped by Express's 100 KiB default and so CORS runs
+  // before any parser error response.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+    bodyParser: false,
+  });
   const config = app.get(ConfigService);
+  const production = config.get<string>('app.environment') === 'production';
+
+  // CORS is registered first so even payload/parser errors carry the headers
+  // the browser needs to surface the real status instead of "Failed to fetch".
+  const corsOrigins = config.getOrThrow<string[]>('app.corsOrigins');
+  const isDevelopmentOrigin = (origin: string): boolean =>
+    !production && /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin);
+  app.enableCors({
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
+      if (!origin || corsOrigins.includes(origin) || (origin && isDevelopmentOrigin(origin))) {
+        callback(null, true);
+        return;
+      }
+      // Do not turn a disallowed origin into a 500. Omitting CORS headers lets
+      // the browser block cross-origin callers while same-origin Vercel proxy
+      // requests continue to work normally.
+      callback(null, false);
+    },
+    credentials: true,
+  });
+
   const requestLogger = new ApiRequestLogMiddleware(app.get(PrismaService));
   app.use((req: Request, res: Response, next: NextFunction) =>
     requestLogger.use(req as RequestWithContext, res, next),
@@ -26,7 +58,6 @@ async function bootstrap(): Promise<void> {
     ensureCspNonce(req as RequestWithContext, res);
     next();
   });
-  const production = config.get<string>('app.environment') === 'production';
   app.use(
     helmet({
       // Development keeps the previous behaviour (Swagger inline scripts work).
@@ -50,22 +81,36 @@ async function bootstrap(): Promise<void> {
     }),
   );
   app.use(cookieParser());
-  const corsOrigins = config.getOrThrow<string[]>('app.corsOrigins');
-  app.enableCors({
-    origin: (
-      origin: string | undefined,
-      callback: (error: Error | null, allow?: boolean) => void,
-    ) => {
-      if (!origin || corsOrigins.includes(origin)) {
-        callback(null, true);
-        return;
-      }
-      // Do not turn a disallowed origin into a 500. Omitting CORS headers lets
-      // the browser block cross-origin callers while same-origin Vercel proxy
-      // requests continue to work normally.
-      callback(null, false);
-    },
-    credentials: true,
+
+  // Registration documents travel as base64 inside JSON, so the parser limit
+  // must match the API/reverse-proxy contract (25 MB) rather than the 100 KiB
+  // Express default that caused 413 responses on real uploads.
+  const bodyLimit = config.get<string>('app.jsonBodyLimit') ?? '25mb';
+  app.useBodyParser('json', { limit: bodyLimit });
+  app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });
+
+  // Body-parser failures happen before Nest's exception filter, which would
+  // otherwise report an oversized upload as a generic 500. Map them to the
+  // same JSON envelope the web client already understands.
+  type BodyParserError = Error & { type?: string; status?: number; statusCode?: number };
+  app.use((error: BodyParserError, _request: Request, response: Response, next: NextFunction) => {
+    const status = error.status ?? error.statusCode;
+    const tooLarge = error.type === 'entity.too.large' || status === 413;
+    const malformed = error.type === 'entity.parse.failed';
+    if (!tooLarge && !malformed) {
+      next(error);
+      return;
+    }
+    response.status(tooLarge ? 413 : 400).json({
+      success: false,
+      error: {
+        code: tooLarge ? 'PAYLOAD_TOO_LARGE' : ERROR_CODES.VALIDATION_ERROR,
+        message: tooLarge
+          ? 'The request is too large. Reduce the upload size and try again.'
+          : 'The request body is not valid JSON.',
+      },
+      meta: { requestId: '', timestamp: new Date().toISOString() },
+    });
   });
 
   app.useGlobalPipes(

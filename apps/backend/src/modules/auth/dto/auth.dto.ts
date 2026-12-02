@@ -7,6 +7,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { PIN_PATTERN } from '@examnexus/shared';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
 export class LoginDto {
@@ -35,19 +36,37 @@ export class PinLoginDto {
   @MaxLength(320)
   identifier!: string;
 
-  /** PINs are long secrets, never a four-digit bypass. */
+  /** PINs are digits-only secrets, separate from the password field. */
   @IsString()
-  @MinLength(12)
-  @MaxLength(200)
+  @Matches(PIN_PATTERN, { message: 'PIN must be 6-12 digits' })
   pin!: string;
 }
 
-/** Super Admin login intentionally asks for one secret only: password or PIN. */
+/**
+ * Super Admin login accepts the password and PIN as distinct fields so each
+ * can keep its own validation rules. `secret` remains optional so older
+ * clients that used the combined field continue to work.
+ */
 export class AdminLoginDto {
+  /** Password login: letters, numbers and special characters are allowed. */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  password?: string;
+
+  /** PIN login: digits only. */
+  @IsOptional()
+  @IsString()
+  @Matches(PIN_PATTERN, { message: 'PIN must be 6-12 digits' })
+  pin?: string;
+
+  /** Legacy combined field. New clients must send `password` or `pin`. */
+  @IsOptional()
   @IsString()
   @MinLength(6)
   @MaxLength(200)
-  secret!: string;
+  secret?: string;
 }
 
 export class ChangeAdminCredentialsDto {
@@ -64,8 +83,7 @@ export class ChangeAdminCredentialsDto {
 
   @IsOptional()
   @IsString()
-  @MinLength(6)
-  @MaxLength(200)
+  @Matches(PIN_PATTERN, { message: 'PIN must be 6-12 digits' })
   newPin?: string;
 }
 
@@ -93,7 +111,7 @@ export class StepUpDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(200)
+  @Matches(PIN_PATTERN, { message: 'PIN must be 6-12 digits' })
   pin?: string;
 
   @IsOptional()

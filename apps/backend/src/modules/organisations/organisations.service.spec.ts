@@ -278,7 +278,6 @@ describe('OrganisationsService registration evidence', () => {
     return {
       name: 'Exam Academy',
       legalName: 'Exam Academy Private Limited',
-      slug: 'exam-academy',
       officialEmail: 'office@examacademy.example',
       registrationNumber: 'REG-1234',
       contactPhone: '+15551234567',
@@ -302,7 +301,14 @@ describe('OrganisationsService registration evidence', () => {
       registrationDto(['REGISTRATION', 'GOVERNMENT_APPROVAL', 'ADDITIONAL']) as never,
     );
 
-    expect(result).toMatchObject({ organisationId: 'org-1', status: 'SUBMITTED' });
+    expect(result).toMatchObject({
+      organisationId: 'org-1',
+      slug: 'exam-academy',
+      status: 'SUBMITTED',
+    });
+    expect(tx.organisation.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ slug: 'exam-academy' }) }),
+    );
     const verification = tx.organisationVerification.create.mock.calls[0]![0] as {
       data: {
         criteria: Array<{ key: string; passed: boolean }>;
@@ -344,6 +350,17 @@ describe('OrganisationsService registration evidence', () => {
         expect.objectContaining({ key: 'supporting_documents', passed: false }),
       ]),
     );
+  });
+
+  it('suffixes a generated slug when the base name is already taken', async () => {
+    const { service, tx } = buildRegistrationService();
+    (tx.organisation.findFirst as jest.Mock).mockImplementation(async (args: { where?: { slug?: string } }) =>
+      args?.where?.slug === 'exam-academy' ? { id: 'existing' } : null,
+    );
+
+    const result = await service.register(registrationDto([]) as never);
+
+    expect(result.slug).toBe('exam-academy-2');
   });
 
   it('rejects invalid documents before creating the organisation', async () => {

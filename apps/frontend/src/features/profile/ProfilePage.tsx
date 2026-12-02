@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MfaEnrollment, RecoveryCodesResult, SessionView, UserView } from '@examnexus/shared';
-import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
+import { PASSWORD_REQUIREMENTS, PIN_MAX_LENGTH, isValidPin, isStrongPassword } from '@examnexus/shared';
 import { KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
@@ -206,8 +206,16 @@ export function ProfilePage() {
           </div>
           <div className="space-y-2">
             <p className="text-sm font-medium">Rotate Super Admin PIN</p>
-            <input className="input" type="password" placeholder="New PIN (12+ characters)" value={newPin} onChange={(event) => setNewPin(event.target.value)} />
-            <Button disabled={!profile || profile.globalRole !== 'SUPER_ADMIN' || !stepUpValid || newPin.length < 12 || rotatePin.isPending} onClick={() => rotatePin.mutate()}>
+            <input
+              className="input"
+              type="password"
+              inputMode="numeric"
+              maxLength={PIN_MAX_LENGTH}
+              placeholder="New PIN (6-12 digits)"
+              value={newPin}
+              onChange={(event) => setNewPin(event.target.value.replace(/\D/g, '').slice(0, PIN_MAX_LENGTH))}
+            />
+            <Button disabled={!profile || profile.globalRole !== 'SUPER_ADMIN' || !stepUpValid || !isValidPin(newPin) || rotatePin.isPending} onClick={() => rotatePin.mutate()}>
               {rotatePin.isPending ? 'Rotating…' : 'Rotate PIN'}
             </Button>
             {profile?.globalRole !== 'SUPER_ADMIN' && <p className="text-xs text-muted">Only Super Admin accounts have a PIN.</p>}

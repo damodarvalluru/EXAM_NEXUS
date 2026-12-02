@@ -21,10 +21,13 @@ const strongPassword = z
   .max(200)
   .refine(isStrongPassword, 'Use 12+ characters with uppercase, lowercase, number and special character');
 
+/** Keep these in sync with the backend DTO and the reverse-proxy body limit. */
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 24 * 1024 * 1024;
+
 const schema = z.object({
   name: z.string().min(2).max(255),
   legalName: z.string().min(2).max(255),
-  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and hyphens'),
   officialEmail: z.string().email(),
   registrationNumber: z.string().max(120).optional(),
   contactPhone: z.string().min(8).max(32),
@@ -94,6 +97,20 @@ export function OrganisationRegistrationPage() {
 
   const addDocuments = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []).slice(0, 5 - documents.length);
+    const oversized = files.find((file) => file.size > MAX_DOCUMENT_BYTES);
+    if (oversized) {
+      setError(`${oversized.name} exceeds the 10 MB per-file limit`);
+      event.target.value = '';
+      return;
+    }
+    const totalBytes = [...documents.map((document) => document.file.size), ...files.map((file) => file.size)]
+      .reduce((sum, size) => sum + size, 0);
+    if (totalBytes > (MAX_REQUEST_BYTES * 3) / 4) {
+      setError('The selected documents are too large. Keep the total upload under 18 MB.');
+      event.target.value = '';
+      return;
+    }
+    setError(null);
     setDocuments((current) => [
       ...current,
       ...files.map((file) => ({ documentType, file })),
@@ -114,7 +131,6 @@ export function OrganisationRegistrationPage() {
       const payload = {
         name: values.name,
         legalName: values.legalName,
-        slug: values.slug,
         officialEmail: values.officialEmail,
         registrationNumber: values.registrationNumber || undefined,
         contactPhone: values.contactPhone,
@@ -134,10 +150,22 @@ export function OrganisationRegistrationPage() {
           documents.map(({ file, documentType: type }) => readFile(file, type)),
         ),
       };
+      if (JSON.stringify(payload).length > MAX_REQUEST_BYTES) {
+        setError('The selected documents are too large. Keep the total upload under 18 MB.');
+        return;
+      }
       const response = await publicPost<RegistrationResult>('/organisations/register', payload);
       setResult(response);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Registration failed');
+      // fetch() rejects with a bare TypeError ("Failed to fetch") when the API
+      // is unreachable, the origin is not allowed, or the connection drops.
+      setError(
+        cause instanceof TypeError
+          ? 'Could not reach the registration API. Check that the backend is running and that this origin is allowed.'
+          : cause instanceof Error
+            ? cause.message
+            : 'Registration failed',
+      );
     } finally {
       setBusy(false);
     }
@@ -188,9 +216,6 @@ export function OrganisationRegistrationPage() {
             <Field label="Registered legal name" error={errors.legalName?.message}>
               <input className="input" {...register('legalName')} />
             </Field>
-            <Field label="URL slug" error={errors.slug?.message}>
-              <input className="input" {...register('slug')} />
-            </Field>
             <Field label="Total students" error={errors.totalStudents?.message}>
               <input className="input" type="number" min={1} {...register('totalStudents')} />
             </Field>
@@ -237,7 +262,7 @@ export function OrganisationRegistrationPage() {
 
           <div className="rounded-xl border border-line bg-surface-2 p-4">
             <label className="mb-2 flex items-center gap-2 text-sm font-medium">
-              <FileUp size={16} /> Verification documents (max 5 × 10 MB)
+              <FileUp size={16} /> Verification documents (max 10 MB per file, 25 MB total request)
             </label>
             <p className="mb-3 text-xs text-muted">
               Upload the legal registration certificate, government approval and at least one supporting document.

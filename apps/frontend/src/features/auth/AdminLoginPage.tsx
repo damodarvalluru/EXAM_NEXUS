@@ -1,48 +1,48 @@
-import { useState } from 'react';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { useState, type FormEvent } from 'react';
 import { ArrowRight, ShieldCheck } from 'lucide-react';
-import { useForm } from 'react-hook-form';
+import { PIN_MAX_LENGTH, PIN_REQUIREMENTS, isValidPin } from '@examnexus/shared';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { z } from 'zod';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useAuth } from './AuthProvider';
 
-const schema = z.object({
-  secret: z.string().min(6, 'Enter your Super Admin secret'),
-});
-
-type AdminLoginValues = z.infer<typeof schema>;
 type AdminMethod = 'password' | 'pin';
 
 export function AdminLoginPage() {
   const [method, setMethod] = useState<AdminMethod>('password');
+  const [secret, setSecret] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const { adminLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
 
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    formState: { errors, isSubmitting },
-  } = useForm<AdminLoginValues>({
-    resolver: zodResolver(schema),
-    defaultValues: { secret: '' },
-  });
+  const isPin = method === 'pin';
+  const inputId = isPin ? 'admin-pin' : 'admin-password';
 
   const switchMethod = (next: AdminMethod) => {
     setMethod(next);
-    setValue('secret', '');
+    setSecret('');
     setSubmitError(null);
   };
 
-  const onSubmit = handleSubmit(async (values) => {
+  const updateSecret = (value: string) => {
+    setSecret(isPin ? value.replace(/\D/g, '').slice(0, PIN_MAX_LENGTH) : value);
+  };
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
     setSubmitError(null);
+    if (!secret) {
+      setSubmitError(isPin ? 'Enter your Super Admin PIN' : 'Enter your Super Admin password');
+      return;
+    }
+    if (isPin && !isValidPin(secret)) {
+      setSubmitError('PINs are digits only and must be 6-12 characters');
+      return;
+    }
     try {
-      const result = await adminLogin(values.secret);
+      const result = await adminLogin(isPin ? { pin: secret } : { password: secret });
       if (result.status === 'MFA_REQUIRED') {
         navigate('/mfa', { state: { from: from ?? '/admin/overview' }, replace: true });
         return;
@@ -51,10 +51,7 @@ export function AdminLoginPage() {
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Admin sign-in failed');
     }
-  });
-
-  const isPin = method === 'pin';
-  const inputId = isPin ? 'admin-pin' : 'admin-password';
+  };
 
   return (
     <div className="mx-auto max-w-md py-10">
@@ -103,27 +100,32 @@ export function AdminLoginPage() {
             <input
               id={inputId}
               type="password"
+              inputMode={isPin ? 'numeric' : 'text'}
               autoComplete={isPin ? 'off' : 'current-password'}
               placeholder={isPin ? 'Enter your PIN' : 'Enter your password'}
+              maxLength={isPin ? PIN_MAX_LENGTH : 200}
+              value={secret}
+              onChange={(event) => updateSecret(event.target.value)}
               className="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm"
-              {...register('secret')}
             />
-            {errors.secret && (
-              <p className="mt-1 text-xs text-danger">
-                {isPin ? 'Enter your Super Admin PIN' : 'Enter your Super Admin password'}
-              </p>
-            )}
-            {isPin && (
-              <p className="mt-2 text-xs text-muted">
-                PIN sign-in uses the same Super Admin permissions, session security, rate limits and
-                audit controls as password sign-in. Sensitive actions still require step-up
-                authentication.
+            {isPin ? (
+              <>
+                <p className="mt-1 text-xs text-muted">{PIN_REQUIREMENTS.join(' · ')}</p>
+                <p className="mt-2 text-xs text-muted">
+                  PIN sign-in uses the same Super Admin permissions, session security, rate limits and
+                  audit controls as password sign-in. Sensitive actions still require step-up
+                  authentication.
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-xs text-muted">
+                Passwords may contain letters, numbers and special characters.
               </p>
             )}
           </div>
           {submitError && <p className="text-xs text-danger">{submitError}</p>}
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? 'Verifying…' : 'Sign in'}
+          <Button type="submit" className="w-full">
+            Sign in
           </Button>
         </form>
         <div className="mt-4 flex items-center justify-between gap-2 text-xs text-muted">
