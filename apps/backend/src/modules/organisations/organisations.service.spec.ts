@@ -214,6 +214,155 @@ describe('OrganisationsService storage adapter', () => {
   });
 });
 
+describe('OrganisationsService registration evidence', () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'examnexus-register-'));
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  function buildRegistrationService() {
+    const tx = {
+      organisation: {
+        findFirst: jest.fn(async () => null),
+        create: jest.fn(async (args: any) => ({
+          id: 'org-1',
+          name: args.data.name,
+          legalName: args.data.legalName,
+          slug: args.data.slug,
+        })),
+        update: jest.fn(async () => ({})),
+      },
+      user: {
+        findUnique: jest.fn(async () => null),
+        create: jest.fn(async () => ({ id: 'admin-1' })),
+      },
+      userProfile: { create: jest.fn(async () => ({})) },
+      organisationMembership: {
+        create: jest.fn(async () => ({})),
+        findFirst: jest.fn(async () => ({ userId: 'admin-1' })),
+      },
+      subscription: { create: jest.fn(async () => ({})) },
+      userRole: { create: jest.fn(async () => ({})) },
+      organisationVerification: { create: jest.fn(async (_args: any) => ({})) },
+      notification: { create: jest.fn(async () => ({})) },
+      fileObject: { create: jest.fn(async () => ({})) },
+    };
+    const prisma = {
+      withElevated: jest.fn(async (work: (transaction: unknown) => Promise<unknown>) => work(tx)),
+      withTenant: jest.fn(async (_tenantId: string, work: (transaction: unknown) => Promise<unknown>) => work(tx)),
+    };
+    const auth = { issueEmailVerification: jest.fn(async () => 'email-token') };
+    const service = new OrganisationsService(
+      prisma as never,
+      {} as never,
+      { hashSecret: jest.fn(async () => 'hash') } as never,
+      { record: jest.fn(async () => undefined) } as never,
+      auth as never,
+      { get: jest.fn(() => 'test'), getOrThrow: jest.fn(() => root) } as never,
+      undefined,
+      new LocalStorageAdapter(root),
+    );
+    Object.assign(service, {
+      seedRoles: jest.fn(async () => new Map([['ORG_ADMIN', 'role-1']])),
+      primaryAdminId: jest.fn(async () => 'admin-1'),
+    });
+    return { service, tx, auth };
+  }
+
+  function registrationDto(documentTypes: string[]) {
+    return {
+      name: 'Exam Academy',
+      legalName: 'Exam Academy Private Limited',
+      slug: 'exam-academy',
+      officialEmail: 'office@examacademy.example',
+      registrationNumber: 'REG-1234',
+      contactPhone: '+15551234567',
+      website: 'https://examacademy.example',
+      totalStudents: 450,
+      address: { line: '1 Academy Way', city: 'Springfield', country: 'US' },
+      admin: { firstName: 'Ada', lastName: 'Admin', password: 'StrongPass123!' },
+      documents: documentTypes.map((documentType) => ({
+        documentType,
+        fileName: `${documentType.toLowerCase()}.pdf`,
+        mimeType: 'application/pdf',
+        contentBase64: Buffer.from('document').toString('base64'),
+      })),
+    };
+  }
+
+  it('assesses uploaded document categories before persisting the initial verification', async () => {
+    const { service, tx } = buildRegistrationService();
+
+    const result = await service.register(
+      registrationDto(['REGISTRATION', 'GOVERNMENT_APPROVAL', 'ADDITIONAL']) as never,
+    );
+
+    expect(result).toMatchObject({ organisationId: 'org-1', status: 'SUBMITTED' });
+    const verification = tx.organisationVerification.create.mock.calls[0]![0] as {
+      data: {
+        criteria: Array<{ key: string; passed: boolean }>;
+        documentKeys: string[];
+        manualReviewRequired: boolean;
+        riskLevel: string;
+      };
+    };
+    expect(verification.data.manualReviewRequired).toBe(false);
+    expect(verification.data.riskLevel).toBe('LOW');
+    expect(verification.data.documentKeys).toHaveLength(3);
+    expect(verification.data.criteria).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'registration_documents', passed: true }),
+        expect.objectContaining({ key: 'government_approval_documents', passed: true }),
+        expect.objectContaining({ key: 'supporting_documents', passed: true }),
+      ]),
+    );
+    expect(tx.organisation.update).toHaveBeenCalledWith({
+      where: { id: 'org-1' },
+      data: { status: 'SUBMITTED', verificationSubmittedAt: expect.any(Date) },
+    });
+  });
+
+  it('forces manual review when a required document category is missing', async () => {
+    const { service, tx } = buildRegistrationService();
+
+    const result = await service.register(registrationDto(['REGISTRATION']) as never);
+
+    expect(result).toMatchObject({ organisationId: 'org-1', status: 'UNDER_REVIEW' });
+    const verification = tx.organisationVerification.create.mock.calls[0]![0] as {
+      data: { criteria: Array<{ key: string; passed: boolean }>; manualReviewRequired: boolean };
+    };
+    expect(verification.data.manualReviewRequired).toBe(true);
+    expect(verification.data.criteria).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'registration_documents', passed: true }),
+        expect.objectContaining({ key: 'government_approval_documents', passed: false }),
+        expect.objectContaining({ key: 'supporting_documents', passed: false }),
+      ]),
+    );
+  });
+
+  it('rejects invalid documents before creating the organisation', async () => {
+    const { service, tx } = buildRegistrationService();
+
+    await expect(service.register({
+      ...registrationDto([]),
+      documents: [{
+        documentType: 'REGISTRATION',
+        fileName: 'empty.pdf',
+        contentBase64: '',
+      }],
+    } as never)).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(tx.organisation.create).not.toHaveBeenCalled();
+    expect(tx.organisationVerification.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('OrganisationsService reactivation', () => {
   it('clears Redis lockout counters for a tenant member reactivated to ACTIVE', async () => {
     const { service, rateLimit, user } = buildService('/unused');

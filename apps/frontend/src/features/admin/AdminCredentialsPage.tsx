@@ -64,7 +64,7 @@ export function AdminCredentialsPage() {
             />
           </div>
           <div>
-            <label htmlFor="new-password" className="mb-1 block text-xs font-medium">New password (12+ characters)</label>
+            <label htmlFor="new-password" className="mb-1 block text-xs font-medium">New password</label>
             <input
               id="new-password"
               type="password"

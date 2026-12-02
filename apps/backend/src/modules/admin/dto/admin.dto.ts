@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsDateString, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
+import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
 export class AdminQueryDto extends PaginationDto {
   @IsOptional()
@@ -59,8 +60,7 @@ export class CreatePlatformUserDto {
   @MaxLength(120)
   username?: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   password!: string;
 

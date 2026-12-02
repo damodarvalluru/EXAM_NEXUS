@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import { Difficulty, ExamStatus, ExamType, QuestionType, SecurityProfile } from '@examnexus/shared';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
+import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
 export class CreateQuestionBankDto {
   @IsString()
@@ -351,8 +352,7 @@ export class CreateCandidateCredentialsDto {
   @MaxLength(320)
   email!: string;
 
-  @IsString()
-  @MinLength(12)
+  @IsStrongPassword()
   @MaxLength(200)
   password!: string;
 }

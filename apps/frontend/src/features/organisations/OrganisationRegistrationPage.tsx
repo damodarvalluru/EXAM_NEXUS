@@ -38,7 +38,9 @@ const schema = z.object({
   adminPassword: strongPassword,
 });
 
-type FormValues = z.infer<typeof schema>;
+/** `z.coerce.number()` accepts text input but resolves to a number on submit. */
+type FormInput = z.input<typeof schema>;
+type FormValues = z.output<typeof schema>;
 
 interface RegisterDocumentPayload {
   documentType: string;
@@ -88,7 +90,7 @@ export function OrganisationRegistrationPage() {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<FormValues>({ resolver: zodResolver(schema) });
+  } = useForm<FormInput, unknown, FormValues>({ resolver: zodResolver(schema) });
 
   const addDocuments = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []).slice(0, 5 - documents.length);

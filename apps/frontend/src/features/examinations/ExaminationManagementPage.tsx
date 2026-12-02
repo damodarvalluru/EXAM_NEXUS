@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ExamStatus,
   ExamType,
+  PASSWORD_REQUIREMENTS,
+  isStrongPassword,
   type CandidateView,
   type EligibilityView,
   type ExamView,
@@ -221,10 +223,11 @@ export function ExaminationManagementPage() {
                 <label className="block space-y-1 text-xs text-muted">Portal email
                   <input className="input w-full" type="email" value={credentials.email} onChange={(event) => setCredentials({ ...credentials, email: event.target.value })} />
                 </label>
-                <label className="block space-y-1 text-xs text-muted">Temporary password (12+ characters)
+                <label className="block space-y-1 text-xs text-muted">Temporary password
                   <input className="input w-full" type="password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
                 </label>
-                <Button disabled={createCredentials.isPending || !credentials.candidateId || !credentials.email || credentials.password.length < 12} onClick={() => createCredentials.mutate()}>
+                <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+                <Button disabled={createCredentials.isPending || !credentials.candidateId || !credentials.email || !isStrongPassword(credentials.password)} onClick={() => createCredentials.mutate()}>
                   Enable portal access
                 </Button>
               </div>

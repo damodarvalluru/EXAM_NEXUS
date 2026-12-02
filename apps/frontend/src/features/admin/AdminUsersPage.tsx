@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { UserPlus } from 'lucide-react';
 import { apiGet, apiPatch, apiPost } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
@@ -93,13 +94,14 @@ export function AdminUsersPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <input className="input" placeholder="Email" value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} />
             <input className="input" placeholder="Username (optional)" value={newUser.username} onChange={(event) => setNewUser({ ...newUser, username: event.target.value })} />
-            <input className="input" type="password" placeholder="Password (12+ characters)" value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} />
+            <input className="input" type="password" placeholder="Password" value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} />
             <select className="input" value={newUser.globalRole} onChange={(event) => setNewUser({ ...newUser, globalRole: event.target.value })}>
               {ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
             </select>
           </div>
+          <p className="mt-2 text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
           {formError && <p className="mt-2 text-xs text-danger">{formError}</p>}
-          <Button className="mt-3" disabled={create.isPending || !newUser.email || newUser.password.length < 12} onClick={() => create.mutate()}>
+          <Button className="mt-3" disabled={create.isPending || !newUser.email || !isStrongPassword(newUser.password)} onClick={() => create.mutate()}>
             {create.isPending ? 'Creating…' : 'Create user'}
           </Button>
         </Card>
