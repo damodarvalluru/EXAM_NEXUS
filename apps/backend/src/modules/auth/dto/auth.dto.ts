@@ -155,6 +155,12 @@ export class RequestMobilePasswordResetDto {
   @IsNotEmpty()
   @MaxLength(64)
   mobile!: string;
+
+  /** Selected dialling code (for example `+91`); optional when `mobile` is E.164. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?[0-9]{1,4}$/)
+  countryCode?: string;
 }
 
 export class VerifyMobilePasswordResetDto {
@@ -162,6 +168,11 @@ export class VerifyMobilePasswordResetDto {
   @IsNotEmpty()
   @MaxLength(64)
   mobile!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?[0-9]{1,4}$/)
+  countryCode?: string;
 
   @IsString()
   @Matches(/^\d{6}$/)
@@ -173,6 +184,11 @@ export class ConfirmMobilePasswordResetDto {
   @IsNotEmpty()
   @MaxLength(64)
   mobile!: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?[0-9]{1,4}$/)
+  countryCode?: string;
 
   @IsString()
   @IsNotEmpty()

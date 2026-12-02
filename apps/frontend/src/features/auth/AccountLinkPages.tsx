@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import type { CountryCode } from 'libphonenumber-js';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { publicPost } from '../../lib/api-client';
+import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile } from '../../lib/phone';
 
 function useAction() {
   const [error, setError] = useState<string | null>(null);
@@ -86,10 +88,13 @@ export function AcceptInvitationPage() {
 const RESEND_SECONDS = 60;
 
 export function ForgotPasswordPage() {
+  const [country, setCountry] = useState<CountryCode>(() => detectCountry());
+  const [number, setNumber] = useState('');
   const [mobile, setMobile] = useState('');
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'mobile' | 'otp'>('mobile');
   const [cooldown, setCooldown] = useState(0);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const navigate = useNavigate();
   const { error, message, busy, run } = useAction();
 
@@ -99,12 +104,23 @@ export function ForgotPasswordPage() {
     return () => window.clearInterval(timer);
   }, [cooldown > 0]);
 
-  const requestCode = async () => {
+  const requestCode = async (resend = false) => {
+    setValidationError(null);
+    const target = resend ? mobile : normaliseMobile(country, number);
+    if (!target) {
+      setValidationError('Enter a valid mobile number for the selected country code.');
+      return;
+    }
     const result = await run(
-      () => publicPost('/auth/password/mobile/request', { mobile }),
+      () =>
+        publicPost('/auth/password/mobile/request', {
+          mobile: target,
+          countryCode: countryDialCode(country),
+        }),
       'Verification code sent.',
     );
     if (result) {
+      setMobile(target);
       setStep('otp');
       setCode('');
       setCooldown(RESEND_SECONDS);
@@ -113,7 +129,12 @@ export function ForgotPasswordPage() {
 
   const verifyCode = async () => {
     const result = await run(
-      () => publicPost<{ ticket: string }>('/auth/password/mobile/verify', { mobile, code }),
+      () =>
+        publicPost<{ ticket: string }>('/auth/password/mobile/verify', {
+          mobile,
+          countryCode: countryDialCode(country),
+          code,
+        }),
       'Code verified.',
     );
     if (result && typeof result === 'object' && 'ticket' in result) {
@@ -133,18 +154,44 @@ export function ForgotPasswordPage() {
       >
         {step === 'mobile' ? (
           <form onSubmit={(event) => { event.preventDefault(); void requestCode(); }} className="space-y-3">
-            <label htmlFor="mobile" className="mb-1 block text-xs font-medium">Registered mobile number</label>
-            <input
-              id="mobile"
-              className="input"
-              type="tel"
-              autoComplete="tel"
-              value={mobile}
-              onChange={(event) => setMobile(event.target.value)}
-              placeholder="+1 555 123 4567"
-            />
-            <Feedback error={error} message={message} />
-            <Button type="submit" disabled={busy || !mobile} className="w-full">{busy ? 'Sending…' : 'Send verification code'}</Button>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <div>
+                <label htmlFor="countryCode" className="mb-1 block text-xs font-medium">Country code</label>
+                <select
+                  id="countryCode"
+                  className="input w-full"
+                  value={country}
+                  onChange={(event) => {
+                    setCountry(event.target.value as CountryCode);
+                    setValidationError(null);
+                  }}
+                >
+                  {COUNTRY_OPTIONS.map((option) => (
+                    <option key={option.code} value={option.code}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="mobile" className="mb-1 block text-xs font-medium">Registered mobile number</label>
+                <input
+                  id="mobile"
+                  className="input"
+                  type="tel"
+                  autoComplete="tel-national"
+                  value={number}
+                  onChange={(event) => {
+                    setNumber(event.target.value);
+                    setValidationError(null);
+                  }}
+                  placeholder="555 123 4567"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted">Select your country, then enter the number without the country code.</p>
+            <Feedback error={error ?? validationError} message={message} />
+            <Button type="submit" disabled={busy || !number.trim()} className="w-full">{busy ? 'Sending…' : 'Send verification code'}</Button>
             <p className="text-center text-xs text-muted"><Link to="/login" className="text-brand no-underline">Back to sign in</Link></p>
           </form>
         ) : (
@@ -159,22 +206,22 @@ export function ForgotPasswordPage() {
               onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
               placeholder="6-digit code"
             />
-            <p className="text-xs text-muted">The code expires in 10 minutes.</p>
-            <Feedback error={error} message={message} />
+            <p className="text-xs text-muted">Code sent to {mobile}. The code expires in 10 minutes.</p>
+            <Feedback error={error ?? validationError} message={message} />
             <Button type="submit" disabled={busy || code.length !== 6} className="w-full">{busy ? 'Verifying…' : 'Verify code'}</Button>
             <Button
               type="button"
               variant="secondary"
               className="w-full"
               disabled={busy || cooldown > 0}
-              onClick={() => void requestCode()}
+              onClick={() => void requestCode(true)}
             >
               {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
             </Button>
             <button
               type="button"
               className="w-full text-center text-xs text-brand"
-              onClick={() => { setStep('mobile'); setCode(''); }}
+              onClick={() => { setStep('mobile'); setCode(''); setValidationError(null); }}
             >
               Use a different number
             </button>

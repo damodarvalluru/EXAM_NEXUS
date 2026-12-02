@@ -178,6 +178,9 @@ importers:
       ioredis:
         specifier: 6.0.0
         version: 6.0.0(supports-color@8.1.1)
+      libphonenumber-js:
+        specifier: 1.13.17
+        version: 1.13.17
       reflect-metadata:
         specifier: 0.2.2
         version: 0.2.2
@@ -251,6 +254,9 @@ importers:
       framer-motion:
         specifier: 14.14.0
         version: 14.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      libphonenumber-js:
+        specifier: 1.13.17
+        version: 1.13.17
       lucide-react:
         specifier: 1.77.0
         version: 1.77.0(@types/react@19.3.0)(react@19.3.1)

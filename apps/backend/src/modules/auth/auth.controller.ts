@@ -225,7 +225,7 @@ export class AuthController {
     @Body() dto: RequestMobilePasswordResetDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.auth.requestMobilePasswordReset(dto.mobile, request);
+    return this.auth.requestMobilePasswordReset(dto.mobile, request, dto.countryCode);
   }
 
   @Public()
@@ -235,7 +235,7 @@ export class AuthController {
     @Body() dto: VerifyMobilePasswordResetDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.auth.verifyMobilePasswordReset(dto.mobile, dto.code, request);
+    return this.auth.verifyMobilePasswordReset(dto.mobile, dto.code, request, dto.countryCode);
   }
 
   @Public()
@@ -245,7 +245,7 @@ export class AuthController {
     @Body() dto: ConfirmMobilePasswordResetDto,
     @Req() request: RequestWithContext,
   ) {
-    return this.auth.confirmMobilePasswordReset(dto.mobile, dto.ticket, dto.newPassword, request);
+    return this.auth.confirmMobilePasswordReset(dto.mobile, dto.ticket, dto.newPassword, request, dto.countryCode);
   }
 
   @Public()

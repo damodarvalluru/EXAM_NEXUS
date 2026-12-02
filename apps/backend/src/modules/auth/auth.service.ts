@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomInt } from 'node:crypto';
 import type { Request } from 'express';
 import { Prisma } from '@prisma/client';
+import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js';
 import {
   ERROR_CODES,
   type AuthMethod,
@@ -70,6 +71,8 @@ const MOBILE_RESET_TICKET_TTL_SECONDS = 5 * 60;
 const MOBILE_OTP_RESEND_SECONDS = 60;
 const MOBILE_OTP_MAX_ATTEMPTS = 5;
 const MOBILE_MISMATCH_MESSAGE = 'Please enter the mobile number used during registration.';
+/** Every ITU country calling code, used to recognise legacy stored numbers. */
+const CALLING_CODES = new Set(getCountries().map((country) => getCountryCallingCode(country)));
 
 /** Internal shape: refresh tokens are never serialised into a response body. */
 export interface AuthOutcome<T> {
@@ -846,8 +849,9 @@ export class AuthService {
   async requestMobilePasswordReset(
     mobile: string,
     request: RequestWithContext,
+    countryCode?: string | null,
   ): Promise<{ message: string; expiresIn: number; code?: string }> {
-    const normalized = this.normaliseMobile(mobile);
+    const normalized = this.normaliseMobile(mobile, countryCode);
     const identityKey = normalized ?? mobile.trim().toLowerCase();
     const identityHash = this.crypto.sha256(identityKey);
     const ip = request.ip ?? 'unknown';
@@ -948,7 +952,7 @@ export class AuthService {
       request,
     );
     const development = this.config.get<string>('app.environment') !== 'production';
-    if (!delivered && !development) {
+    if (!delivered) {
       await this.redis.client.del(otpKey);
       await this.redis.client.del(cooldownKey);
       await this.audit.record({
@@ -989,8 +993,9 @@ export class AuthService {
     mobile: string,
     code: string,
     request: RequestWithContext,
+    countryCode?: string | null,
   ): Promise<{ ticket: string; expiresIn: number }> {
-    const normalized = this.normaliseMobile(mobile);
+    const normalized = this.normaliseMobile(mobile, countryCode);
     if (!normalized) {
       throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
     }
@@ -1090,8 +1095,9 @@ export class AuthService {
     ticket: string,
     newPassword: string,
     request: RequestWithContext,
+    countryCode?: string | null,
   ): Promise<{ success: true }> {
-    const normalized = this.normaliseMobile(mobile);
+    const normalized = this.normaliseMobile(mobile, countryCode);
     const identityHash = this.crypto.sha256(normalized ?? mobile.trim().toLowerCase());
     await this.rateLimit.consume(
       'password-reset-confirm',
@@ -1378,14 +1384,61 @@ export class AuthService {
     return Boolean(credential.lockedUntil && credential.lockedUntil > new Date());
   }
 
-  /** Accepts common phone formats but only ever compares normalised digits. */
-  private normaliseMobile(value: string | null | undefined): string | null {
+  /**
+   * Parses a number with its country calling code and returns canonical E.164.
+   * Accepts full international values (`+91…`, `0091…`) and local values when
+   * the caller supplies the selected dialling code (`countryCode`).
+   */
+  private normaliseMobile(value: string | null | undefined, countryCode?: string | null): string | null {
     if (!value) return null;
     const trimmed = value.trim();
-    if (!/^\+?[0-9\s().-]{7,30}$/.test(trimmed)) return null;
-    const digits = trimmed.replace(/\D/g, '');
-    if (digits.length < 8 || digits.length > 15) return null;
-    return `+${digits}`;
+    if (!trimmed) return null;
+
+    let digits = trimmed.replace(/\D/g, '');
+    if (!digits) return null;
+
+    if (!trimmed.startsWith('+')) {
+      if (digits.startsWith('00')) {
+        digits = digits.slice(2);
+      } else {
+        const dialCode = (countryCode ?? '').replace(/\D/g, '');
+        if (dialCode) digits = `${dialCode}${digits.replace(/^0+/, '')}`;
+      }
+    }
+
+    const candidate = `+${digits}`;
+    if (candidate.length < 8 || candidate.length > 16) return null;
+    const parsed = parsePhoneNumberFromString(candidate);
+    // `isPossible` validates the country calling code and national length while
+    // still accepting reserved/test ranges used by staging environments.
+    if (!parsed || !parsed.isPossible()) return null;
+    return parsed.number;
+  }
+
+  /** Digits only, tolerating spaces, brackets, dashes and legacy leading zeros. */
+  private mobileDigits(value: string | null | undefined): string | null {
+    if (!value) return null;
+    const digits = value.replace(/\D/g, '').replace(/^0+/, '');
+    return digits.length >= 7 && digits.length <= 15 ? digits : null;
+  }
+
+  /**
+   * True when the stored value and the verified E.164 value denote the same
+   * subscriber. Handles legacy rows that omitted the country code: a stored
+   * national number matches when the remaining prefix is a real calling code.
+   */
+  private mobileMatches(stored: string | null | undefined, normalized: string): boolean {
+    const storedNormalized = this.normaliseMobile(stored);
+    if (storedNormalized === normalized) return true;
+
+    const storedDigits = this.mobileDigits(stored);
+    const targetDigits = normalized.replace(/\D/g, '');
+    if (!storedDigits) return false;
+    if (storedDigits === targetDigits) return true;
+    if (storedDigits.length < 8 || targetDigits.length <= storedDigits.length) return false;
+
+    const prefix = targetDigits.slice(0, targetDigits.length - storedDigits.length).replace(/^0+/, '');
+    return CALLING_CODES.has(prefix);
   }
 
   /** Audit never stores a full phone number or an OTP. */
@@ -1398,55 +1451,93 @@ export class AuthService {
    * registered. Candidates are linked through `Candidate.userId`; platform
    * users use `UserProfile.phone`; the organisation number belongs only to its
    * primary administrator.
+   *
+   * Candidate rows are selected with a digits-only SQL comparison so legacy
+   * values containing spaces, dashes or brackets still match. When a test or
+   * non-SQL transaction double is used, the typed `contains` query is the
+   * fallback.
    */
   private async findUserByRegisteredMobile(normalized: string): Promise<AuthUser | null> {
-    const suffix = normalized.slice(-7);
-    const profileUsers = await this.prisma.withElevated((tx) =>
-      tx.user.findMany({
-        where: { deletedAt: null, profile: { phone: { contains: suffix } } },
-        include: USER_INCLUDE,
-      }),
-    );
-    const candidates = await this.prisma.withElevated((tx) =>
-      tx.candidate.findMany({
-        where: { phone: { contains: suffix }, userId: { not: null } },
-        select: { userId: true, phone: true },
-      }),
-    );
-    const organisations = await this.prisma.withElevated((tx) =>
-      tx.organisation.findMany({
-        where: { deletedAt: null, contactPhone: { contains: suffix } },
-        select: { id: true, contactPhone: true },
-      }),
-    );
+    const suffix = normalized.replace(/\D/g, '').slice(-7);
+    const matches = await this.prisma.withElevated(async (tx) => {
+      const hasRaw = typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === 'function';
 
-    const matches = new Set<string>();
-    for (const user of profileUsers) {
-      if (this.normaliseMobile(user.profile?.phone) === normalized) matches.add(user.id);
-    }
-    for (const candidate of candidates) {
-      if (candidate.userId && this.normaliseMobile(candidate.phone) === normalized) {
-        matches.add(candidate.userId);
+      let profileRows: Array<{ userId: string; phone: string | null }> = [];
+      let candidates: Array<{ userId: string | null; phone: string | null }> = [];
+      let organisations: Array<{ id: string; contactPhone: string | null }> = [];
+
+      if (hasRaw) {
+        const compact = (column: string): Prisma.Sql => Prisma.sql`
+          REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${Prisma.raw(column)}, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '')`;
+        const pattern = `%${suffix}%`;
+        const profileMatches = await tx.$queryRaw<Array<{ userId: string; phone: string }>>(Prisma.sql`
+          SELECT p.userId AS userId, p.phone AS phone
+          FROM user_profiles p
+          JOIN users u ON u.id = p.userId
+          WHERE u.deletedAt IS NULL
+            AND p.phone IS NOT NULL
+            AND ${compact('p.phone')} LIKE ${pattern}
+        `);
+        const candidateMatches = await tx.$queryRaw<Array<{ userId: string | null; phone: string | null }>>(Prisma.sql`
+          SELECT userId, phone
+          FROM candidates
+          WHERE userId IS NOT NULL
+            AND phone IS NOT NULL
+            AND ${compact('phone')} LIKE ${pattern}
+        `);
+        const organisationMatches = await tx.$queryRaw<Array<{ id: string; contactPhone: string | null }>>(Prisma.sql`
+          SELECT id, contactPhone
+          FROM organisations
+          WHERE deletedAt IS NULL
+            AND contactPhone IS NOT NULL
+            AND ${compact('contactPhone')} LIKE ${pattern}
+        `);
+        profileRows = profileMatches;
+        candidates = candidateMatches;
+        organisations = organisationMatches;
+      } else {
+        const profileUsers = await tx.user.findMany({
+          where: { deletedAt: null, profile: { phone: { contains: suffix } } },
+          include: USER_INCLUDE,
+        });
+        profileRows = profileUsers.map((user) => ({ userId: user.id, phone: user.profile?.phone ?? null }));
+        candidates = await tx.candidate.findMany({
+          where: { phone: { contains: suffix }, userId: { not: null } },
+          select: { userId: true, phone: true },
+        });
+        organisations = await tx.organisation.findMany({
+          where: { deletedAt: null, contactPhone: { contains: suffix } },
+          select: { id: true, contactPhone: true },
+        });
       }
-    }
-    if (organisations.length) {
-      const memberships = await this.prisma.withElevated((tx) =>
-        tx.organisationMembership.findMany({
+
+      const matchedIds = new Set<string>();
+      for (const row of profileRows) {
+        if (this.mobileMatches(row.phone, normalized)) matchedIds.add(row.userId);
+      }
+      for (const candidate of candidates) {
+        if (candidate.userId && this.mobileMatches(candidate.phone, normalized)) {
+          matchedIds.add(candidate.userId);
+        }
+      }
+      if (organisations.length) {
+        const memberships = await tx.organisationMembership.findMany({
           where: {
             tenantId: { in: organisations.map((organisation) => organisation.id) },
             isPrimary: true,
             status: 'ACTIVE',
           },
           select: { userId: true, tenantId: true },
-        }),
-      );
-      for (const membership of memberships) {
-        const organisation = organisations.find((row) => row.id === membership.tenantId);
-        if (organisation && this.normaliseMobile(organisation.contactPhone) === normalized) {
-          matches.add(membership.userId);
+        });
+        for (const membership of memberships) {
+          const organisation = organisations.find((row) => row.id === membership.tenantId);
+          if (organisation && this.mobileMatches(organisation.contactPhone, normalized)) {
+            matchedIds.add(membership.userId);
+          }
         }
       }
-    }
+      return matchedIds;
+    });
 
     if (matches.size !== 1) return null;
     return this.findUserById([...matches][0]!);

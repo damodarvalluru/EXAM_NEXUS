@@ -47,6 +47,29 @@ test('sign-in links to the mobile step and an unregistered number shows the exac
   await expect(page).toHaveURL(/\/password\/forgot$/);
 });
 
+test('lists every country code and submits the selected code with a local number', async ({ page }) => {
+  await setupApi(page, { user: null, routes: resetRoutes() });
+  await page.goto('/password/forgot');
+
+  const country = page.getByLabel('Country code');
+  await expect(country).toBeVisible();
+  expect(await country.locator('option').count()).toBeGreaterThan(200);
+  await expect(country.locator('option', { hasText: 'India (+91)' })).toHaveCount(1);
+  await expect(country.locator('option', { hasText: 'United States (+1)' })).toHaveCount(1);
+
+  await country.selectOption('IN');
+  await page.getByLabel('Registered mobile number').fill('99129 88310');
+
+  const requestPromise = waitForApiRequest(page, 'POST', '/auth/password/mobile/request');
+  await page.getByRole('button', { name: 'Send verification code' }).click();
+  const request = await requestPromise;
+  expect(JSON.parse(request.postData() ?? '{}')).toMatchObject({
+    mobile: '+919912988310',
+    countryCode: '+91',
+  });
+  await expect(page.locator('#code')).toBeVisible();
+});
+
 test('rejects a wrong OTP, gates the reset form, and enforces the resend cooldown', async ({ page }) => {
   await setupApi(page, { user: null, routes: resetRoutes() });
   await page.goto('/password/forgot');
