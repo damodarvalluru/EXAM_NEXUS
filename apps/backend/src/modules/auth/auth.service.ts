@@ -389,7 +389,9 @@ export class AuthService {
       });
     }
 
-    const user = await this.findAdminUser();
+    const user = await this.withAvailabilityGuard(() =>
+      this.withTransientDbRetry(() => this.findAdminUser()),
+    );
     const dummyHash = await this.dummyHash;
     const passwordValid = password
       ? await this.crypto.verifySecret(user?.passwordHash ?? dummyHash, password)
@@ -416,16 +418,26 @@ export class AuthService {
       this.isLocked(user) ||
       (!passwordValid && !pinValid)
     ) {
-      if (user) await this.registerFailure(user, 'admin-login', key, request);
-      await this.authEvents.record({
-        userId: user?.id ?? null,
-        tenantId: null,
-        email: user?.email ?? null,
-        method,
-        outcome: 'FAILURE',
-        request,
-        metadata: { route: 'admin-login' },
-      });
+      // Recording the failure is best-effort and must not delay the 401 when the
+      // database link degrades: run both writes concurrently and bound them.
+      await Promise.all([
+        this.bestEffort(
+          'Admin login failure state update',
+          user ? this.registerFailure(user, 'admin-login', key, request) : Promise.resolve(),
+        ),
+        this.bestEffort(
+          'Admin login failure event recording',
+          this.authEvents.record({
+            userId: user?.id ?? null,
+            tenantId: null,
+            email: user?.email ?? null,
+            method,
+            outcome: 'FAILURE',
+            request,
+            metadata: { route: 'admin-login' },
+          }),
+        ),
+      ]);
       throw new UnauthorizedException({
         code: ERROR_CODES.UNAUTHENTICATED,
         message: 'Invalid Super Admin secret or account unavailable',
@@ -433,7 +445,7 @@ export class AuthService {
     }
 
     await this.onSuccess(user, 'admin-login', key, request, method);
-    return this.issueLogin(user, method, request, true);
+    return this.withAvailabilityGuard(() => this.issueLogin(user, method, request, true));
   }
 
   /** Authenticated Super Admin credential rotation; stores only new salted hashes. */
@@ -605,35 +617,37 @@ export class AuthService {
 
   /** Validates a refresh cookie and issues a new access token. */
   async refresh(token: string, request: Request): Promise<AuthOutcome<{ accessToken: string; expiresIn: number; user: UserView }>> {
-    const rotated = await this.sessions.rotate(token, request);
-    const user = await this.findUserById(rotated.userId);
-    if (!user || user.status !== 'ACTIVE') {
-      await this.sessions.revoke(rotated.session.id);
-      throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
-    }
-    const [tokenStepUp, sessionStepUp] = await Promise.all([
-      this.tokens.readStepUpFromAccess(
-        request.header('authorization') ?? undefined,
-        rotated.session.id,
-        rotated.userId,
-      ),
-      this.redis.client.get(stepUpSessionKey(rotated.session.id)),
-    ]);
-    const stepUpVerifiedAt = latestValidStepUp(tokenStepUp, sessionStepUp);
-    return {
-      result: {
-        accessToken: this.tokens.signAccess({
-          userId: user.id,
-          sessionId: rotated.session.id,
-          tenantId: rotated.session.tenantId,
-          authMethod: rotated.session.authMethod,
-          stepUpVerifiedAt,
-        }),
-        expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-        user: await this.userView(user.id),
-      },
-      refreshToken: rotated.token,
-    };
+    return this.withAvailabilityGuard(async () => {
+      const rotated = await this.withTransientDbRetry(() => this.sessions.rotate(token, request));
+      const user = await this.withTransientDbRetry(() => this.findUserById(rotated.userId));
+      if (!user || user.status !== 'ACTIVE') {
+        await this.sessions.revoke(rotated.session.id);
+        throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
+      }
+      const [tokenStepUp, sessionStepUp] = await Promise.all([
+        this.tokens.readStepUpFromAccess(
+          request.header('authorization') ?? undefined,
+          rotated.session.id,
+          rotated.userId,
+        ),
+        this.redis.client.get(stepUpSessionKey(rotated.session.id)),
+      ]);
+      const stepUpVerifiedAt = latestValidStepUp(tokenStepUp, sessionStepUp);
+      return {
+        result: {
+          accessToken: this.tokens.signAccess({
+            userId: user.id,
+            sessionId: rotated.session.id,
+            tenantId: rotated.session.tenantId,
+            authMethod: rotated.session.authMethod,
+            stepUpVerifiedAt,
+          }),
+          expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+          user: await this.userView(user.id),
+        },
+        refreshToken: rotated.token,
+      };
+    });
   }
 
   async logout(sessionId: string, request: RequestWithContext): Promise<void> {
@@ -1211,13 +1225,24 @@ export class AuthService {
   async userView(userId: string): Promise<UserView> {
     const user = await this.findUserById(userId);
     if (!user) throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
+    return this.userViewFromUser(user);
+  }
+
+  /**
+   * Builds the public view from an already-loaded user. Login paths reuse the
+   * row they just fetched instead of issuing a second heavy `findUserById` on a
+   * high-latency connection.
+   */
+  private async userViewFromUser(user: AuthUser): Promise<UserView> {
     const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId ?? null;
     const assignments = tenantId
-      ? await this.prisma.withElevated((tx) =>
-          tx.userRole.findMany({
-            where: { tenantId, userId },
-            include: { role: { include: { permissions: { include: { permission: true } } } } },
-          }),
+      ? await this.prisma.withElevated(
+          (tx) =>
+            tx.userRole.findMany({
+              where: { tenantId, userId: user.id },
+              include: { role: { include: { permissions: { include: { permission: true } } } } },
+            }),
+          { transaction: false },
         )
       : [];
     const globalPermissions = permissionsForGlobalRole(user.globalRole);
@@ -1257,7 +1282,10 @@ export class AuthService {
         },
       };
     }
-    const session = await this.sessions.create(user.id, tenantId, method, request);
+    const session = await this.withTransientDbRetry(() =>
+      this.sessions.create(user.id, tenantId, method, request, { transaction: false }),
+    );
+    const userView = await this.withTransientDbRetry(() => this.userViewFromUser(user));
     return {
       result: {
         status: 'AUTHENTICATED',
@@ -1268,10 +1296,90 @@ export class AuthService {
           authMethod: method,
         }),
         expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-        user: await this.userView(user.id),
+        user: userView,
       },
       refreshToken: session.token,
     };
+  }
+
+  private isTransientDbError(error: unknown): boolean {
+    const code = (error as { code?: string } | null)?.code;
+    // P2024 = timed out acquiring a connection from the Prisma pool.
+    if (code === 'P1001' || code === 'P1002' || code === 'P1008' || code === 'P1017' || code === 'P2024') {
+      return true;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return /Can't reach database server|Connection timed out|Server has closed the connection|Transaction API error|fetching a new connection from the connection pool|Unable to start a transaction/i.test(
+      message,
+    );
+  }
+
+  private async withTransientDbRetry<T>(work: () => Promise<T>, attempts = 3): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        return await work();
+      } catch (error) {
+        lastError = error;
+        if (!this.isTransientDbError(error) || attempt === attempts) throw error;
+        this.logger.warn(
+          `Transient database error during auth operation; retrying (${attempt}/${attempts})`,
+          error instanceof Error ? error.stack : String(error),
+        );
+        // Prisma evicts a broken pooled connection on failure, and the
+        // PrismaService keep-alive refreshes the pool in the background, so the
+        // retry can use a fresh connection without tearing down the whole pool.
+        await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+      }
+    }
+    throw lastError;
+  }
+
+  /**
+   * Converts an exhausted transient-database retry into a clear 503 so the
+   * client shows "temporarily unavailable" instead of hanging or a generic 500.
+   * Non-database errors (invalid credentials, validation) pass through.
+   */
+  private async withAvailabilityGuard<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (this.isTransientDbError(error)) {
+        this.logger.error(
+          'Authentication database unavailable',
+          error instanceof Error ? error.stack : String(error),
+        );
+        throw new ServiceUnavailableException({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          message: 'The authentication service is temporarily unavailable. Please try again in a moment.',
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Runs best-effort bookkeeping that must never block the caller's response.
+   * A bounded wait keeps a degraded database link from turning a fast 401 into
+   * a hang while still letting the write complete under normal conditions.
+   */
+  private async bestEffort(label: string, work: Promise<unknown>, timeoutMs = 3_000): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        work,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+        }),
+      ]);
+    } catch (error) {
+      this.logger.warn(
+        `${label} failed; continuing`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private async onSuccess(
@@ -1283,43 +1391,62 @@ export class AuthService {
     metadata?: Record<string, unknown>,
   ): Promise<void> {
     await this.rateLimit.clearFailures(scope, key);
-    await this.prisma.withElevated(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          status: 'ACTIVE',
-          failedLoginCount: 0,
-          lockedUntil: null,
-          lastLoginAt: new Date(),
-          lastLoginIp: request.ip ?? null,
+    try {
+      await this.prisma.withElevated(
+        async (tx) => {
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              status: 'ACTIVE',
+              failedLoginCount: 0,
+              lockedUntil: null,
+              lastLoginAt: new Date(),
+              lastLoginIp: request.ip ?? null,
+            },
+          });
+          if (user.lastLoginIp && user.lastLoginIp !== request.ip) {
+            const alert = await tx.securityAlert.create({
+              data: {
+                tenantId: user.tenantId,
+                severity: 'LOW',
+                category: 'NEW_LOGIN_LOCATION',
+                title: 'Login from a new IP address',
+                description: `Previous IP ${user.lastLoginIp}, current IP ${request.ip ?? 'unknown'}`,
+                source: 'auth-service',
+              },
+            });
+            // Best-effort alerting. Dynamic import keeps this the only edit to the
+            // auth service; the process-local hook is registered by AdminModule.
+            const { dispatchSecurityAlertCreated } = await import('../../common/services/alert-dispatch.service');
+            await dispatchSecurityAlertCreated(alert, request);
+          }
         },
+        // Best-effort bookkeeping: each statement stands alone, so avoid the
+        // extra BEGIN/COMMIT round trips on a high-latency TiDB link.
+        { transaction: false },
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Post-login state update failed for user ${user.id}; continuing with authentication`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+    try {
+      await this.authEvents.record({
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        method: method ?? (scope === 'pin' ? 'PIN' : scope === 'mfa' ? 'TOTP' : 'PASSWORD'),
+        outcome: 'SUCCESS',
+        request,
+        ...(metadata ? { metadata } : {}),
       });
-      if (user.lastLoginIp && user.lastLoginIp !== request.ip) {
-        const alert = await tx.securityAlert.create({
-          data: {
-            tenantId: user.tenantId,
-            severity: 'LOW',
-            category: 'NEW_LOGIN_LOCATION',
-            title: 'Login from a new IP address',
-            description: `Previous IP ${user.lastLoginIp}, current IP ${request.ip ?? 'unknown'}`,
-            source: 'auth-service',
-          },
-        });
-        // Best-effort alerting. Dynamic import keeps this the only edit to the
-        // auth service; the process-local hook is registered by AdminModule.
-        const { dispatchSecurityAlertCreated } = await import('../../common/services/alert-dispatch.service');
-        await dispatchSecurityAlertCreated(alert, request);
-      }
-    });
-    await this.authEvents.record({
-      userId: user.id,
-      tenantId: user.tenantId,
-      email: user.email,
-      method: method ?? (scope === 'pin' ? 'PIN' : scope === 'mfa' ? 'TOTP' : 'PASSWORD'),
-      outcome: 'SUCCESS',
-      request,
-      ...(metadata ? { metadata } : {}),
-    });
+    } catch (error) {
+      this.logger.warn(
+        `Auth success event recording failed for user ${user.id}; continuing with authentication`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 
   /** Auth-event metadata never carries the raw Google ID token. */
@@ -1351,11 +1478,13 @@ export class AuthService {
   ): Promise<void> {
     const count = await this.rateLimit.recordFailure(scope, key, 15 * 60);
     if (count >= MAX_FAILED_ATTEMPTS) {
-      await this.prisma.withElevated((tx) =>
-        tx.user.update({
-          where: { id: user.id },
-          data: { failedLoginCount: count, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000), status: 'LOCKED' },
-        }),
+      await this.prisma.withElevated(
+        (tx) =>
+          tx.user.update({
+            where: { id: user.id },
+            data: { failedLoginCount: count, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000), status: 'LOCKED' },
+          }),
+        { transaction: false },
       );
       await this.audit.record({
         actorUserId: user.id,
@@ -1367,8 +1496,9 @@ export class AuthService {
         request,
       });
     } else {
-      await this.prisma.withElevated((tx) =>
-        tx.user.update({ where: { id: user.id }, data: { failedLoginCount: count } }),
+      await this.prisma.withElevated(
+        (tx) => tx.user.update({ where: { id: user.id }, data: { failedLoginCount: count } }),
+        { transaction: false },
       );
     }
   }
@@ -1380,16 +1510,18 @@ export class AuthService {
   ): Promise<void> {
     const count = await this.rateLimit.recordFailure('pin', key, 15 * 60);
     if (!user.superAdminPin) return;
-    await this.prisma.withElevated((tx) =>
-      tx.superAdminCredential.update({
-        where: { userId: user.id },
-        data: {
-          failedAttempts: count,
-          ...(count >= MAX_FAILED_ATTEMPTS
-            ? { lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) }
-            : {}),
-        },
-      }),
+    await this.prisma.withElevated(
+      (tx) =>
+        tx.superAdminCredential.update({
+          where: { userId: user.id },
+          data: {
+            failedAttempts: count,
+            ...(count >= MAX_FAILED_ATTEMPTS
+              ? { lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) }
+              : {}),
+          },
+        }),
+      { transaction: false },
     );
     if (count >= MAX_FAILED_ATTEMPTS) {
       await this.audit.record({
@@ -1416,11 +1548,13 @@ export class AuthService {
     if (user.status !== 'LOCKED' || !user.lockedUntil || user.lockedUntil > new Date()) {
       return user;
     }
-    const updated = await this.prisma.withElevated((tx) =>
-      tx.user.update({
-        where: { id: user.id },
-        data: { status: 'ACTIVE', lockedUntil: null, failedLoginCount: 0 },
-      }),
+    const updated = await this.prisma.withElevated(
+      (tx) =>
+        tx.user.update({
+          where: { id: user.id },
+          data: { status: 'ACTIVE', lockedUntil: null, failedLoginCount: 0 },
+        }),
+      { transaction: false },
     );
     // The DB deadline has passed, but Redis counters may still be at the lock
     // threshold; clear them so a single later mistake cannot re-lock instantly.
@@ -1649,34 +1783,38 @@ export class AuthService {
 
   /** The dedicated admin endpoint never accepts an identifier from the client. */
   private async findAdminUser(): Promise<AuthUser | null> {
-    const user = await this.prisma.withElevated((tx) =>
-      tx.user.findFirst({
-        where: { globalRole: 'SUPER_ADMIN', deletedAt: null },
-        orderBy: { createdAt: 'asc' },
-        include: {
-          profile: true,
-          mfaMethods: true,
-          superAdminPin: true,
-          memberships: true,
-          recoveryCodes: true,
-        },
-      }),
+    const user = await this.prisma.withElevated(
+      (tx) =>
+        tx.user.findFirst({
+          where: { globalRole: 'SUPER_ADMIN', deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            profile: true,
+            mfaMethods: true,
+            superAdminPin: true,
+            memberships: true,
+            recoveryCodes: true,
+          },
+        }),
+      { transaction: false },
     );
     return user ? this.expireLock(user) : null;
   }
 
   private async findUserById(id: string): Promise<AuthUser | null> {
-    const user = await this.prisma.withElevated((tx) =>
-      tx.user.findFirst({
-        where: { id, deletedAt: null },
-        include: {
-          profile: true,
-          mfaMethods: true,
-          superAdminPin: true,
-          memberships: true,
-          recoveryCodes: true,
-        },
-      }),
+    const user = await this.prisma.withElevated(
+      (tx) =>
+        tx.user.findFirst({
+          where: { id, deletedAt: null },
+          include: {
+            profile: true,
+            mfaMethods: true,
+            superAdminPin: true,
+            memberships: true,
+            recoveryCodes: true,
+          },
+        }),
+      { transaction: false },
     );
     return user ? this.expireLock(user) : null;
   }

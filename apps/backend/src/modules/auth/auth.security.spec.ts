@@ -284,7 +284,7 @@ describe('dedicated Super Admin authentication', () => {
     const { service, sessions, request } = authFixture();
     const outcome = await service.adminLogin({ secret: 'correct-password' }, request as never);
     expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
-    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PASSWORD', request);
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PASSWORD', request, { transaction: false });
   });
 
   it('accepts the PIN in the same single-secret field', async () => {
@@ -292,7 +292,7 @@ describe('dedicated Super Admin authentication', () => {
     (crypto.verifySecret as jest.Mock).mockImplementation(async (hash: string) => hash === 'pin-hash');
     const outcome = await service.adminLogin({ secret: '071006' }, request as never);
     expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
-    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request);
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request, { transaction: false });
   });
 
   it('accepts the PIN through the dedicated digits-only pin field', async () => {
@@ -300,7 +300,7 @@ describe('dedicated Super Admin authentication', () => {
     (crypto.verifySecret as jest.Mock).mockImplementation(async (hash: string) => hash === 'pin-hash');
     const outcome = await service.adminLogin({ pin: '071006' }, request as never);
     expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
-    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request);
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PIN', request, { transaction: false });
   });
 
   it('accepts a password containing special characters through the password field', async () => {
@@ -308,7 +308,7 @@ describe('dedicated Super Admin authentication', () => {
     (crypto.verifySecret as jest.Mock).mockImplementation(async (hash: string) => hash === 'password-hash');
     const outcome = await service.adminLogin({ password: 'Damodarv@7106' }, request as never);
     expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
-    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PASSWORD', request);
+    expect(sessions.create).toHaveBeenCalledWith('user-1', null, 'PASSWORD', request, { transaction: false });
   });
 
   it('rejects a PIN that contains non-digit characters', async () => {
@@ -414,7 +414,7 @@ describe('Google organisation sign-in', () => {
     const outcome = await service.firebaseLogin({ idToken: 'id-token-never-logged' }, request as never);
 
     expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
-    expect(sessions.create).toHaveBeenCalledWith('user-1', 'tenant-1', 'GOOGLE', request);
+    expect(sessions.create).toHaveBeenCalledWith('user-1', 'tenant-1', 'GOOGLE', request, { transaction: false });
     expect(tx.userIdentity.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { provider_providerUserId: { provider: 'GOOGLE', providerUserId: 'google-sub' } },
@@ -452,7 +452,7 @@ describe('Google organisation sign-in', () => {
 
     const outcome = await service.firebaseLogin({ idToken: 'token' }, request as never);
     expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
-    expect(sessions.create).toHaveBeenCalledWith('user-1', 'tenant-1', 'GOOGLE', request);
+    expect(sessions.create).toHaveBeenCalledWith('user-1', 'tenant-1', 'GOOGLE', request, { transaction: false });
   });
 
   it('does not create a user when no email matches', async () => {

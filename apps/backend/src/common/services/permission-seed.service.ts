@@ -15,7 +15,30 @@ export class PermissionSeedService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
-    await this.seed();
+    // Boot must not fail on a transient TiDB handshake: the catalogue is
+    // idempotent reference data, so retry with backoff and then continue
+    // serving rather than leaving the API process dead (which surfaces to the
+    // browser as "Failed to fetch").
+    const attempts = 6;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        await this.seed();
+        return;
+      } catch (error) {
+        if (attempt === attempts) {
+          this.logger.error(
+            `Permission catalogue seeding failed after ${attempts} attempts; continuing startup`,
+            error instanceof Error ? error.stack : String(error),
+          );
+          return;
+        }
+        this.logger.warn(
+          `Permission catalogue seeding attempt ${attempt}/${attempts} failed; retrying in ${attempt * 2}s`,
+          error instanceof Error ? error.message : String(error),
+        );
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2_000));
+      }
+    }
   }
 
   async seed(): Promise<void> {

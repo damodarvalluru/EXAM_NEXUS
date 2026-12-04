@@ -36,26 +36,29 @@ export class SessionService {
     tenantId: string | null,
     authMethod: AuthMethod,
     request: Request,
+    txOptions?: { maxWait?: number; timeout?: number; transaction?: boolean },
   ): Promise<CreatedSession> {
     const token = this.crypto.randomToken(48);
     const familyId = randomUUID();
     const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_SECONDS * 1000);
-    const session = await this.prisma.withElevated((tx) =>
-      tx.userSession.create({
-        data: {
-          tenantId,
-          userId,
-          refreshHash: this.crypto.sha256(token),
-          familyId,
-          authMethod,
-          ip: request.ip ?? null,
-          userAgent: request.header('user-agent') ?? null,
-          deviceLabel: request.header('x-device-label') ?? null,
-          expiresAt,
-          lastUsedAt: new Date(),
-        },
-        select: { id: true, familyId: true, expiresAt: true, tenantId: true, authMethod: true },
-      }),
+    const session = await this.prisma.withElevated(
+      (tx) =>
+        tx.userSession.create({
+          data: {
+            tenantId,
+            userId,
+            refreshHash: this.crypto.sha256(token),
+            familyId,
+            authMethod,
+            ip: request.ip ?? null,
+            userAgent: request.header('user-agent') ?? null,
+            deviceLabel: request.header('x-device-label') ?? null,
+            expiresAt,
+            lastUsedAt: new Date(),
+          },
+          select: { id: true, familyId: true, expiresAt: true, tenantId: true, authMethod: true },
+        }),
+      txOptions,
     );
     return { token, session };
   }

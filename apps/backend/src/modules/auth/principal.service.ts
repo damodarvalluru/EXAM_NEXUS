@@ -66,70 +66,75 @@ export class PrincipalService {
       : null;
     const stepUpVerifiedAt = latestValidStepUp(sessionStepUp, payload.sup);
 
-    const principal = await this.prisma.withElevated(async (tx) => {
-      const session = await tx.userSession.findUnique({ where: { id: payload.sid } });
-      if (
-        !session ||
-        session.userId !== payload.sub ||
-        session.revokedAt ||
-        session.expiresAt <= new Date()
-      ) {
-        return null;
-      }
+    const principal = await this.prisma.withElevated(
+      async (tx) => {
+        const session = await tx.userSession.findUnique({ where: { id: payload.sid } });
+        if (
+          !session ||
+          session.userId !== payload.sub ||
+          session.revokedAt ||
+          session.expiresAt <= new Date()
+        ) {
+          return null;
+        }
 
-      const user = await tx.user.findFirst({
-        where: { id: payload.sub, deletedAt: null },
-        include: { profile: true },
-      });
-      if (!user || user.status !== 'ACTIVE') return null;
-
-      let tenantId = payload.tid;
-      if (tenantId) {
-        const membership = await tx.organisationMembership.findFirst({
-          where: { tenantId, userId: user.id, status: 'ACTIVE' },
+        const user = await tx.user.findFirst({
+          where: { id: payload.sub, deletedAt: null },
+          include: { profile: true },
         });
-        if (!membership) return null;
-        const organisation = await tx.organisation.findFirst({
-          where: { id: tenantId, status: 'APPROVED', deletedAt: null },
-        });
-        if (!organisation) return null;
-      }
+        if (!user || user.status !== 'ACTIVE') return null;
 
-      const assignments = tenantId
-        ? await tx.userRole.findMany({
-            where: { tenantId, userId: user.id },
-            include: { role: { include: { permissions: { include: { permission: true } } } } },
-          })
-        : [];
+        let tenantId = payload.tid;
+        if (tenantId) {
+          const membership = await tx.organisationMembership.findFirst({
+            where: { tenantId, userId: user.id, status: 'ACTIVE' },
+          });
+          if (!membership) return null;
+          const organisation = await tx.organisation.findFirst({
+            where: { id: tenantId, status: 'APPROVED', deletedAt: null },
+          });
+          if (!organisation) return null;
+        }
 
-      const tenantRoles = assignments.map((assignment) => assignment.role.name);
-      // Tenant roles may only carry organisation-scoped permissions. Filtering
-      // here (as well as in the guard) prevents a planted platform.* row from
-      // ever being treated as platform authority.
-      const globalPermissions = permissionsForGlobalRole(user.globalRole);
-      const permissions =
-        globalPermissions ??
-        assignments
-          .flatMap((assignment) => assignment.role.permissions.map((link) => link.permission.key))
-          .filter((key) => key.startsWith('org.'));
+        const assignments = tenantId
+          ? await tx.userRole.findMany({
+              where: { tenantId, userId: user.id },
+              include: { role: { include: { permissions: { include: { permission: true } } } } },
+            })
+          : [];
 
-      return {
-        userId: user.id,
-        email: user.email,
-        tenantId,
-        globalRoles: user.globalRole ? [user.globalRole] : [],
-        tenantRoles,
-        permissions: [...new Set(permissions)],
-        sessionId: session.id,
-        authMethod: payload.am,
-        stepUpVerifiedAt,
-        profile: user.profile
-          ? { firstName: user.profile.firstName, lastName: user.profile.lastName }
-          : null,
-      } satisfies Principal & {
-        profile: { firstName: string | null; lastName: string | null } | null;
-      };
-    });
+        const tenantRoles = assignments.map((assignment) => assignment.role.name);
+        // Tenant roles may only carry organisation-scoped permissions. Filtering
+        // here (as well as in the guard) prevents a planted platform.* row from
+        // ever being treated as platform authority.
+        const globalPermissions = permissionsForGlobalRole(user.globalRole);
+        const permissions =
+          globalPermissions ??
+          assignments
+            .flatMap((assignment) => assignment.role.permissions.map((link) => link.permission.key))
+            .filter((key) => key.startsWith('org.'));
+
+        return {
+          userId: user.id,
+          email: user.email,
+          tenantId,
+          globalRoles: user.globalRole ? [user.globalRole] : [],
+          tenantRoles,
+          permissions: [...new Set(permissions)],
+          sessionId: session.id,
+          authMethod: payload.am,
+          stepUpVerifiedAt,
+          profile: user.profile
+            ? { firstName: user.profile.firstName, lastName: user.profile.lastName }
+            : null,
+        } satisfies Principal & {
+          profile: { firstName: string | null; lastName: string | null } | null;
+        };
+      },
+      // Runs on every authenticated request and only issues independent reads,
+      // so a transaction would add two round trips without adding consistency.
+      { transaction: false },
+    );
 
     if (!principal) {
       throw new UnauthorizedException({

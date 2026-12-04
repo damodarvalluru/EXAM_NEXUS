@@ -25,7 +25,18 @@ function outcomeFor(status: number): string {
  */
 @Injectable()
 export class ApiRequestLogMiddleware {
+  private static readonly MAX_PENDING = 100;
   private readonly logger = new Logger(ApiRequestLogMiddleware.name);
+  private readonly pending: Array<{
+    tenantId: string | null;
+    clientId: string | null;
+    method: string;
+    path: string;
+    statusCode: number;
+    outcome: string;
+    latencyMs: number;
+  }> = [];
+  private draining = false;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -66,25 +77,50 @@ export class ApiRequestLogMiddleware {
     outcome: string;
     latencyMs: number;
   }): void {
+    // Telemetry is best-effort and must never starve real requests for pool
+    // connections. Writes are queued and drained one at a time, so logging can
+    // occupy at most one connection; under sustained pressure the oldest
+    // entries are dropped rather than growing without bound.
+    if (this.pending.length >= ApiRequestLogMiddleware.MAX_PENDING) {
+      this.pending.shift();
+    }
+    this.pending.push(entry);
+    void this.drain();
+  }
+
+  private async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
     try {
-      void this.prisma.withElevated(async (tx) => {
-        await tx.apiRequestLog.create({
-          data: {
-            tenantId: entry.tenantId,
-            clientId: entry.clientId,
-            method: entry.method,
-            path: entry.path,
-            statusCode: entry.statusCode,
-            outcome: entry.outcome,
-            latencyMs: entry.latencyMs,
-          },
-        });
-      }).catch((error: unknown) => {
-        this.logger.debug(`Could not record API request log: ${error instanceof Error ? error.message : 'unknown error'}`);
-      });
-    } catch (error) {
-      // Never let telemetry break a request.
-      this.logger.debug(`Could not record API request log: ${error instanceof Error ? error.message : 'unknown error'}`);
+      while (this.pending.length > 0) {
+        const entry = this.pending.shift();
+        if (!entry) break;
+        try {
+          // A single INSERT needs no transaction; skipping BEGIN/COMMIT both
+          // shortens connection hold time and avoids "Unable to start a
+          // transaction" errors when the pool is under pressure.
+          await this.prisma.withElevated(
+            (tx) =>
+              tx.apiRequestLog.create({
+                data: {
+                  tenantId: entry.tenantId,
+                  clientId: entry.clientId,
+                  method: entry.method,
+                  path: entry.path,
+                  statusCode: entry.statusCode,
+                  outcome: entry.outcome,
+                  latencyMs: entry.latencyMs,
+                },
+              }),
+            { transaction: false },
+          );
+        } catch (error) {
+          // Never let telemetry break a request.
+          this.logger.debug(`Could not record API request log: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+      }
+    } finally {
+      this.draining = false;
     }
   }
 }
