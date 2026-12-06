@@ -1,5 +1,69 @@
 import type { OrganisationStatus, UserStatus } from './enums';
 
+export type StudentLoginIdentifier =
+  | 'EMAIL'
+  | 'STUDENT_ID'
+  | 'ROLL_NUMBER'
+  | 'REGISTRATION_NUMBER'
+  | 'USERNAME'
+  | 'CANDIDATE_CODE';
+
+export type StudentPasswordMode = 'AUTO_GENERATE' | 'MANUAL';
+
+export interface StudentLoginConfig {
+  primaryIdentifier: StudentLoginIdentifier;
+  allowedIdentifiers: StudentLoginIdentifier[];
+  passwordMode: StudentPasswordMode;
+  requirePasswordChangeOnFirstLogin: boolean;
+}
+
+export interface GradeBand {
+  label: string;
+  minPercentage: number;
+}
+
+export interface ResultDisplayConfig {
+  showTotalMarks: boolean;
+  showMarksObtained: boolean;
+  showPercentage: boolean;
+  showGrade: boolean;
+  showRank: boolean;
+  showSubjectWiseMarks: boolean;
+  showPassFailStatus: boolean;
+  showDetailedAnswers: boolean;
+  showCorrectAnswers: boolean;
+  showResultImmediately: boolean;
+  gradeBands: GradeBand[];
+}
+
+export const DEFAULT_STUDENT_LOGIN_CONFIG: StudentLoginConfig = {
+  primaryIdentifier: 'EMAIL',
+  allowedIdentifiers: ['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE'],
+  passwordMode: 'AUTO_GENERATE',
+  requirePasswordChangeOnFirstLogin: true,
+};
+
+export const DEFAULT_RESULT_DISPLAY_CONFIG: ResultDisplayConfig = {
+  showTotalMarks: true,
+  showMarksObtained: true,
+  showPercentage: true,
+  showGrade: true,
+  showRank: true,
+  showSubjectWiseMarks: true,
+  showPassFailStatus: true,
+  showDetailedAnswers: true,
+  showCorrectAnswers: false,
+  showResultImmediately: true,
+  gradeBands: [
+    { label: 'A+', minPercentage: 90 },
+    { label: 'A', minPercentage: 80 },
+    { label: 'B', minPercentage: 70 },
+    { label: 'C', minPercentage: 60 },
+    { label: 'D', minPercentage: 50 },
+    { label: 'F', minPercentage: 0 },
+  ],
+};
+
 export interface OrganisationView {
   id: string;
   name: string;
@@ -101,6 +165,10 @@ export interface OrganisationDashboard {
     connectedIntegrations: number;
     failedIntegrations: number;
     attempts: number;
+    questionBanks?: number;
+    questions?: number;
+    publishedResults?: number;
+    pendingEvaluations?: number;
   };
   recentExaminations: Array<{
     id: string;
@@ -127,13 +195,53 @@ export interface MemberView {
 export interface CandidateView {
   id: string;
   candidateCode: string;
+  studentId?: string | null;
+  rollNumber?: string | null;
+  registrationNumber?: string | null;
+  username?: string | null;
   firstName: string;
   lastName: string;
   email: string;
   phone: string | null;
   status: string;
+  portalEnabled?: boolean;
+  portalEmail?: string | null;
+  mustChangePassword?: boolean;
+  assignedExamIds?: string[];
   verifiedAt: string | null;
   createdAt: string;
+}
+
+export interface CandidateImportPreview {
+  headers: string[];
+  suggestedMapping: Record<string, string>;
+  sampleRows: Array<Record<string, string>>;
+  totalRows: number;
+}
+
+export interface CandidateImportRowError {
+  row: number;
+  identifier: string;
+  reason: string;
+}
+
+export interface CandidateImportCredential {
+  candidateId: string;
+  candidateCode: string;
+  email: string;
+  username?: string | null;
+  temporaryPassword?: string;
+  notificationStatus?: string;
+}
+
+export interface CandidateImportResult {
+  totalRows: number;
+  importedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: CandidateImportRowError[];
+  credentials: CandidateImportCredential[];
 }
 
 export interface RoleView {

@@ -21,8 +21,10 @@ import {
   type AttemptView,
   type CandidateExamView,
   type CandidateResultView,
+  type DetailedAnswerResult,
   type Principal,
   type QuestionView,
+  type SubjectResultBreakdown,
   type SubmitReceipt,
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
@@ -36,6 +38,14 @@ import {
   type ExaminationSnapshot,
   type GradeableQuestion,
 } from './grading';
+import {
+  computeGrade,
+  computeSubjectBreakdown,
+  filterCandidateResultView,
+  filterSubmitReceipt,
+  normalizeResultDisplayConfig,
+  resolveQuestionSubject,
+} from './result-config';
 import { ExaminationsService } from './examinations.service';
 import type { SaveAnswerDto, SubmitAttemptDto } from './dto/examination.dto';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
@@ -75,15 +85,24 @@ export class AttemptsService {
       const views: CandidateExamView[] = [];
       for (const assignment of assignments) {
         const exam = assignment.examination;
-        const attemptsUsed = await tx.examinationAttempt.count({ where: { candidateId, examinationId: exam.id } });
-        const windowOpen = !assignment.windowStartAt || assignment.windowStartAt.getTime() <= now;
-        const windowClosed = assignment.windowEndAt ? assignment.windowEndAt.getTime() < now : false;
+        const examAttempts = await tx.examinationAttempt.findMany({
+          where: { candidateId, examinationId: exam.id },
+          orderBy: { attemptNumber: 'desc' },
+          select: { id: true, status: true, serverEndAt: true },
+        });
+        const attemptsUsed = examAttempts.length;
+        const inProgress = examAttempts.find((item) => item.status === 'IN_PROGRESS') ?? null;
+        const latest = examAttempts[0] ?? null;
+        const effectiveStart = assignment.windowStartAt ?? exam.startsAt;
+        const effectiveEnd = assignment.windowEndAt ?? exam.endsAt;
+        const windowOpen = !effectiveStart || effectiveStart.getTime() <= now;
+        const windowClosed = effectiveEnd ? effectiveEnd.getTime() < now : false;
         const live = exam.status === 'LIVE' || exam.status === 'SCHEDULED';
         let reason: string | undefined;
         if (!live) reason = 'This examination is not open';
         else if (!windowOpen) reason = 'Your examination window has not started';
-        else if (windowClosed) reason = 'Your examination window has closed';
-        else if (attemptsUsed >= exam.maxAttempts) reason = 'Maximum attempts reached';
+        else if (windowClosed && !inProgress) reason = 'Your examination window has closed';
+        else if (attemptsUsed >= exam.maxAttempts && !inProgress) reason = 'Maximum attempts reached';
         views.push({
           id: exam.id,
           title: exam.title,
@@ -97,6 +116,9 @@ export class AttemptsService {
           maxAttempts: exam.maxAttempts,
           attemptsUsed,
           available: !reason,
+          inProgressAttemptId: inProgress?.id ?? null,
+          latestAttemptId: latest?.id ?? null,
+          latestAttemptStatus: latest?.status ?? null,
           ...(reason ? { reason } : {}),
         });
       }
@@ -111,7 +133,7 @@ export class AttemptsService {
     request: RequestWithContext,
   ): Promise<AttemptView> {
     const candidateId = await this.candidateIdFor(tenantId, principal);
-    const attemptId = await this.prisma.withTenant(tenantId, async (tx) => {
+    const outcome = await this.prisma.withTenant(tenantId, async (tx) => {
       const assignment = await tx.candidateExamination.findFirst({ where: { candidateId, examinationId: examId, eligible: true } });
       if (!assignment) {
         throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'You are not eligible for this examination' });
@@ -124,20 +146,29 @@ export class AttemptsService {
       if (exam.status !== 'LIVE' && exam.status !== 'SCHEDULED') {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'This examination is not open' });
       }
-      if (assignment.windowStartAt && assignment.windowStartAt.getTime() > now) {
+
+      const open = await tx.examinationAttempt.findFirst({
+        where: { candidateId, examinationId: examId, status: 'IN_PROGRESS' },
+      });
+      if (open) {
+        const settled = await this.settleExpired(tx, tenantId, open, candidateId);
+        if (!settled) {
+          return { attemptId: open.id, resumed: true };
+        }
+      }
+
+      const effectiveStart = assignment.windowStartAt ?? exam.startsAt;
+      const effectiveEnd = assignment.windowEndAt ?? exam.endsAt;
+      if (effectiveStart && effectiveStart.getTime() > now) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Your examination window has not started' });
       }
-      if (assignment.windowEndAt && assignment.windowEndAt.getTime() < now) {
+      if (effectiveEnd && effectiveEnd.getTime() < now) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Your examination window has closed' });
       }
       const used = await tx.examinationAttempt.count({ where: { candidateId, examinationId: examId } });
       if (used >= exam.maxAttempts) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Maximum attempts reached' });
       }
-      const open = await tx.examinationAttempt.findFirst({
-        where: { candidateId, examinationId: examId, status: 'IN_PROGRESS' },
-      });
-      if (open) throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'An attempt is already in progress', details: { attemptId: open.id } });
 
       const version = await this.examinations.loadVersion(tx, tenantId, examId);
       const snapshot = await this.examinations.loadSnapshot(tx, tenantId, examId, version.id);
@@ -158,19 +189,23 @@ export class AttemptsService {
           metadata: { snapshotVersion: version.version, contentHash: snapshot.contentHash } as Prisma.InputJsonValue,
         },
       });
-      return attempt.id;
+      return { attemptId: attempt.id, resumed: false };
     });
 
-    await this.audit.record({
-      actorUserId: principal?.userId,
-      tenantId,
-      action: 'examination.attempt_started',
-      resourceType: 'attempt',
-      resourceId: attemptId,
-      request,
-    });
-    const view = await this.getAttempt(tenantId, attemptId, principal);
-    this.emitClock(attemptId, view.serverEndAt, 'START');
+    if (!outcome.resumed) {
+      await this.audit.record({
+        actorUserId: principal?.userId,
+        tenantId,
+        action: 'examination.attempt_started',
+        resourceType: 'attempt',
+        resourceId: outcome.attemptId,
+        request,
+      });
+    }
+    const view = await this.getAttempt(tenantId, outcome.attemptId, principal);
+    if (!outcome.resumed) {
+      this.emitClock(outcome.attemptId, view.serverEndAt, 'START');
+    }
     return view;
   }
 
@@ -298,17 +333,25 @@ export class AttemptsService {
         },
       });
       if (duplicate) {
-        const exam = await tx.examination.findUniqueOrThrow({ where: { id: owned.examinationId } });
+        const [exam, org] = await Promise.all([
+          tx.examination.findUniqueOrThrow({ where: { id: owned.examinationId } }),
+          tx.organisation.findUnique({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+        ]);
         const resultRow = await tx.result.findFirst({ where: { attemptId }, orderBy: { version: 'desc' } });
-        return this.toReceipt(duplicate, owned, exam, resultRow, true);
+        const displayConfig = normalizeResultDisplayConfig(org?.resultDisplayConfig, exam.resultDisplayConfig);
+        return filterSubmitReceipt(this.toReceipt(duplicate, owned, exam, resultRow, true), displayConfig);
       }
       const active = (await this.settleExpired(tx, tenantId, owned, candidateId)) ?? owned;
       if (active.status === 'AUTO_SUBMITTED' || active.status === 'SUBMITTED') {
         const existing = await tx.submission.findUnique({ where: { attemptId } });
         if (existing) {
-          const exam = await tx.examination.findUniqueOrThrow({ where: { id: active.examinationId } });
+          const [exam, org] = await Promise.all([
+            tx.examination.findUniqueOrThrow({ where: { id: active.examinationId } }),
+            tx.organisation.findUnique({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+          ]);
           const resultRow = await tx.result.findFirst({ where: { attemptId }, orderBy: { version: 'desc' } });
-          return this.toReceipt(existing, active, exam, resultRow, true);
+          const displayConfig = normalizeResultDisplayConfig(org?.resultDisplayConfig, exam.resultDisplayConfig);
+          return filterSubmitReceipt(this.toReceipt(existing, active, exam, resultRow, true), displayConfig);
         }
       }
       if (active.status !== 'IN_PROGRESS') {
@@ -333,36 +376,50 @@ export class AttemptsService {
   async history(tenantId: string, principal: Principal | null): Promise<AttemptSummaryView[]> {
     const candidateId = await this.candidateIdFor(tenantId, principal);
     return this.prisma.withTenant(tenantId, async (tx) => {
-      const rows = await tx.examinationAttempt.findMany({
-        where: { candidateId },
-        include: { examination: true, candidate: true },
-        orderBy: { createdAt: 'desc' },
-        take: 100,
+      const [rows, org] = await Promise.all([
+        tx.examinationAttempt.findMany({
+          where: { candidateId },
+          include: { examination: true, candidate: true },
+          orderBy: { createdAt: 'desc' },
+          take: 100,
+        }),
+        tx.organisation.findUnique({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+      ]);
+      return rows.map((row) => {
+        const cfg = normalizeResultDisplayConfig(org?.resultDisplayConfig, row.examination.resultDisplayConfig);
+        return {
+          id: row.id,
+          candidateId: row.candidateId,
+          candidateName: `${row.candidate.firstName} ${row.candidate.lastName}`,
+          examinationId: row.examinationId,
+          examinationTitle: row.examination.title,
+          attemptNumber: row.attemptNumber,
+          status: row.status,
+          startedAt: row.startedAt?.toISOString() ?? null,
+          serverEndAt: row.serverEndAt?.toISOString() ?? null,
+          submittedAt: row.submittedAt?.toISOString() ?? null,
+          score: cfg.showMarksObtained && cfg.showResultImmediately ? row.score : null,
+          riskScore: row.riskScore,
+        };
       });
-      return rows.map((row) => ({
-        id: row.id,
-        candidateId: row.candidateId,
-        candidateName: `${row.candidate.firstName} ${row.candidate.lastName}`,
-        examinationId: row.examinationId,
-        examinationTitle: row.examination.title,
-        attemptNumber: row.attemptNumber,
-        status: row.status,
-        startedAt: row.startedAt?.toISOString() ?? null,
-        serverEndAt: row.serverEndAt?.toISOString() ?? null,
-        submittedAt: row.submittedAt?.toISOString() ?? null,
-        score: row.score,
-        riskScore: row.riskScore,
-      }));
     });
   }
 
   async result(tenantId: string, attemptId: string, principal: Principal | null): Promise<CandidateResultView> {
     const candidateId = await this.candidateIdFor(tenantId, principal);
     return this.prisma.withTenant(tenantId, async (tx) => {
-      const attempt = await tx.examinationAttempt.findUnique({
-        where: { id: attemptId },
-        include: { examination: true, results: { orderBy: { version: 'desc' }, take: 1 } },
-      });
+      const [attempt, org] = await Promise.all([
+        tx.examinationAttempt.findUnique({
+          where: { id: attemptId },
+          include: {
+            examination: true,
+            answers: true,
+            evaluations: true,
+            results: { orderBy: { version: 'desc' }, take: 1 },
+          },
+        }),
+        tx.organisation.findUnique({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+      ]);
       if (!attempt || attempt.candidateId !== candidateId) {
         throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Attempt not found' });
       }
@@ -374,16 +431,94 @@ export class AttemptsService {
           details: { status: row?.status ?? 'PENDING' },
         });
       }
-      return {
+
+      const displayConfig = normalizeResultDisplayConfig(org?.resultDisplayConfig, attempt.examination.resultDisplayConfig);
+      const snapshot = await this.examinations.loadSnapshot(tx, tenantId, attempt.examinationId, attempt.versionId);
+
+      // Compute rank dynamically from latest published results if configured & not persisted yet
+      let rank: number | null = row.rank ?? null;
+      if (displayConfig.showRank && rank === null) {
+        const published = await tx.result.findMany({
+          where: { examinationId: attempt.examinationId, status: 'PUBLISHED' },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, candidateId: true, score: true },
+        });
+        const latestByCandidate = new Map<string, (typeof published)[number]>();
+        for (const item of published) {
+          if (!latestByCandidate.has(item.candidateId)) latestByCandidate.set(item.candidateId, item);
+        }
+        const ordered = [...latestByCandidate.values()].sort((a, b) => b.score - a.score);
+        let currentRank = 0;
+        let prevScore: number | null = null;
+        ordered.forEach((item, idx) => {
+          if (prevScore === null || item.score !== prevScore) {
+            currentRank = idx + 1;
+            prevScore = item.score;
+          }
+          if (item.candidateId === attempt.candidateId) rank = currentRank;
+        });
+      }
+
+      const answerMap = new Map(attempt.answers.map((a) => [a.questionId, a]));
+      const awardedMap = new Map(attempt.answers.map((a) => [a.questionId, a.marksAwarded ?? 0]));
+      const storedBreakdown = Array.isArray(row.subjectBreakdown)
+        ? (row.subjectBreakdown as unknown as SubjectResultBreakdown[])
+        : null;
+      const subjectBreakdown = displayConfig.showSubjectWiseMarks
+        ? (storedBreakdown ?? computeSubjectBreakdown(snapshot, awardedMap))
+        : null;
+
+      let detailedAnswers: DetailedAnswerResult[] | null = null;
+      if (displayConfig.showDetailedAnswers) {
+        const sectionNames = new Map<string, string>();
+        for (const s of snapshot.sections) {
+          for (const qId of s.questionIds) {
+            if (!sectionNames.has(qId)) sectionNames.set(qId, s.name);
+          }
+        }
+        detailedAnswers = snapshot.questions.map((question) => {
+          const ans = answerMap.get(question.id);
+          const payload = ans?.answer as { value?: unknown } | undefined;
+          const submittedAnswer = payload && typeof payload === 'object' && 'value' in payload ? payload.value : (payload ?? null);
+          const correctOptions = question.options.filter((o) => o.isCorrect);
+          const correctAnswer = question.type === 'FILL_BLANK'
+            ? question.expectedAnswer
+            : correctOptions.map((o) => `${o.label}. ${o.content}`);
+          return {
+            questionId: question.id,
+            prompt: question.prompt,
+            type: question.type,
+            subject: resolveQuestionSubject(question, sectionNames),
+            submittedAnswer,
+            isCorrect: ans?.isCorrect ?? null,
+            marksAwarded: ans?.marksAwarded ?? 0,
+            maxMarks: question.marks,
+            ...(displayConfig.showCorrectAnswers
+              ? { correctAnswer, explanation: question.explanation ?? null }
+              : {}),
+          };
+        });
+      }
+
+      const grade = row.grade ?? computeGrade(row.percentage, displayConfig.gradeBands);
+
+      return filterCandidateResultView({
         attemptId,
         examinationId: attempt.examinationId,
         examinationTitle: attempt.examination.title,
         score: row.score,
-        totalMarks: row.maxScore,
+        maxScore: row.maxScore,
         passingMarks: attempt.examination.passingMarks,
+        percentage: row.percentage,
+        grade,
+        rank,
+        passed: row.passed,
+        subjectBreakdown,
+        detailedAnswers,
         status: row.status,
         publishedAt: row.publishedAt?.toISOString() ?? null,
-      };
+        config: displayConfig,
+      });
     });
   }
 
@@ -510,6 +645,7 @@ export class AttemptsService {
     // Only one answer per question can contribute to the score, even if legacy
     // rows were inserted before the unique index existed.
     const graded = new Set<string>();
+    const awardedByQuestionId = new Map<string, number>();
     let score = 0;
     for (const answer of answers) {
       if (graded.has(answer.questionId)) continue;
@@ -532,7 +668,9 @@ export class AttemptsService {
       };
       const payload = answer.answer as { value?: unknown };
       const outcome = gradeAnswer(gradeable, payload?.value);
-      score += outcome.marks ?? 0;
+      const awarded = outcome.marks ?? 0;
+      score += awarded;
+      awardedByQuestionId.set(answer.questionId, awarded);
       await tx.candidateAnswer.update({
         where: { id: answer.id },
         data: { marksAwarded: outcome.marks, isCorrect: outcome.isCorrect },
@@ -546,9 +684,17 @@ export class AttemptsService {
       const frozen = frozenById.get(answer.questionId);
       return frozen ? !isAutomaticallyGradable(frozen.type) : false;
     });
-    const publishedAt = needsReview ? null : new Date();
+    const [exam, org] = await Promise.all([
+      tx.examination.findUniqueOrThrow({ where: { id: attempt.examinationId } }),
+      tx.organisation.findUnique({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+    ]);
+    const displayConfig = normalizeResultDisplayConfig(org?.resultDisplayConfig, exam.resultDisplayConfig);
+    const shouldPublishNow = !needsReview && displayConfig.showResultImmediately;
+    const publishedAt = shouldPublishNow ? new Date() : null;
+    const percentage = exam.totalMarks > 0 ? Math.round((score / exam.totalMarks) * 10_000) / 100 : 0;
+    const grade = computeGrade(percentage, displayConfig.gradeBands);
+    const subjectBreakdown = computeSubjectBreakdown(snapshot, awardedByQuestionId);
 
-    const exam = await tx.examination.findUniqueOrThrow({ where: { id: attempt.examinationId } });
     const submissionId = randomUUID();
     const submittedAt = new Date();
     const receiptHash = snapshotHash({
@@ -592,20 +738,22 @@ export class AttemptsService {
         candidateId: attempt.candidateId,
         score,
         maxScore: exam.totalMarks,
-        percentage: exam.totalMarks > 0 ? Math.round((score / exam.totalMarks) * 10_000) / 100 : 0,
+        percentage,
+        grade,
         passed: exam.passingMarks !== null && score >= exam.passingMarks,
-        status: needsReview ? 'PENDING' : 'PUBLISHED',
+        subjectBreakdown: subjectBreakdown as unknown as Prisma.InputJsonValue,
+        status: needsReview ? 'PENDING' : shouldPublishNow ? 'PUBLISHED' : 'APPROVED',
         version: 1,
         publishedAt,
         metadata: {
           gradedAt: submittedAt.toISOString(),
           automatic: true,
           needsReview,
-          publishedImmediately: !needsReview,
+          publishedImmediately: shouldPublishNow,
         } as Prisma.InputJsonValue,
       },
     });
-    return receipt;
+    return filterSubmitReceipt(receipt, displayConfig);
   }
 
   private toReceipt(

@@ -21,7 +21,8 @@ interface AuthContextValue {
   user: UserView | null;
   status: AuthStatus;
   challengeToken: string | null;
-  login: (identifier: string, password: string) => Promise<LoginResult>;
+  login: (identifier: string, password: string, organisationSlug?: string) => Promise<LoginResult>;
+  firstLoginPasswordChange: (currentPassword: string, newPassword: string) => Promise<LoginResult>;
   firebaseLogin: (idToken: string) => Promise<LoginResult>;
   pinLogin: (identifier: string, pin: string) => Promise<LoginResult>;
   adminLogin: (credentials: { password?: string; pin?: string }) => Promise<LoginResult>;
@@ -87,8 +88,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (identifier: string, password: string) =>
-      acceptLoginResult(await publicPost<LoginResult>('/auth/login', { identifier, password })),
+    async (identifier: string, password: string, organisationSlug?: string) =>
+      acceptLoginResult(
+        await publicPost<LoginResult>('/auth/login', {
+          identifier,
+          password,
+          ...(organisationSlug?.trim() ? { organisationSlug: organisationSlug.trim() } : {}),
+        }),
+      ),
+    [acceptLoginResult],
+  );
+
+  const firstLoginPasswordChange = useCallback(
+    async (currentPassword: string, newPassword: string) =>
+      acceptLoginResult(
+        await apiPost<LoginResult>('/auth/password/first-login', {
+          currentPassword,
+          newPassword,
+        }),
+      ),
     [acceptLoginResult],
   );
 
@@ -160,6 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       challengeToken,
       login,
+      firstLoginPasswordChange,
       firebaseLogin,
       pinLogin,
       adminLogin,
@@ -174,6 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       challengeToken,
       login,
+      firstLoginPasswordChange,
       firebaseLogin,
       pinLogin,
       adminLogin,

@@ -8,6 +8,10 @@ export interface QuestionOptionView {
   position: number;
 }
 
+export interface QuestionBankOptionView extends QuestionOptionView {
+  isCorrect: boolean;
+}
+
 export interface QuestionView {
   id: string;
   type: QuestionType;
@@ -17,6 +21,13 @@ export interface QuestionView {
   difficulty: string;
   options: QuestionOptionView[];
   sectionId: string | null;
+}
+
+export interface QuestionBankItemView extends Omit<QuestionView, 'options'> {
+  bankId?: string | null;
+  explanation?: string | null;
+  tags?: string[];
+  options: QuestionBankOptionView[];
 }
 
 export interface QuestionBankView {
@@ -101,6 +112,9 @@ export interface CandidateExamView {
   attemptsUsed: number;
   available: boolean;
   reason?: string;
+  inProgressAttemptId?: string | null;
+  latestAttemptId?: string | null;
+  latestAttemptStatus?: AttemptStatus | null;
 }
 
 export interface AttemptView {
@@ -126,7 +140,8 @@ export interface SubmitReceipt {
   submittedAt: string;
   status: AttemptStatus;
   score: number | null;
-  totalMarks: number;
+  totalMarks: number | null;
+  resultHidden?: boolean;
   /** True when the same idempotency key was already submitted. */
   duplicate: boolean;
 }
@@ -134,18 +149,92 @@ export interface SubmitReceipt {
 export interface CandidateCredentialsResult {
   candidateId: string;
   email: string;
+  username?: string | null;
   enabled: boolean;
+  temporaryPassword?: string;
+  mustChangePassword?: boolean;
+  emailNotificationStatus?: string;
+}
+
+export interface SubjectResultBreakdown {
+  subject: string;
+  marksObtained: number;
+  totalMarks: number;
+  percentage: number;
+  questionCount: number;
+}
+
+export interface DetailedAnswerResult {
+  questionId: string;
+  prompt: string;
+  type: QuestionType;
+  subject?: string | null;
+  submittedAnswer: unknown;
+  isCorrect: boolean | null;
+  marksAwarded: number | null;
+  maxMarks: number;
+  correctAnswer?: unknown;
+  explanation?: string | null;
 }
 
 export interface CandidateResultView {
   attemptId: string;
   examinationId: string;
   examinationTitle: string;
-  score: number;
-  totalMarks: number;
+  score: number | null;
+  totalMarks: number | null;
   passingMarks: number | null;
+  percentage?: number | null;
+  grade?: string | null;
+  rank?: number | null;
+  passed?: boolean | null;
+  subjectBreakdown?: SubjectResultBreakdown[] | null;
+  detailedAnswers?: DetailedAnswerResult[] | null;
+  visibleFields?: {
+    showTotalMarks: boolean;
+    showMarksObtained: boolean;
+    showPercentage: boolean;
+    showGrade: boolean;
+    showRank: boolean;
+    showSubjectWiseMarks: boolean;
+    showPassFailStatus: boolean;
+    showDetailedAnswers: boolean;
+    showCorrectAnswers: boolean;
+  };
   status: string;
   publishedAt: string | null;
+}
+
+export interface QuestionImportPreviewItem {
+  row: number;
+  type: QuestionType;
+  prompt: string;
+  marks: number;
+  negativeMarks: number;
+  difficulty: string;
+  explanation?: string;
+  tags?: string[];
+  options: Array<{ label: string; content: string; isCorrect: boolean; position: number }>;
+  valid: boolean;
+  errors: string[];
+}
+
+export interface QuestionImportPreview {
+  detectedFormat: string;
+  totalParsed: number;
+  validCount: number;
+  invalidCount: number;
+  questions: QuestionImportPreviewItem[];
+  errors: Array<{ row: number; message: string }>;
+}
+
+export interface QuestionImportResult {
+  bankId: string;
+  totalParsed: number;
+  importedCount: number;
+  failedCount: number;
+  errors: Array<{ row: number; message: string }>;
+  questions: QuestionBankItemView[];
 }
 
 /** Attempt-scoped realtime channel contract used by the candidate workspace. */

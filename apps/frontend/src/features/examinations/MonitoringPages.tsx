@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import type { AttemptSummaryView, ExamView } from '@examnexus/shared';
 import { apiGet } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
@@ -78,13 +79,25 @@ export function EvaluationPage() {
   const attempts = useAttempts(undefined, 15000);
   if (attempts.isError) return <ErrorBanner error={attempts.error} onRetry={() => void attempts.refetch()} />;
   const graded = (attempts.data ?? []).filter((row) => row.score !== null);
+  const awaiting = (attempts.data ?? []).filter(
+    (row) => (row.status === 'SUBMITTED' || row.status === 'AUTO_SUBMITTED') && row.score === null,
+  );
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Evaluation management" subtitle="Automatically graded submissions and attempts awaiting manual evaluation." />
+      <PageHeader
+        title="Evaluation management"
+        subtitle="Automatically graded submissions and attempts awaiting manual evaluation."
+        action={
+          <div className="flex flex-wrap gap-3 text-sm">
+            <Link to="/org/evaluation/advanced" className="text-brand no-underline">Advanced evaluation ↗</Link>
+            <Link to="/org/results/approval" className="text-brand no-underline">Result approval ↗</Link>
+          </div>
+        }
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         <Card><p className="text-xs uppercase text-muted">Graded submissions</p><p className="mt-2 text-2xl font-semibold">{graded.length}</p></Card>
-        <Card><p className="text-xs uppercase text-muted">Awaiting evaluation</p><p className="mt-2 text-2xl font-semibold">{(attempts.data ?? []).filter((row) => row.status === 'SUBMITTED' && row.score === null).length}</p></Card>
+        <Card><p className="text-xs uppercase text-muted">Awaiting evaluation</p><p className="mt-2 text-2xl font-semibold">{awaiting.length}</p></Card>
       </div>
       <Card title="Submission queue">
         {attempts.isLoading ? <LoadingRows /> : <AttemptTable rows={attempts.data ?? []} />}

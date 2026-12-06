@@ -4,7 +4,7 @@ import { useAuth } from '../../features/auth/AuthProvider';
 import { Skeleton } from '../ui/Skeleton';
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { status } = useAuth();
+  const { status, user } = useAuth();
   const location = useLocation();
 
   if (status === 'loading') {
@@ -18,6 +18,9 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   if (status !== 'authenticated') {
     const loginPath = location.pathname.startsWith('/admin') ? '/admin/login' : '/login';
     return <Navigate to={loginPath} replace state={{ from: location.pathname }} />;
+  }
+  if (user?.mustChangePassword && location.pathname !== '/force-password-change') {
+    return <Navigate to="/force-password-change" replace />;
   }
   return <>{children}</>;
 }

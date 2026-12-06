@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { publicPost } from '../../lib/api-client';
 import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile } from '../../lib/phone';
+import { useAuth } from './AuthProvider';
 
 function useAction() {
   const [error, setError] = useState<string | null>(null);
@@ -280,6 +281,103 @@ export function ResetPasswordPage() {
             <Button type="submit" disabled={busy || !isStrongPassword(password)} className="w-full">{busy ? 'Resetting…' : 'Reset password'}</Button>
           </form>
         )}
+      </Card>
+    </div>
+  );
+}
+
+export function ForcePasswordChangePage() {
+  const { user, firstLoginPasswordChange, logout } = useAuth();
+  const navigate = useNavigate();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (newPassword !== confirmPassword) {
+      setError('New password and confirmation do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await firstLoginPasswordChange(currentPassword, newPassword);
+      if (result.status === 'AUTHENTICATED') {
+        const dest = result.user.globalRole
+          ? '/admin/overview'
+          : result.user.tenantRoles.includes('CANDIDATE')
+            ? '/candidate/exams'
+            : '/org/dashboard';
+        navigate(dest, { replace: true });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Password change failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-md py-10">
+      <Card
+        title="Change temporary password"
+        subtitle={`Signed in as ${user?.email ?? 'candidate'}. Set a personal password before accessing examinations.`}
+      >
+        <form onSubmit={submit} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium" htmlFor="temp-password">Temporary password</label>
+            <input
+              id="temp-password"
+              className="input"
+              type="password"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              placeholder="Enter current temporary password"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium" htmlFor="new-password">New password</label>
+            <input
+              id="new-password"
+              className="input"
+              type="password"
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+              placeholder="Choose a strong new password"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium" htmlFor="confirm-password">Confirm new password</label>
+            <input
+              id="confirm-password"
+              className="input"
+              type="password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              placeholder="Re-enter new password"
+            />
+          </div>
+          <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+          {error && <p className="text-xs text-danger">{error}</p>}
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={busy || !currentPassword || !isStrongPassword(newPassword) || newPassword !== confirmPassword}
+          >
+            {busy ? 'Updating password…' : 'Set permanent password'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="w-full"
+            onClick={() => void logout().then(() => navigate('/login', { replace: true }))}
+          >
+            Sign out
+          </Button>
+        </form>
       </Card>
     </div>
   );

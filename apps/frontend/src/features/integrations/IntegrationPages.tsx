@@ -14,6 +14,7 @@ import {
   type WebhookEndpointView,
 } from '@examnexus/shared';
 import { apiDelete, apiGet, apiPatch, apiPost } from '../../lib/api-client';
+import { useAuth } from '../auth/AuthProvider';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -144,8 +145,16 @@ function OneTimeSecretDialog({ title, description, value, onAcknowledge }: OneTi
 }
 
 export function IntegrationsPage() {
+  const { stepUp } = useAuth();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [newIntegration, setNewIntegration] = useState({
+    name: '',
+    provider: INTEGRATION_CONNECTORS[0]?.id ?? 'CUSTOM_HTTP',
+    authType: INTEGRATION_CONNECTORS[0]?.authTypes[0] ?? 'API_KEY',
+    baseUrl: '',
+  });
+  const [stepUpPassword, setStepUpPassword] = useState('');
   const [secret, setSecret] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [oneTimeSecret, setOneTimeSecret] = useState<OneTimeSecretValue | null>(null);
@@ -177,6 +186,32 @@ export function IntegrationsPage() {
   });
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['integrations'] });
+  const createIntegration = useMutation({
+    mutationFn: () =>
+      apiPost<IntegrationDetail>('/integrations', {
+        name: newIntegration.name,
+        provider: newIntegration.provider,
+        authType: newIntegration.authType,
+        ...(newIntegration.baseUrl.trim() ? { config: { baseUrl: newIntegration.baseUrl.trim() } } : {}),
+      }),
+    onSuccess: (created) => {
+      setNewIntegration({ ...newIntegration, name: '', baseUrl: '' });
+      setSelectedId(created.id);
+      setMessage(`Integration "${created.name}" created.`);
+      setError(null);
+      invalidate();
+    },
+    onError: (err) => setError(notice(err)),
+  });
+  const performStepUp = useMutation({
+    mutationFn: () => stepUp({ password: stepUpPassword }),
+    onSuccess: () => {
+      setStepUpPassword('');
+      setMessage('Step-up verification succeeded for 10 minutes. Retry your privileged action.');
+      setError(null);
+    },
+    onError: (err) => setError(notice(err)),
+  });
   const storeCredential = useMutation({
     mutationFn: ({ id, value }: { id: string; value: string }) =>
       apiPost(`/integrations/${id}/credentials`, { keyId: 'primary', secret: value }),
@@ -339,6 +374,66 @@ export function IntegrationsPage() {
       <PageHeader title="Application integrations" subtitle="Configure encrypted connections, scopes, webhooks and synchronisation." />
       {message && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">{message}</p>}
       {error && <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-sm text-danger">{error}</p>}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Create integration" subtitle="Register an application connector or webhook consumer.">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              className="input"
+              placeholder="Integration name"
+              value={newIntegration.name}
+              onChange={(e) => setNewIntegration({ ...newIntegration, name: e.target.value })}
+            />
+            <select
+              className="input"
+              value={newIntegration.provider}
+              onChange={(e) => {
+                const connector = INTEGRATION_CONNECTORS.find((c) => c.id === e.target.value);
+                setNewIntegration({
+                  ...newIntegration,
+                  provider: e.target.value,
+                  authType: connector?.authTypes[0] ?? newIntegration.authType,
+                });
+              }}
+            >
+              {INTEGRATION_CONNECTORS.map((connector) => (
+                <option key={connector.id} value={connector.id}>{connector.label}</option>
+              ))}
+            </select>
+            <select
+              className="input"
+              value={newIntegration.authType}
+              onChange={(e) => setNewIntegration({ ...newIntegration, authType: e.target.value as typeof newIntegration.authType })}
+            >
+              {['API_KEY', 'OAUTH2', 'OIDC', 'WEBHOOK', 'BASIC'].map((type) => (
+                <option key={type} value={type}>{type}</option>
+              ))}
+            </select>
+            <input
+              className="input"
+              placeholder="Base URL (optional, https://...)"
+              value={newIntegration.baseUrl}
+              onChange={(e) => setNewIntegration({ ...newIntegration, baseUrl: e.target.value })}
+            />
+          </div>
+          <Button className="mt-3" disabled={!newIntegration.name.trim() || createIntegration.isPending} onClick={() => createIntegration.mutate()}>
+            Create integration
+          </Button>
+        </Card>
+        <Card title="Privileged action verification (Step-up)" subtitle="Required before storing credentials, rotating secrets, or deleting integrations.">
+          <div className="flex flex-wrap gap-2">
+            <input
+              className="input flex-1"
+              type="password"
+              placeholder="Confirm your account password"
+              value={stepUpPassword}
+              onChange={(e) => setStepUpPassword(e.target.value)}
+            />
+            <Button variant="secondary" disabled={!stepUpPassword || performStepUp.isPending} onClick={() => performStepUp.mutate()}>
+              Verify step-up
+            </Button>
+          </div>
+        </Card>
+      </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <Card title="Integrations" subtitle="Select an integration to inspect its live state.">
           {list.isLoading ? <LoadingRows count={5} /> : !list.data?.length ? <EmptyState message="No integrations configured." /> : (
@@ -538,8 +633,10 @@ export function IntegrationsPage() {
 }
 
 export function ApiManagementPage() {
+  const { stepUp } = useAuth();
   const queryClient = useQueryClient();
   const [clientName, setClientName] = useState('');
+  const [stepUpPassword, setStepUpPassword] = useState('');
   const [keyScopes, setKeyScopes] = useState<string[]>(['candidates:write']);
   const [oneTimeSecret, setOneTimeSecret] = useState<OneTimeSecretValue | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -589,6 +686,11 @@ export function ApiManagementPage() {
     onSuccess: () => { setMessage('API client revoked.'); setError(null); void queryClient.invalidateQueries({ queryKey: ['api', 'clients'] }); },
     onError: (err) => setError(notice(err)),
   });
+  const verifyStepUp = useMutation({
+    mutationFn: () => stepUp({ password: stepUpPassword }),
+    onSuccess: () => { setStepUpPassword(''); setMessage('Step-up verification succeeded for 10 minutes.'); setError(null); },
+    onError: (err) => setError(notice(err)),
+  });
 
   if (clients.isError) return <ErrorBanner error={clients.error} onRetry={() => void clients.refetch()} />;
   return (
@@ -614,6 +716,20 @@ export function ApiManagementPage() {
               {scope}
             </label>
           ))}
+        </div>
+      </Card>
+      <Card title="Privileged action verification (Step-up)" subtitle="Required before revoking an API client.">
+        <div className="flex flex-wrap gap-2">
+          <input
+            className="input flex-1"
+            type="password"
+            placeholder="Confirm your account password"
+            value={stepUpPassword}
+            onChange={(e) => setStepUpPassword(e.target.value)}
+          />
+          <Button variant="secondary" disabled={!stepUpPassword || verifyStepUp.isPending} onClick={() => verifyStepUp.mutate()}>
+            Verify step-up
+          </Button>
         </div>
       </Card>
       <Card title="API clients">

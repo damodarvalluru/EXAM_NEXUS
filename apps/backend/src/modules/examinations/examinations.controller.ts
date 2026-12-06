@@ -13,6 +13,8 @@ import {
   CreateQuestionBankDto,
   EligibilityDto,
   ExaminationQueryDto,
+  QuestionImportDto,
+  QuestionImportPreviewDto,
   UpdateExamStatusDto,
   UpdateExaminationDto,
   UpdateQuestionDto,
@@ -48,6 +50,25 @@ export class ExaminationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.examinations.createQuestions(principal.tenantId!, bankId, dto, principal, request);
+  }
+
+  @Post('question-banks/:bankId/import/preview')
+  @RequirePermissions(PERMISSIONS.ORG_QUESTION_BANK_MANAGE)
+  @ApiOperation({ summary: 'Preview and validate question bank import from Word (.docx), Excel, CSV, JSON or text' })
+  previewQuestionImport(@Body() dto: QuestionImportPreviewDto) {
+    return this.examinations.previewQuestionImport(dto);
+  }
+
+  @Post('question-banks/:bankId/import')
+  @RequirePermissions(PERMISSIONS.ORG_QUESTION_BANK_MANAGE)
+  @ApiOperation({ summary: 'Import validated questions into a question bank from Word (.docx), Excel, CSV, JSON or text' })
+  importQuestions(
+    @Param('bankId') bankId: string,
+    @Body() dto: QuestionImportDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.examinations.importQuestions(principal.tenantId!, bankId, dto, principal, request);
   }
 
   @Get('questions')
@@ -89,7 +110,7 @@ export class ExaminationsController {
 
   @Post('candidates/:candidateId/credentials')
   @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
-  @ApiOperation({ summary: 'Enable candidate portal access with a password' })
+  @ApiOperation({ summary: 'Enable candidate portal access with configured or generated temporary password' })
   createCredentials(
     @Param('candidateId') candidateId: string,
     @Body() dto: CreateCandidateCredentialsDto,
@@ -97,6 +118,18 @@ export class ExaminationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.examinations.createCandidateCredentials(principal.tenantId!, candidateId, dto, principal, request);
+  }
+
+  @Post('candidates/:candidateId/credentials/reset')
+  @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
+  @ApiOperation({ summary: 'Reset candidate portal password and deliver new temporary credentials' })
+  resetCredentials(
+    @Param('candidateId') candidateId: string,
+    @Body() dto: CreateCandidateCredentialsDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.examinations.resetCandidateCredentials(principal.tenantId!, candidateId, dto, principal, request);
   }
 
   @Get()

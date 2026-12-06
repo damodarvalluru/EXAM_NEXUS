@@ -15,13 +15,20 @@ import {
   ERROR_CODES,
   PERMISSIONS,
   TENANT_ROLE_PERMISSIONS,
+  isStrongPassword,
+  type CandidateImportCredential,
+  type CandidateImportPreview,
+  type CandidateImportResult,
+  type CandidateImportRowError,
   type CandidateView,
   type MemberView,
   type OrganisationDetail,
   type OrganisationView,
   type RegisterOrganisationResult,
+  type ResultDisplayConfig,
   type ReviewDecision,
   type RoleView,
+  type StudentLoginConfig,
   type VerificationCriterion,
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
@@ -37,6 +44,8 @@ import type { RequestWithContext } from '../../common/middleware/request-context
 import type {
   AcceptInvitationDto,
   AssignRolesDto,
+  CandidateImportDto,
+  CandidateImportPreviewDto,
   CreateCandidateDto,
   CreateRoleDto,
   DocumentUploadDto,
@@ -46,11 +55,22 @@ import type {
   RegisterOrganisationDto,
   ReviewOrganisationDto,
   UpdateOrganisationDto,
+  UpdateResultDisplayConfigDto,
+  UpdateStudentLoginConfigDto,
   UpdateUserStatusDto,
   VerificationDocumentType,
 } from './dto/organisation.dto';
 import { VERIFICATION_DOCUMENT_TYPES } from './dto/organisation.dto';
 import { assessOrganisationVerification } from './verification-policy';
+import {
+  normalizeCandidateImportRows,
+  parseCandidateSpreadsheet,
+  previewCandidateImport as buildCandidateImportPreview,
+} from './candidate-import';
+import {
+  normalizeResultDisplayConfig,
+  normalizeStudentLoginConfig,
+} from '../examinations/result-config';
 
 const STATUS_BY_DECISION: Record<ReviewDecision, string> = {
   APPROVE: 'APPROVED',
@@ -815,11 +835,15 @@ export class OrganisationsService {
         connectedIntegrations,
         failedIntegrations,
         attempts,
+        questionBanks,
+        questions,
+        publishedResults,
+        pendingEvaluations,
         recentExaminations,
         roles,
       ] = await Promise.all([
-        tx.user.count({ where: { tenantId } }),
-        tx.user.count({ where: { tenantId, status: 'ACTIVE' } }),
+        tx.user.count({ where: { tenantId, deletedAt: null } }),
+        tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }),
         tx.candidate.count({ where: { tenantId } }),
         tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }),
         tx.examination.count({ where: { tenantId } }),
@@ -830,6 +854,10 @@ export class OrganisationsService {
         tx.integration.count({ where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } } }),
         tx.integration.count({ where: { tenantId, status: 'FAILED' } }),
         tx.examinationAttempt.count({ where: { tenantId } }),
+        tx.questionBank.count({ where: { tenantId } }),
+        tx.question.count({ where: { tenantId, isActive: true } }),
+        tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }),
+        tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }),
         tx.examination.findMany({
           where: { tenantId },
           orderBy: { createdAt: 'desc' },
@@ -857,6 +885,10 @@ export class OrganisationsService {
           connectedIntegrations,
           failedIntegrations,
           attempts,
+          questionBanks,
+          questions,
+          publishedResults,
+          pendingEvaluations,
         },
         recentExaminations: recentExaminations.map((exam) => ({
           id: exam.id,
@@ -1298,8 +1330,13 @@ export class OrganisationsService {
           ? {
               OR: [
                 { candidateCode: { contains: query.search } },
+                { studentId: { contains: query.search } },
+                { rollNumber: { contains: query.search } },
+                { registrationNumber: { contains: query.search } },
+                { username: { contains: query.search } },
                 { email: { contains: query.search } },
                 { firstName: { contains: query.search } },
+                { lastName: { contains: query.search } },
               ],
             }
           : {}),
@@ -1307,25 +1344,49 @@ export class OrganisationsService {
       const [rows, total] = await Promise.all([
         tx.candidate.findMany({
           where,
+          include: {
+            exams: { where: { eligible: true }, select: { examinationId: true } },
+          },
           orderBy: { createdAt: 'desc' },
           skip: (query.page - 1) * query.pageSize,
           take: query.pageSize,
         }),
         tx.candidate.count({ where }),
       ]);
+      const userIds = rows.map((row) => row.userId).filter((id): id is string => Boolean(id));
+      const users = userIds.length
+        ? await this.prisma.withElevated((elevatedTx) =>
+            elevatedTx.user.findMany({
+              where: { id: { in: userIds }, deletedAt: null },
+              select: { id: true, email: true, mustChangePassword: true },
+            }),
+          )
+        : [];
+      const userMap = new Map(users.map((u) => [u.id, u]));
       return {
         total,
-        items: rows.map((row) => ({
-          id: row.id,
-          candidateCode: row.candidateCode,
-          firstName: row.firstName,
-          lastName: row.lastName,
-          email: row.email,
-          phone: row.phone,
-          status: row.status,
-          verifiedAt: row.verifiedAt?.toISOString() ?? null,
-          createdAt: row.createdAt.toISOString(),
-        })),
+        items: rows.map((row) => {
+          const portalUser = row.userId ? userMap.get(row.userId) : undefined;
+          return {
+            id: row.id,
+            candidateCode: row.candidateCode,
+            studentId: row.studentId ?? null,
+            rollNumber: row.rollNumber ?? null,
+            registrationNumber: row.registrationNumber ?? null,
+            username: row.username ?? null,
+            firstName: row.firstName,
+            lastName: row.lastName,
+            email: row.email,
+            phone: row.phone,
+            status: row.status,
+            portalEnabled: Boolean(portalUser),
+            portalEmail: portalUser?.email ?? null,
+            mustChangePassword: Boolean(portalUser?.mustChangePassword),
+            assignedExamIds: row.exams.map((exam) => exam.examinationId),
+            verifiedAt: row.verifiedAt?.toISOString() ?? null,
+            createdAt: row.createdAt.toISOString(),
+          };
+        }),
       };
     });
   }
@@ -1336,18 +1397,51 @@ export class OrganisationsService {
     principal: RequestWithContext['principal'],
     request: RequestWithContext,
   ): Promise<CandidateView> {
-    const candidate = await this.prisma.withTenant(tenantId, (tx) =>
-      tx.candidate.create({
+    const email = dto.email.toLowerCase().trim();
+    const username = dto.username?.trim().toLowerCase() || null;
+    const candidate = await this.prisma.withTenant(tenantId, async (tx) => {
+      const created = await tx.candidate.create({
         data: {
           tenantId,
-          candidateCode: dto.candidateCode,
-          firstName: dto.firstName,
-          lastName: dto.lastName,
-          email: dto.email.toLowerCase(),
-          phone: dto.phone,
+          candidateCode: dto.candidateCode.trim(),
+          studentId: dto.studentId?.trim() || null,
+          rollNumber: dto.rollNumber?.trim() || null,
+          registrationNumber: dto.registrationNumber?.trim() || null,
+          username,
+          firstName: dto.firstName.trim(),
+          lastName: dto.lastName.trim(),
+          email,
+          phone: dto.phone?.trim() || null,
         },
-      }),
-    );
+      });
+      if (dto.examinationIds?.length) {
+        await this.linkCandidateToExamsTx(tx, tenantId, created.id, dto.examinationIds);
+      }
+      return created;
+    });
+
+    if (dto.generateCredentials || dto.password) {
+      const org = await this.prisma.withTenant(tenantId, (tx) =>
+        tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
+      );
+      const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
+      await this.provisionCandidatePortalAccount({
+        tenantId,
+        candidateId: candidate.id,
+        email,
+        username,
+        firstName: candidate.firstName,
+        lastName: candidate.lastName,
+        organisationName: org?.name ?? 'ExamNexus',
+        organisationSlug: org?.slug ?? '',
+        allowedIdentifiers: loginCfg.allowedIdentifiers,
+        manualPassword: dto.password,
+        requirePasswordChange: loginCfg.requirePasswordChangeOnFirstLogin,
+        sendEmail: true,
+        request,
+      });
+    }
+
     await this.audit.record({
       actorUserId: principal?.userId,
       actorEmail: principal?.email,
@@ -1358,16 +1452,523 @@ export class OrganisationsService {
       newValues: { candidateCode: candidate.candidateCode, email: candidate.email },
       request,
     });
+    const refreshed = await this.listCandidates(tenantId, { page: 1, pageSize: 1, search: candidate.candidateCode });
+    const matched = refreshed.items.find((item) => item.id === candidate.id);
+    return (
+      matched ?? {
+        id: candidate.id,
+        candidateCode: candidate.candidateCode,
+        studentId: candidate.studentId ?? null,
+        rollNumber: candidate.rollNumber ?? null,
+        registrationNumber: candidate.registrationNumber ?? null,
+        username: candidate.username ?? null,
+        firstName: candidate.firstName,
+        lastName: candidate.lastName,
+        email: candidate.email,
+        phone: candidate.phone,
+        status: candidate.status,
+        portalEnabled: Boolean(dto.generateCredentials || dto.password),
+        portalEmail: dto.generateCredentials || dto.password ? email : null,
+        mustChangePassword: Boolean(dto.generateCredentials || dto.password),
+        assignedExamIds: dto.examinationIds ?? [],
+        verifiedAt: null,
+        createdAt: candidate.createdAt.toISOString(),
+      }
+    );
+  }
+
+  async previewCandidateImport(dto: CandidateImportPreviewDto): Promise<CandidateImportPreview> {
+    const buffer = Buffer.from(dto.contentBase64, 'base64');
+    if (!buffer.byteLength || buffer.byteLength > 10 * 1024 * 1024) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Import file must be between 1 byte and 10 MB',
+      });
+    }
+    try {
+      const table = await parseCandidateSpreadsheet(dto.fileName, buffer);
+      if (!table.headers.length || !table.rows.length) {
+        throw new Error('The uploaded spreadsheet contains no candidate rows');
+      }
+      return buildCandidateImportPreview(table);
+    } catch (error) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: error instanceof Error ? error.message : 'Unable to parse candidate spreadsheet',
+      });
+    }
+  }
+
+  async importCandidates(
+    tenantId: string,
+    dto: CandidateImportDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<CandidateImportResult> {
+    const buffer = Buffer.from(dto.contentBase64, 'base64');
+    if (!buffer.byteLength || buffer.byteLength > 10 * 1024 * 1024) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Import file must be between 1 byte and 10 MB',
+      });
+    }
+
+    let table;
+    try {
+      table = await parseCandidateSpreadsheet(dto.fileName, buffer);
+    } catch (error) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: error instanceof Error ? error.message : 'Unable to parse candidate spreadsheet',
+      });
+    }
+
+    const { records, errors: parseErrors } = normalizeCandidateImportRows(table, dto.mapping ?? {});
+    const duplicateStrategy = dto.duplicateStrategy ?? 'SKIP';
+    const errors: CandidateImportRowError[] = [...parseErrors];
+    const credentials: CandidateImportCredential[] = [];
+
+    const org = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
+    );
+    const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
+    const passwordMode = dto.passwordMode ?? loginCfg.passwordMode;
+    const requirePasswordChange = dto.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin;
+
+    if (dto.generateCredentials && passwordMode === 'MANUAL' && dto.manualPassword && !isStrongPassword(dto.manualPassword)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Manual default password does not meet password strength requirements',
+      });
+    }
+
+    let importedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    const [existingCandidates, departments, branches] = await this.prisma.withTenant(tenantId, (tx) =>
+      Promise.all([
+        tx.candidate.findMany({
+          where: { tenantId },
+          select: { id: true, candidateCode: true, email: true, userId: true },
+        }),
+        tx.department.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+        tx.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+      ]),
+    );
+
+    const byCode = new Map(existingCandidates.map((c) => [c.candidateCode.toLowerCase(), c]));
+    const byEmail = new Map(existingCandidates.map((c) => [c.email.toLowerCase(), c]));
+
+    const findDeptId = (val: string | null): string | null => {
+      if (!val) return null;
+      const lower = val.toLowerCase();
+      return departments.find((d) => d.name.toLowerCase() === lower || d.code?.toLowerCase() === lower)?.id ?? null;
+    };
+    const findBranchId = (val: string | null): string | null => {
+      if (!val) return null;
+      const lower = val.toLowerCase();
+      return branches.find((b) => b.name.toLowerCase() === lower || b.code?.toLowerCase() === lower)?.id ?? null;
+    };
+
+    for (const record of records) {
+      const existing = byCode.get(record.candidateCode.toLowerCase()) ?? byEmail.get(record.email.toLowerCase());
+      if (existing) {
+        if (duplicateStrategy === 'FAIL') {
+          errors.push({
+            row: record.row,
+            identifier: record.candidateCode,
+            reason: `Candidate "${record.candidateCode}" (${record.email}) already exists`,
+          });
+          continue;
+        }
+        if (duplicateStrategy === 'SKIP') {
+          skippedCount += 1;
+          if (dto.examinationIds?.length) {
+            await this.prisma.withTenant(tenantId, (tx) =>
+              this.linkCandidateToExamsTx(tx, tenantId, existing.id, dto.examinationIds!),
+            );
+          }
+          continue;
+        }
+        // UPDATE strategy
+        await this.prisma.withTenant(tenantId, async (tx) => {
+          await tx.candidate.update({
+            where: { id: existing.id },
+            data: {
+              firstName: record.firstName,
+              lastName: record.lastName,
+              phone: record.phone,
+              studentId: record.studentId,
+              rollNumber: record.rollNumber,
+              registrationNumber: record.registrationNumber,
+              username: record.username,
+              departmentId: findDeptId(record.department),
+              branchId: findBranchId(record.branch),
+            },
+          });
+          if (dto.examinationIds?.length) {
+            await this.linkCandidateToExamsTx(tx, tenantId, existing.id, dto.examinationIds);
+          }
+        });
+        updatedCount += 1;
+        if (dto.generateCredentials && !existing.userId) {
+          try {
+            const cred = await this.provisionCandidatePortalAccount({
+              tenantId,
+              candidateId: existing.id,
+              email: record.email,
+              username: record.username,
+              firstName: record.firstName,
+              lastName: record.lastName,
+              organisationName: org?.name ?? 'ExamNexus',
+              organisationSlug: org?.slug ?? '',
+              allowedIdentifiers: loginCfg.allowedIdentifiers,
+              manualPassword: record.password ?? (passwordMode === 'MANUAL' ? dto.manualPassword : undefined),
+              requirePasswordChange,
+              sendEmail: dto.sendEmail ?? true,
+              request,
+            });
+            credentials.push({ ...cred, candidateCode: record.candidateCode });
+          } catch (err) {
+            errors.push({
+              row: record.row,
+              identifier: record.candidateCode,
+              reason: err instanceof Error ? err.message : 'Credential provisioning failed',
+            });
+          }
+        }
+        continue;
+      }
+
+      try {
+        const created = await this.prisma.withTenant(tenantId, async (tx) => {
+          const row = await tx.candidate.create({
+            data: {
+              tenantId,
+              candidateCode: record.candidateCode,
+              studentId: record.studentId,
+              rollNumber: record.rollNumber,
+              registrationNumber: record.registrationNumber,
+              username: record.username,
+              firstName: record.firstName,
+              lastName: record.lastName,
+              email: record.email,
+              phone: record.phone,
+              departmentId: findDeptId(record.department),
+              branchId: findBranchId(record.branch),
+            },
+          });
+          if (dto.examinationIds?.length) {
+            await this.linkCandidateToExamsTx(tx, tenantId, row.id, dto.examinationIds);
+          }
+          return row;
+        });
+        byCode.set(record.candidateCode.toLowerCase(), created);
+        byEmail.set(record.email.toLowerCase(), created);
+        importedCount += 1;
+
+        if (dto.generateCredentials) {
+          try {
+            const cred = await this.provisionCandidatePortalAccount({
+              tenantId,
+              candidateId: created.id,
+              email: record.email,
+              username: record.username,
+              firstName: record.firstName,
+              lastName: record.lastName,
+              organisationName: org?.name ?? 'ExamNexus',
+              organisationSlug: org?.slug ?? '',
+              allowedIdentifiers: loginCfg.allowedIdentifiers,
+              manualPassword: record.password ?? (passwordMode === 'MANUAL' ? dto.manualPassword : undefined),
+              requirePasswordChange,
+              sendEmail: dto.sendEmail ?? true,
+              request,
+            });
+            credentials.push({ ...cred, candidateCode: record.candidateCode });
+          } catch (err) {
+            errors.push({
+              row: record.row,
+              identifier: record.candidateCode,
+              reason: `Candidate imported, but portal credential failed: ${err instanceof Error ? err.message : 'error'}`,
+            });
+          }
+        }
+      } catch (err) {
+        errors.push({
+          row: record.row,
+          identifier: record.candidateCode,
+          reason: err instanceof Error ? err.message : 'Database insert failed',
+        });
+      }
+    }
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'candidate.bulk_import',
+      resourceType: 'candidate',
+      newValues: {
+        totalRows: table.rows.length,
+        importedCount,
+        updatedCount,
+        skippedCount,
+        failedCount: errors.length,
+        credentialsGenerated: credentials.length,
+        examinationIds: dto.examinationIds ?? [],
+      },
+      request,
+    });
+
     return {
-      id: candidate.id,
-      candidateCode: candidate.candidateCode,
-      firstName: candidate.firstName,
-      lastName: candidate.lastName,
-      email: candidate.email,
-      phone: candidate.phone,
-      status: candidate.status,
-      verifiedAt: null,
-      createdAt: candidate.createdAt.toISOString(),
+      totalRows: table.rows.length,
+      importedCount,
+      updatedCount,
+      skippedCount,
+      failedCount: errors.length,
+      errors,
+      credentials,
+    };
+  }
+
+  async assignCandidateExams(
+    tenantId: string,
+    candidateId: string,
+    examinationIds: string[],
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{ assigned: number }> {
+    const assigned = await this.prisma.withTenant(tenantId, async (tx) => {
+      const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
+      if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
+      return this.linkCandidateToExamsTx(tx, tenantId, candidateId, examinationIds);
+    });
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'candidate.exams.assigned',
+      resourceType: 'candidate',
+      resourceId: candidateId,
+      newValues: { examinationIds, assigned },
+      request,
+    });
+    return { assigned };
+  }
+
+  async getStudentLoginConfig(tenantId: string): Promise<StudentLoginConfig> {
+    const org = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUniqueOrThrow({ where: { id: tenantId }, select: { studentLoginConfig: true } }),
+    );
+    return normalizeStudentLoginConfig(org.studentLoginConfig);
+  }
+
+  async updateStudentLoginConfig(
+    tenantId: string,
+    dto: UpdateStudentLoginConfigDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<StudentLoginConfig> {
+    const normalized = normalizeStudentLoginConfig(dto);
+    await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.update({
+        where: { id: tenantId },
+        data: { studentLoginConfig: normalized as unknown as Prisma.InputJsonValue },
+      }),
+    );
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'organisation.student_login_config.update',
+      resourceType: 'organisation',
+      resourceId: tenantId,
+      newValues: normalized as unknown as Record<string, unknown>,
+      request,
+    });
+    return normalized;
+  }
+
+  async getResultSettings(tenantId: string): Promise<ResultDisplayConfig> {
+    const org = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUniqueOrThrow({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+    );
+    return normalizeResultDisplayConfig(org.resultDisplayConfig);
+  }
+
+  async updateResultSettings(
+    tenantId: string,
+    dto: UpdateResultDisplayConfigDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<ResultDisplayConfig> {
+    const normalized = normalizeResultDisplayConfig(dto);
+    await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.update({
+        where: { id: tenantId },
+        data: { resultDisplayConfig: normalized as unknown as Prisma.InputJsonValue },
+      }),
+    );
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'organisation.result_settings.update',
+      resourceType: 'organisation',
+      resourceId: tenantId,
+      newValues: normalized as unknown as Record<string, unknown>,
+      request,
+    });
+    return normalized;
+  }
+
+  private async linkCandidateToExamsTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    candidateId: string,
+    examinationIds: string[],
+  ): Promise<number> {
+    const uniqueIds = [...new Set(examinationIds.filter(Boolean))];
+    if (!uniqueIds.length) return 0;
+    const exams = await tx.examination.findMany({
+      where: { id: { in: uniqueIds }, tenantId },
+      select: { id: true, startsAt: true, endsAt: true, publishedAt: true },
+    });
+    if (exams.length !== uniqueIds.length) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'One or more selected examinations do not belong to this organisation',
+      });
+    }
+    const unpub = exams.find((exam) => !exam.publishedAt);
+    if (unpub) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Publish the examination before assigning candidates to it',
+      });
+    }
+    for (const exam of exams) {
+      const windowStartAt = exam.startsAt ?? new Date();
+      const windowEndAt = exam.endsAt ?? null;
+      await tx.candidateExamination.upsert({
+        where: { candidateId_examinationId: { candidateId, examinationId: exam.id } },
+        create: { tenantId, candidateId, examinationId: exam.id, eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
+        update: { eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
+      });
+    }
+    return exams.length;
+  }
+
+  private async provisionCandidatePortalAccount(params: {
+    tenantId: string;
+    candidateId: string;
+    email: string;
+    username: string | null;
+    firstName: string;
+    lastName: string;
+    organisationName: string;
+    organisationSlug: string;
+    allowedIdentifiers: string[];
+    manualPassword?: string;
+    requirePasswordChange: boolean;
+    sendEmail: boolean;
+    request: RequestWithContext;
+  }): Promise<CandidateImportCredential> {
+    const plainPassword = params.manualPassword?.trim() || this.crypto.generateTemporaryPassword(12);
+    if (!isStrongPassword(plainPassword)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Password does not satisfy security requirements',
+      });
+    }
+    const passwordHash = await this.crypto.hashSecret(plainPassword);
+    const emailConflict = await this.prisma.withElevated((tx) =>
+      tx.user.findFirst({
+        where: {
+          OR: [
+            { email: params.email },
+            ...(params.username ? [{ username: params.username }] : []),
+          ],
+        },
+        select: { id: true },
+      }),
+    );
+    if (emailConflict) {
+      throw new ConflictException({
+        code: ERROR_CODES.CONFLICT,
+        message: `Email or username already in use for portal access (${params.email})`,
+      });
+    }
+
+    let notificationRow: { id: string; tenantId: string | null; channel: string; templateKey: string | null; recipient: string; subject: string | null; body: string; status: string } | null = null;
+
+    await this.prisma.withTenant(params.tenantId, async (tx) => {
+      const candidateRole = await tx.role.findFirst({ where: { tenantId: params.tenantId, name: 'CANDIDATE' } });
+      if (!candidateRole) {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
+      }
+      const user = await tx.user.create({
+        data: {
+          tenantId: params.tenantId,
+          email: params.email,
+          username: params.username,
+          passwordHash,
+          status: 'ACTIVE',
+          emailVerifiedAt: new Date(),
+          mustChangePassword: params.requirePasswordChange,
+        },
+      });
+      await tx.userProfile.create({
+        data: {
+          tenantId: params.tenantId,
+          userId: user.id,
+          firstName: params.firstName,
+          lastName: params.lastName,
+        },
+      });
+      await tx.organisationMembership.create({
+        data: {
+          tenantId: params.tenantId,
+          userId: user.id,
+          isPrimary: true,
+          status: 'ACTIVE',
+          joinedAt: new Date(),
+        },
+      });
+      await tx.userRole.create({ data: { tenantId: params.tenantId, userId: user.id, roleId: candidateRole.id } });
+      await tx.candidate.update({ where: { id: params.candidateId }, data: { userId: user.id } });
+
+      if (params.sendEmail) {
+        const identifierHint = params.allowedIdentifiers.join(', ');
+        notificationRow = await tx.notification.create({
+          data: {
+            tenantId: params.tenantId,
+            userId: user.id,
+            candidateId: params.candidateId,
+            channel: 'EMAIL',
+            templateKey: 'candidate.credentials.email',
+            recipient: params.email,
+            subject: `${params.organisationName} — Candidate Portal Access`,
+            body: `Hello ${params.firstName} ${params.lastName},\n\nYour ExamNexus candidate portal account for ${params.organisationName}${params.organisationSlug ? ` (${params.organisationSlug})` : ''} is active.\nLogin email: ${params.email}${params.username ? `\nUsername: ${params.username}` : ''}\nAllowed identifiers: ${identifierHint}\nTemporary password: ${plainPassword}\n\nPlease sign in and change your password on first login.`,
+          },
+        });
+      }
+    });
+
+    let notificationStatus = params.sendEmail ? 'QUEUED' : 'SKIPPED';
+    if (notificationRow && this.notifications) {
+      const sent = await this.notifications.dispatch(notificationRow, params.request);
+      notificationStatus = sent ? 'SENT' : 'FAILED';
+    }
+
+    return {
+      candidateId: params.candidateId,
+      candidateCode: '',
+      email: params.email,
+      username: params.username,
+      temporaryPassword: plainPassword,
+      notificationStatus,
     };
   }
 

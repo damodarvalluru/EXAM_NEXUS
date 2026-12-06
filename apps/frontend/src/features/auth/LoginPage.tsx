@@ -9,8 +9,9 @@ import { useAuth } from './AuthProvider';
 import { getIdTokenWithGoogle, isGoogleSignInConfigured } from './firebase';
 
 const schema = z.object({
-  identifier: z.string().min(3, 'Enter your registered identifier'),
+  identifier: z.string().min(1, 'Enter your registered identifier'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
+  organisationSlug: z.string().optional(),
 });
 
 type LoginValues = z.infer<typeof schema>;
@@ -18,7 +19,9 @@ type LoginValues = z.infer<typeof schema>;
 function destination(user: {
   globalRole: string | null;
   tenantRoles: string[];
+  mustChangePassword?: boolean;
 }): string {
+  if (user.mustChangePassword) return '/force-password-change';
   if (user.globalRole) return '/admin/overview';
   if (user.tenantRoles.includes('CANDIDATE')) return '/candidate/exams';
   return '/org/dashboard';
@@ -39,15 +42,19 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({
     resolver: zodResolver(schema),
-    defaultValues: { identifier: '', password: '' },
+    defaultValues: { identifier: '', password: '', organisationSlug: '' },
   });
 
   const onSubmit = handleSubmit(async (values) => {
     setSubmitError(null);
     try {
-      const result = await login(values.identifier, values.password);
+      const result = await login(values.identifier, values.password, values.organisationSlug);
       if (result.status === 'MFA_REQUIRED') {
         navigate('/mfa', { state: { from } });
+        return;
+      }
+      if (result.user.mustChangePassword) {
+        navigate('/force-password-change', { replace: true });
         return;
       }
       navigate(from ?? destination(result.user), { replace: true });
@@ -94,7 +101,7 @@ export function LoginPage() {
         <form onSubmit={onSubmit} className="relative space-y-4" noValidate>
           <div>
             <label htmlFor="identifier" className="mb-1.5 block text-xs font-medium text-ink">
-              Official organisation email or username
+              Email or username (or student ID / roll number)
             </label>
             <input
               id="identifier"
@@ -103,6 +110,17 @@ export function LoginPage() {
               {...register('identifier')}
             />
             {errors.identifier && <p className="mt-1 text-xs text-danger">{errors.identifier.message}</p>}
+          </div>
+          <div>
+            <label htmlFor="organisationSlug" className="mb-1.5 block text-xs font-medium text-muted">
+              Organisation code (optional — for Roll No. / Student ID)
+            </label>
+            <input
+              id="organisationSlug"
+              className="input"
+              placeholder="e.g. demo-academy"
+              {...register('organisationSlug')}
+            />
           </div>
           <div>
             <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-ink">

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Algorithm, hash, verify } from '@node-rs/argon2';
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 
 /** OWASP-recommended Argon2id parameters. */
 const ARGON2_OPTIONS = {
@@ -39,6 +39,30 @@ export class CryptoService {
   /** Opaque token with 256 bits of entropy, safe for URLs and cookies. */
   randomToken(bytes = 32): string {
     return randomBytes(bytes).toString('base64url');
+  }
+
+  /** Generates a policy-compliant temporary password using CSPRNG (`randomInt`). */
+  generateTemporaryPassword(length = 12): string {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const special = '!@#$%^&*-_+=';
+    const all = upper + lower + digits + special;
+    const targetLength = Math.max(12, length);
+    const chars = [
+      upper[randomInt(upper.length)]!,
+      lower[randomInt(lower.length)]!,
+      digits[randomInt(digits.length)]!,
+      special[randomInt(special.length)]!,
+    ];
+    while (chars.length < targetLength) {
+      chars.push(all[randomInt(all.length)]!);
+    }
+    for (let i = chars.length - 1; i > 0; i -= 1) {
+      const j = randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j]!, chars[i]!];
+    }
+    return chars.join('');
   }
 
   sha256(value: string): string {

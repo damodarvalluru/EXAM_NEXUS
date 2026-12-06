@@ -24,6 +24,7 @@ import {
   ChangePasswordDto,
   ConfirmMobilePasswordResetDto,
   FirebaseLoginDto,
+  FirstLoginPasswordChangeDto,
   ForgotPasswordDto,
   LoginDto,
   MfaConfirmDto,
@@ -202,6 +203,19 @@ export class AuthController {
   @ApiOperation({ summary: 'Change password and revoke all sessions' })
   async changePassword(@Body() dto: ChangePasswordDto, @CurrentPrincipal() principal: Principal) {
     return this.auth.changePassword(principal.userId, dto);
+  }
+
+  @Post('password/first-login')
+  @ApiOperation({ summary: 'Complete required first-login temporary password change and issue a fresh session' })
+  async firstLoginPasswordChange(
+    @Body() dto: FirstLoginPasswordChangeDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const outcome = await this.auth.firstLoginPasswordChange(principal.userId, dto, request);
+    if (outcome.refreshToken) this.setRefreshCookie(response, outcome.refreshToken);
+    return outcome.result;
   }
 
   @Public()

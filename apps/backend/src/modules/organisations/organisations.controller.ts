@@ -10,7 +10,10 @@ import type { RequestWithContext } from '../../common/middleware/request-context
 import { OrganisationsService } from './organisations.service';
 import {
   AcceptInvitationDto,
+  AssignCandidateExamsDto,
   AssignRolesDto,
+  CandidateImportDto,
+  CandidateImportPreviewDto,
   CreateCandidateDto,
   CreateRoleDto,
   DocumentUploadDto,
@@ -20,7 +23,9 @@ import {
   ReviewOrganisationDto,
   UpdateCandidateStatusDto,
   UpdateOrganisationDto,
+  UpdateResultDisplayConfigDto,
   UpdateRoleDto,
+  UpdateStudentLoginConfigDto,
   UpdateUserStatusDto,
 } from './dto/organisation.dto';
 import { PaginationDto } from '../../common/dto/pagination.dto';
@@ -228,6 +233,79 @@ export class OrganisationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.organisations.createCandidate(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
+  @Post('me/candidates/import/preview')
+  @ApiOperation({ summary: 'Parse an Excel/CSV candidate file and return column mapping preview' })
+  previewCandidateImport(@Body() dto: CandidateImportPreviewDto) {
+    return this.organisations.previewCandidateImport(dto);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
+  @Post('me/candidates/import')
+  @ApiOperation({ summary: 'Bulk import candidates from Excel/CSV with mapping, validation, exam assignment and credentials' })
+  importCandidates(
+    @Body() dto: CandidateImportDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.importCandidates(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
+  @Post('me/candidates/:candidateId/exams')
+  @ApiOperation({ summary: 'Associate a candidate with one or more published examinations' })
+  assignCandidateExams(
+    @Param('candidateId') candidateId: string,
+    @Body() dto: AssignCandidateExamsDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.assignCandidateExams(principal.tenantId!, candidateId, dto.examinationIds, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_DASHBOARD_READ)
+  @Get('me/student-login-config')
+  @ApiOperation({ summary: 'Get student login identifier and password configuration' })
+  getStudentLoginConfig(@CurrentPrincipal() principal: Principal) {
+    return this.organisations.getStudentLoginConfig(principal.tenantId!);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_PROFILE_MANAGE)
+  @Patch('me/student-login-config')
+  @ApiOperation({ summary: 'Update student login identifier and password configuration' })
+  updateStudentLoginConfig(
+    @Body() dto: UpdateStudentLoginConfigDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.updateStudentLoginConfig(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_DASHBOARD_READ)
+  @Get('me/result-settings')
+  @ApiOperation({ summary: 'Get configurable result-display settings for students' })
+  getResultSettings(@CurrentPrincipal() principal: Principal) {
+    return this.organisations.getResultSettings(principal.tenantId!);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE)
+  @Patch('me/result-settings')
+  @ApiOperation({ summary: 'Update configurable result-display settings for students' })
+  updateResultSettings(
+    @Body() dto: UpdateResultDisplayConfigDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.updateResultSettings(principal.tenantId!, dto, principal, request);
   }
 
   @TenantScoped()

@@ -1,8 +1,27 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CandidateView, MemberView, OrganisationDashboard, OrganisationView, RoleView } from '@examnexus/shared';
-import { FileUp, Plus, Trash2 } from 'lucide-react';
-import { apiGet, apiPatch, apiPost, apiDelete } from '../../lib/api-client';
+import { Link } from 'react-router-dom';
+import {
+  DEFAULT_STUDENT_LOGIN_CONFIG,
+  PASSWORD_REQUIREMENTS,
+  PERMISSIONS,
+  isStrongPassword,
+  type CandidateCredentialsResult,
+  type CandidateImportPreview,
+  type CandidateImportResult,
+  type CandidateView,
+  type ExamView,
+  type MemberView,
+  type OrganisationDashboard,
+  type OrganisationView,
+  type RoleView,
+  type StudentLoginConfig,
+  type StudentLoginIdentifier,
+} from '@examnexus/shared';
+import { FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import { apiDelete, apiGet, apiPatch, apiPost } from '../../lib/api-client';
+import { hasPermission } from '../../components/auth/PermissionGate';
+import { useAuth } from '../auth/AuthProvider';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -15,13 +34,38 @@ interface PermissionRow {
   category: string | null;
 }
 
+const IDENTIFIER_OPTIONS: Array<{ value: StudentLoginIdentifier; label: string }> = [
+  { value: 'EMAIL', label: 'Email address' },
+  { value: 'STUDENT_ID', label: 'Student ID' },
+  { value: 'ROLL_NUMBER', label: 'Roll Number' },
+  { value: 'REGISTRATION_NUMBER', label: 'Registration Number' },
+  { value: 'USERNAME', label: 'Username' },
+  { value: 'CANDIDATE_CODE', label: 'Candidate Code' },
+];
+
+const IMPORT_TARGET_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'candidateCode', label: 'Candidate Code *' },
+  { key: 'email', label: 'Email *' },
+  { key: 'firstName', label: 'First Name' },
+  { key: 'lastName', label: 'Last Name' },
+  { key: 'fullName', label: 'Full Name (fallback)' },
+  { key: 'studentId', label: 'Student ID' },
+  { key: 'rollNumber', label: 'Roll Number' },
+  { key: 'registrationNumber', label: 'Registration Number' },
+  { key: 'username', label: 'Username' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'department', label: 'Department' },
+  { key: 'branch', label: 'Branch' },
+  { key: 'password', label: 'Password (optional)' },
+];
+
 function CandidateStatusCell({ value, onSave }: { value: string; onSave: (status: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
     <div className="flex items-center gap-1">
       <input
-        className="input max-w-[120px] py-1 text-xs"
+        className="input max-w-[110px] py-1 text-xs"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
       />
@@ -42,7 +86,21 @@ function fileToBase64(file: File): Promise<{ fileName: string; mimeType: string;
   });
 }
 
+function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8'): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function TenantDashboardPage() {
+  const { user } = useAuth();
+  const permissions = user?.permissions ?? [];
   const query = useQuery({
     queryKey: ['tenant', 'dashboard'],
     queryFn: ({ signal }) => apiGet<OrganisationDashboard>('/organisations/me/dashboard', { signal }),
@@ -55,14 +113,33 @@ export function TenantDashboardPage() {
     ['Candidates', counts.candidates],
     ['Examinations', counts.examinations],
     ['Live examinations', counts.liveExaminations],
-    ['Integrations', counts.integrations],
-    ['Connected integrations', counts.connectedIntegrations],
+    ['Question banks', counts.questionBanks ?? 0],
+    ['Active questions', counts.questions ?? 0],
     ['Attempts', counts.attempts],
+    ['Published results', counts.publishedResults ?? 0],
+    ['Pending evaluation', counts.pendingEvaluations ?? 0],
+    ['Connected integrations', counts.connectedIntegrations],
   ] as const;
+
+  const moduleLinks: Array<{ label: string; to: string; perm: string | string[]; desc: string }> = [
+    { label: 'Examinations', to: '/org/examinations', perm: PERMISSIONS.ORG_EXAMINATIONS_MANAGE, desc: 'Create, attach questions, publish & schedule tests' },
+    { label: 'Question Bank', to: '/org/question-bank', perm: PERMISSIONS.ORG_QUESTION_BANK_READ, desc: 'Manage & import Word/Excel question banks' },
+    { label: 'Candidates', to: '/org/candidates', perm: PERMISSIONS.ORG_CANDIDATES_READ, desc: 'Register, bulk import & issue portal credentials' },
+    { label: 'Live Monitoring', to: '/org/live-monitoring', perm: PERMISSIONS.ORG_LIVE_MONITORING, desc: 'Track live attempts & server clocks' },
+    { label: 'Evaluation Queue', to: '/org/evaluation/advanced', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE], desc: 'Review subjective answers & scores' },
+    { label: 'Result Approval', to: '/org/results/approval', perm: PERMISSIONS.ORG_EVALUATION_MANAGE, desc: 'Approve, rank & publish results' },
+    { label: 'Result Settings', to: '/org/results/settings', perm: [PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE], desc: 'Configure student result visibility & grades' },
+    { label: 'Reports & Export', to: '/org/reports', perm: PERMISSIONS.ORG_REPORTS_READ, desc: 'Analytics & CSV exports' },
+    { label: 'Certificates', to: '/org/certificates', perm: PERMISSIONS.ORG_CERTIFICATES_MANAGE, desc: 'Issue & verify certificates' },
+    { label: 'Org Profile & Login', to: '/org/profile', perm: PERMISSIONS.ORG_PROFILE_MANAGE, desc: 'Branding & student login configuration' },
+    { label: 'Users & Roles', to: '/org/users', perm: PERMISSIONS.ORG_USERS_READ, desc: 'Invite team members & manage roles' },
+    { label: 'Integrations & API', to: '/org/integrations', perm: PERMISSIONS.ORG_INTEGRATIONS_READ, desc: 'Webhooks, connectors & CSV sync' },
+  ].filter((item) => hasPermission(permissions, item.perm));
+
   return (
     <div className="space-y-5">
       <PageHeader title={organisation.name} subtitle={`${organisation.slug} · ${organisation.status}`} />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {metrics.map(([label, value]) => (
           <Card key={label}>
             <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
@@ -70,6 +147,24 @@ export function TenantDashboardPage() {
           </Card>
         ))}
       </div>
+
+      {moduleLinks.length > 0 && (
+        <Card title="Organisation modules" subtitle="Quick navigation across active workspace modules.">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {moduleLinks.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="rounded-xl border border-line bg-surface-2/40 p-3 no-underline transition hover:border-brand hover:bg-brand/5"
+              >
+                <p className="text-sm font-semibold text-ink">{item.label}</p>
+                <p className="mt-1 text-xs text-muted">{item.desc}</p>
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Role distribution">
           {roleDistribution.length === 0 ? <EmptyState message="No role assignments yet." /> : (
@@ -103,11 +198,31 @@ export function TenantProfilePage() {
     queryKey: ['tenant', 'profile'],
     queryFn: ({ signal }) => apiGet<OrganisationView>('/organisations/me/profile', { signal }),
   });
+  const loginConfigQuery = useQuery({
+    queryKey: ['tenant', 'student-login-config'],
+    queryFn: ({ signal }) => apiGet<StudentLoginConfig>('/organisations/me/student-login-config', { signal }),
+  });
+
   const [form, setForm] = useState({ name: '', contactPhone: '', website: '', primaryColour: '' });
+  const [loginConfig, setLoginConfig] = useState<StudentLoginConfig>(DEFAULT_STUDENT_LOGIN_CONFIG);
   const [documentType, setDocumentType] = useState('ADDITIONAL');
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!query.data) return;
+    setForm({
+      name: query.data.name ?? '',
+      contactPhone: query.data.contactPhone ?? '',
+      website: query.data.website ?? '',
+      primaryColour: query.data.primaryColour ?? '',
+    });
+  }, [query.data]);
+
+  useEffect(() => {
+    if (loginConfigQuery.data) setLoginConfig(loginConfigQuery.data);
+  }, [loginConfigQuery.data]);
 
   const save = useMutation({
     mutationFn: () => apiPatch('/organisations/me', {
@@ -116,16 +231,28 @@ export function TenantProfilePage() {
       website: form.website || undefined,
       primaryColour: form.primaryColour || undefined,
     }),
-    onSuccess: async () => { setMessage('Organisation profile updated.'); await queryClient.invalidateQueries({ queryKey: ['tenant'] }); },
+    onSuccess: async () => { setError(null); setMessage('Organisation profile updated.'); await queryClient.invalidateQueries({ queryKey: ['tenant'] }); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Update failed'),
   });
+
+  const saveLoginConfig = useMutation({
+    mutationFn: () => apiPatch<StudentLoginConfig>('/organisations/me/student-login-config', loginConfig),
+    onSuccess: async (updated) => {
+      setLoginConfig(updated);
+      setError(null);
+      setMessage('Student login configuration saved.');
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'student-login-config'] });
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Could not update student login configuration'),
+  });
+
   const upload = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error('Choose a document first');
       const payload = await fileToBase64(file);
       return apiPost('/organisations/me/documents', { documentType, ...payload });
     },
-    onSuccess: async () => { setMessage('Verification document stored.'); setFile(null); await queryClient.invalidateQueries({ queryKey: ['tenant'] }); },
+    onSuccess: async () => { setError(null); setMessage('Verification document stored.'); setFile(null); await queryClient.invalidateQueries({ queryKey: ['tenant'] }); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Upload failed'),
   });
 
@@ -134,19 +261,98 @@ export function TenantProfilePage() {
   const organisation = query.data;
   return (
     <div className="space-y-5">
-      <PageHeader title="Organisation profile" subtitle="Branding and contact details are used across tenant screens." />
-      {message && <p className="text-xs text-success">{message}</p>}
-      {error && <p className="text-xs text-danger">{error}</p>}
-      <Card title="Details">
+      <PageHeader
+        title="Organisation profile & settings"
+        subtitle="Branding, contact details, and student authentication configuration."
+        action={<Link to="/org/results/settings" className="text-sm text-brand no-underline">Result display settings ↗</Link>}
+      />
+      {message && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-xs text-success">{message}</p>}
+      {error && <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">{error}</p>}
+      <Card title="Details" subtitle={`Organisation slug for student sign-in: ${organisation.slug}`}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <input className="input" placeholder={organisation.name} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
-          <input className="input" placeholder={organisation.officialEmail} disabled />
+          <input className="input" placeholder="Organisation name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+          <input className="input" value={organisation.officialEmail} disabled />
           <input className="input" placeholder="Contact phone" value={form.contactPhone} onChange={(event) => setForm({ ...form, contactPhone: event.target.value })} />
           <input className="input" placeholder="Website" value={form.website} onChange={(event) => setForm({ ...form, website: event.target.value })} />
           <input className="input" placeholder="Primary colour (#RRGGBB)" value={form.primaryColour} onChange={(event) => setForm({ ...form, primaryColour: event.target.value })} />
         </div>
         <Button className="mt-3" disabled={save.isPending} onClick={() => save.mutate()}>Save profile</Button>
       </Card>
+
+      <Card title="Student login configuration" subtitle="Choose which identifiers students can use to log in and how passwords are provisioned.">
+        <div className="space-y-4 text-sm">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs text-muted">Primary student identifier
+              <select
+                className="input w-full"
+                value={loginConfig.primaryIdentifier}
+                onChange={(event) => {
+                  const next = event.target.value as StudentLoginIdentifier;
+                  setLoginConfig((current) => ({
+                    ...current,
+                    primaryIdentifier: next,
+                    allowedIdentifiers: current.allowedIdentifiers.includes(next)
+                      ? current.allowedIdentifiers
+                      : [next, ...current.allowedIdentifiers],
+                  }));
+                }}
+              >
+                {IDENTIFIER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs text-muted">Default password provisioning mode
+              <select
+                className="input w-full"
+                value={loginConfig.passwordMode}
+                onChange={(event) => setLoginConfig({ ...loginConfig, passwordMode: event.target.value as StudentLoginConfig['passwordMode'] })}
+              >
+                <option value="AUTO_GENERATE">Auto-generate secure temporary password</option>
+                <option value="MANUAL">Admin-configured password</option>
+              </select>
+            </label>
+          </div>
+          <div>
+            <p className="mb-2 text-xs font-medium text-muted">Allowed login identifiers</p>
+            <div className="flex flex-wrap gap-3">
+              {IDENTIFIER_OPTIONS.map((opt) => (
+                <label key={opt.value} className="flex items-center gap-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={loginConfig.allowedIdentifiers.includes(opt.value)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setLoginConfig((current) => {
+                        const next = checked
+                          ? [...new Set([...current.allowedIdentifiers, opt.value])]
+                          : current.allowedIdentifiers.filter((item) => item !== opt.value);
+                        return {
+                          ...current,
+                          allowedIdentifiers: next.length ? next : [current.primaryIdentifier],
+                        };
+                      });
+                    }}
+                  />
+                  {opt.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={loginConfig.requirePasswordChangeOnFirstLogin}
+              onChange={(event) => setLoginConfig({ ...loginConfig, requirePasswordChangeOnFirstLogin: event.target.checked })}
+            />
+            Require students to change temporary passwords on first login
+          </label>
+          <Button disabled={saveLoginConfig.isPending} onClick={() => saveLoginConfig.mutate()}>
+            {saveLoginConfig.isPending ? 'Saving…' : 'Save student login settings'}
+          </Button>
+        </div>
+      </Card>
+
       <Card title="Verification documents">
         <div className="flex flex-wrap items-center gap-2">
           <select className="input max-w-[240px]" value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
@@ -165,6 +371,7 @@ export function TenantUsersPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [invite, setInvite] = useState({ email: '', firstName: '', lastName: '', roleNames: [] as string[] });
+  const [inviteResult, setInviteResult] = useState<{ userId: string; inviteToken?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const users = useQuery({
@@ -182,8 +389,13 @@ export function TenantUsersPage() {
 
   const invalidate = async () => queryClient.invalidateQueries({ queryKey: ['tenant', 'users'] });
   const inviteMutation = useMutation({
-    mutationFn: () => apiPost('/organisations/me/users', invite),
-    onSuccess: async () => { setError(null); setInvite({ email: '', firstName: '', lastName: '', roleNames: [] }); await invalidate(); },
+    mutationFn: () => apiPost<{ userId: string; inviteToken?: string }>('/organisations/me/users', invite),
+    onSuccess: async (result) => {
+      setError(null);
+      setInviteResult(result);
+      setInvite({ email: '', firstName: '', lastName: '', roleNames: [] });
+      await invalidate();
+    },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Invite failed'),
   });
   const statusMutation = useMutation({
@@ -214,6 +426,14 @@ export function TenantUsersPage() {
           </select>
         </div>
         {error && <p className="mt-2 text-xs text-danger">{error}</p>}
+        {inviteResult && (
+          <div className="mt-2 rounded-lg border border-success/30 bg-success/10 p-2 text-xs text-success">
+            Invitation created for user <code className="font-mono">{inviteResult.userId}</code>.
+            {inviteResult.inviteToken && (
+              <span> Accept link: <Link className="underline" to={`/invitations/accept?token=${encodeURIComponent(inviteResult.inviteToken)}`}>/invitations/accept?token={inviteResult.inviteToken}</Link></span>
+            )}
+          </div>
+        )}
         <Button className="mt-3" disabled={inviteMutation.isPending || !invite.email || invite.roleNames.length === 0} onClick={() => inviteMutation.mutate()}>
           <Plus size={15} /> Send invitation
         </Button>
@@ -259,6 +479,8 @@ export function TenantUsersPage() {
 export function TenantRolesPage() {
   const queryClient = useQueryClient();
   const [newRole, setNewRole] = useState({ name: '', description: '', permissions: [] as string[] });
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
+  const [editRole, setEditRole] = useState({ name: '', description: '', permissions: [] as string[] });
   const [error, setError] = useState<string | null>(null);
   const roles = useQuery({ queryKey: ['tenant', 'roles'], queryFn: ({ signal }) => apiGet<RoleView[]>('/organisations/me/roles', { signal }) });
   const permissions = useQuery({ queryKey: ['tenant', 'permissions'], queryFn: ({ signal }) => apiGet<PermissionRow[]>('/organisations/me/permissions', { signal }) });
@@ -268,9 +490,16 @@ export function TenantRolesPage() {
     onSuccess: async () => { setError(null); setNewRole({ name: '', description: '', permissions: [] }); await invalidate(); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Role creation failed'),
   });
+  const update = useMutation({
+    mutationFn: () => apiPatch(`/organisations/me/roles/${editingRoleId}`, editRole),
+    onSuccess: async () => { setError(null); setEditingRoleId(null); await invalidate(); },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Role update failed'),
+  });
   const remove = useMutation({ mutationFn: (id: string) => apiDelete(`/organisations/me/roles/${id}`), onSuccess: invalidate });
 
   if (roles.isError || permissions.isError) return <ErrorBanner error={roles.error ?? permissions.error} onRetry={() => { void roles.refetch(); void permissions.refetch(); }} />;
+  const tenantPermissions = (permissions.data ?? []).filter((p) => p.key.startsWith('org.'));
+
   return (
     <div className="space-y-5">
       <PageHeader title="Organisation roles" subtitle="Real tenant roles and the permissions assigned to them." />
@@ -280,7 +509,7 @@ export function TenantRolesPage() {
           <input className="input" placeholder="Description" value={newRole.description} onChange={(event) => setNewRole({ ...newRole, description: event.target.value })} />
         </div>
         <div className="mt-3 max-h-52 overflow-y-auto rounded-lg border border-line p-3">
-          {(permissions.data ?? []).map((permission) => (
+          {tenantPermissions.map((permission) => (
             <label key={permission.id} className="flex items-start gap-2 py-1 text-xs">
               <input
                 type="checkbox"
@@ -297,6 +526,35 @@ export function TenantRolesPage() {
         {error && <p className="mt-2 text-xs text-danger">{error}</p>}
         <Button className="mt-3" disabled={create.isPending || !newRole.name} onClick={() => create.mutate()}>Create role</Button>
       </Card>
+
+      {editingRoleId && (
+        <Card title="Edit custom role">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <input className="input" placeholder="Role name" value={editRole.name} onChange={(e) => setEditRole({ ...editRole, name: e.target.value })} />
+            <input className="input" placeholder="Description" value={editRole.description} onChange={(e) => setEditRole({ ...editRole, description: e.target.value })} />
+          </div>
+          <div className="mt-3 max-h-52 overflow-y-auto rounded-lg border border-line p-3">
+            {tenantPermissions.map((permission) => (
+              <label key={permission.id} className="flex items-start gap-2 py-1 text-xs">
+                <input
+                  type="checkbox"
+                  checked={editRole.permissions.includes(permission.key)}
+                  onChange={(event) => setEditRole({
+                    ...editRole,
+                    permissions: event.target.checked ? [...editRole.permissions, permission.key] : editRole.permissions.filter((key) => key !== permission.key),
+                  })}
+                />
+                <span><strong className="font-mono">{permission.key}</strong> — {permission.description}</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Button disabled={update.isPending || !editRole.name} onClick={() => update.mutate()}>Save role</Button>
+            <Button variant="ghost" onClick={() => setEditingRoleId(null)}>Cancel</Button>
+          </div>
+        </Card>
+      )}
+
       <Card>
         {roles.isLoading || !roles.data ? <LoadingRows /> : roles.data.length === 0 ? <EmptyState message="No roles seeded." /> : (
           <div className="space-y-2">
@@ -306,7 +564,20 @@ export function TenantRolesPage() {
                   <p className="text-sm font-medium">{role.name} <Badge tone={role.isSystem ? 'success' : 'neutral'}>{role.isSystem ? 'System' : 'Custom'}</Badge></p>
                   <p className="text-xs text-muted">{role.description ?? 'No description'} · {role.memberCount} members · {role.permissions.length} permissions</p>
                 </div>
-                {!role.isSystem && <Button variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(role.id)}><Trash2 size={15} /></Button>}
+                {!role.isSystem && (
+                  <div className="flex gap-1">
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingRoleId(role.id);
+                        setEditRole({ name: role.name, description: role.description ?? '', permissions: role.permissions });
+                      }}
+                    >
+                      <Pencil size={15} />
+                    </Button>
+                    <Button variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(role.id)}><Trash2 size={15} /></Button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -320,8 +591,36 @@ export function TenantCandidatesPage() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [candidate, setCandidate] = useState({ candidateCode: '', firstName: '', lastName: '', email: '', phone: '' });
+  const [candidate, setCandidate] = useState({
+    candidateCode: '',
+    studentId: '',
+    rollNumber: '',
+    registrationNumber: '',
+    username: '',
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    examinationIds: [] as string[],
+    generateCredentials: true,
+  });
+  const [importFile, setImportFile] = useState<{ fileName: string; contentBase64: string } | null>(null);
+  const [preview, setPreview] = useState<CandidateImportPreview | null>(null);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [importOptions, setImportOptions] = useState({
+    duplicateStrategy: 'SKIP' as 'SKIP' | 'FAIL' | 'UPDATE',
+    examinationIds: [] as string[],
+    generateCredentials: true,
+    passwordMode: 'AUTO_GENERATE' as 'AUTO_GENERATE' | 'MANUAL',
+    manualPassword: '',
+    requirePasswordChange: true,
+    sendEmail: true,
+  });
+  const [importResult, setImportResult] = useState<CandidateImportResult | null>(null);
+  const [issuedCredential, setIssuedCredential] = useState<CandidateCredentialsResult | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
   const candidates = useQuery({
     queryKey: ['tenant', 'candidates', page, search],
     queryFn: ({ signal }) => {
@@ -330,43 +629,412 @@ export function TenantCandidatesPage() {
       return apiGet<{ items: CandidateView[]; total: number }>(`/organisations/me/candidates?${params.toString()}`, { signal });
     },
   });
+  const exams = useQuery({
+    queryKey: ['examinations', 'published-for-candidates'],
+    queryFn: ({ signal }) => apiGet<{ items: ExamView[]; total: number }>('/examinations?pageSize=100', { signal }),
+  });
+
+  const publishedExams = (exams.data?.items ?? []).filter((e) => Boolean(e.publishedAt));
+
   const create = useMutation({
-    mutationFn: () => apiPost('/organisations/me/candidates', candidate),
-    onSuccess: async () => { setError(null); setCandidate({ candidateCode: '', firstName: '', lastName: '', email: '', phone: '' }); await queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] }); },
+    mutationFn: () =>
+      apiPost<CandidateView>('/organisations/me/candidates', {
+        candidateCode: candidate.candidateCode,
+        studentId: candidate.studentId || undefined,
+        rollNumber: candidate.rollNumber || undefined,
+        registrationNumber: candidate.registrationNumber || undefined,
+        username: candidate.username || undefined,
+        firstName: candidate.firstName,
+        lastName: candidate.lastName,
+        email: candidate.email,
+        phone: candidate.phone || undefined,
+        examinationIds: candidate.examinationIds.length ? candidate.examinationIds : undefined,
+        generateCredentials: candidate.generateCredentials,
+      }),
+    onSuccess: async () => {
+      setError(null);
+      setNotice('Candidate registered.');
+      setCandidate({
+        candidateCode: '',
+        studentId: '',
+        rollNumber: '',
+        registrationNumber: '',
+        username: '',
+        firstName: '',
+        lastName: '',
+        email: '',
+        phone: '',
+        examinationIds: [],
+        generateCredentials: true,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] });
+    },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Candidate creation failed'),
   });
+
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => apiPost(`/organisations/me/candidates/${id}/status`, { status }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] }),
   });
 
+  const issueCredentials = useMutation({
+    mutationFn: (item: CandidateView) =>
+      apiPost<CandidateCredentialsResult>(
+        item.portalEnabled
+          ? `/examinations/candidates/${item.id}/credentials/reset`
+          : `/examinations/candidates/${item.id}/credentials`,
+        {
+          email: item.portalEmail ?? item.email,
+          username: item.username ?? undefined,
+          autoGeneratePassword: true,
+          mustChangePassword: true,
+          sendEmail: true,
+        },
+      ),
+    onSuccess: async (result) => {
+      setError(null);
+      setIssuedCredential(result);
+      setNotice(`Temporary password issued for ${result.email} (${result.emailNotificationStatus ?? 'QUEUED'}).`);
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] });
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Credential generation failed'),
+  });
+
+  const previewMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const payload = await fileToBase64(file);
+      setImportFile(payload);
+      setImportResult(null);
+      return apiPost<CandidateImportPreview>('/organisations/me/candidates/import/preview', {
+        fileName: payload.fileName,
+        contentBase64: payload.contentBase64,
+      });
+    },
+    onSuccess: (data) => {
+      setError(null);
+      setPreview(data);
+      setMapping(data.suggestedMapping);
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Could not preview spreadsheet'),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: () =>
+      apiPost<CandidateImportResult>('/organisations/me/candidates/import', {
+        fileName: importFile!.fileName,
+        contentBase64: importFile!.contentBase64,
+        mapping,
+        duplicateStrategy: importOptions.duplicateStrategy,
+        examinationIds: importOptions.examinationIds,
+        generateCredentials: importOptions.generateCredentials,
+        passwordMode: importOptions.passwordMode,
+        ...(importOptions.passwordMode === 'MANUAL' && importOptions.manualPassword
+          ? { manualPassword: importOptions.manualPassword }
+          : {}),
+        requirePasswordChange: importOptions.requirePasswordChange,
+        sendEmail: importOptions.sendEmail,
+      }),
+    onSuccess: async (result) => {
+      setError(null);
+      setImportResult(result);
+      setNotice(`Bulk import finished: ${result.importedCount} imported, ${result.updatedCount} updated, ${result.skippedCount} skipped, ${result.failedCount} failed.`);
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] });
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Bulk import failed'),
+  });
+
   if (candidates.isError) return <ErrorBanner error={candidates.error} onRetry={() => void candidates.refetch()} />;
+
+  const downloadTemplate = () => {
+    downloadTextFile(
+      'examnexus-candidates-template.csv',
+      'candidateCode,studentId,rollNumber,registrationNumber,username,firstName,lastName,email,phone\nCAND-001,STU-1001,ROLL-01,REG-2026-01,alex.doe,Alex,Doe,alex.doe@example.com,+15551234567\n',
+    );
+  };
+
+  const downloadGeneratedCredentials = () => {
+    if (!importResult?.credentials.length) return;
+    const rows = [
+      ['candidateCode', 'email', 'username', 'temporaryPassword', 'notificationStatus'].join(','),
+      ...importResult.credentials.map((c) =>
+        [c.candidateCode, c.email, c.username ?? '', c.temporaryPassword ?? '', c.notificationStatus ?? ''].join(','),
+      ),
+    ];
+    downloadTextFile('candidate-portal-credentials.csv', rows.join('\n'));
+  };
+
   return (
     <div className="space-y-5">
-      <PageHeader title="Candidates" subtitle="Candidate records belonging to this organisation." />
-      <Card title="Register candidate">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <input className="input" placeholder="Candidate code" value={candidate.candidateCode} onChange={(event) => setCandidate({ ...candidate, candidateCode: event.target.value })} />
-          <input className="input" placeholder="First name" value={candidate.firstName} onChange={(event) => setCandidate({ ...candidate, firstName: event.target.value })} />
-          <input className="input" placeholder="Last name" value={candidate.lastName} onChange={(event) => setCandidate({ ...candidate, lastName: event.target.value })} />
-          <input className="input" type="email" placeholder="Email" value={candidate.email} onChange={(event) => setCandidate({ ...candidate, email: event.target.value })} />
-          <input className="input" placeholder="Phone" value={candidate.phone} onChange={(event) => setCandidate({ ...candidate, phone: event.target.value })} />
-        </div>
-        {error && <p className="mt-2 text-xs text-danger">{error}</p>}
-        <Button className="mt-3" disabled={create.isPending || !candidate.candidateCode || !candidate.email} onClick={() => create.mutate()}>Register candidate</Button>
-      </Card>
+      <PageHeader title="Candidates" subtitle="Register candidates, bulk import Excel/CSV sheets, assign exams, and issue portal credentials." />
+      {notice && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-xs text-success">{notice}</p>}
+      {error && <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">{error}</p>}
+
+      {issuedCredential && (
+        <Card title="Issued temporary credentials">
+          <div className="space-y-1 text-xs">
+            <p>Email: <code className="font-mono">{issuedCredential.email}</code></p>
+            {issuedCredential.temporaryPassword && (
+              <p>Temporary password: <code className="font-mono font-semibold">{issuedCredential.temporaryPassword}</code></p>
+            )}
+            <p className="text-muted">Notification status: {issuedCredential.emailNotificationStatus ?? 'QUEUED'} · First-login password change: {issuedCredential.mustChangePassword ? 'Required' : 'Optional'}</p>
+          </div>
+        </Card>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Register candidate">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <input className="input" placeholder="Candidate code *" value={candidate.candidateCode} onChange={(event) => setCandidate({ ...candidate, candidateCode: event.target.value })} />
+            <input className="input" type="email" placeholder="Email *" value={candidate.email} onChange={(event) => setCandidate({ ...candidate, email: event.target.value })} />
+            <input className="input" placeholder="First name *" value={candidate.firstName} onChange={(event) => setCandidate({ ...candidate, firstName: event.target.value })} />
+            <input className="input" placeholder="Last name *" value={candidate.lastName} onChange={(event) => setCandidate({ ...candidate, lastName: event.target.value })} />
+            <input className="input" placeholder="Student ID (optional)" value={candidate.studentId} onChange={(event) => setCandidate({ ...candidate, studentId: event.target.value })} />
+            <input className="input" placeholder="Roll Number (optional)" value={candidate.rollNumber} onChange={(event) => setCandidate({ ...candidate, rollNumber: event.target.value })} />
+            <input className="input" placeholder="Registration Number (optional)" value={candidate.registrationNumber} onChange={(event) => setCandidate({ ...candidate, registrationNumber: event.target.value })} />
+            <input className="input" placeholder="Username (optional)" value={candidate.username} onChange={(event) => setCandidate({ ...candidate, username: event.target.value })} />
+            <input className="input" placeholder="Phone (optional)" value={candidate.phone} onChange={(event) => setCandidate({ ...candidate, phone: event.target.value })} />
+            {publishedExams.length > 0 && (
+              <select
+                className="input"
+                multiple
+                value={candidate.examinationIds}
+                onChange={(e) => setCandidate({ ...candidate, examinationIds: Array.from(e.target.selectedOptions).map((o) => o.value) })}
+              >
+                {publishedExams.map((exam) => (
+                  <option key={exam.id} value={exam.id}>{exam.title}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          <label className="mt-3 flex items-center gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={candidate.generateCredentials}
+              onChange={(e) => setCandidate({ ...candidate, generateCredentials: e.target.checked })}
+            />
+            Generate temporary portal password and queue email notification
+          </label>
+          <Button className="mt-3" disabled={create.isPending || !candidate.candidateCode || !candidate.email} onClick={() => create.mutate()}>
+            Register candidate
+          </Button>
+        </Card>
+
+        <Card title="Bulk Excel / CSV candidate import" subtitle="Upload .xlsx, .xls or .csv, map columns, validate duplicates, and assign exams.">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex flex-1 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-line bg-surface-2/50 p-3 text-xs text-muted hover:bg-surface-2">
+                <FileUp size={16} className="text-brand" />
+                <span>{importFile ? importFile.fileName : 'Upload .csv, .xlsx, or .xls file'}</span>
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  className="hidden"
+                  onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                    const f = event.target.files?.[0];
+                    if (f) previewMutation.mutate(f);
+                    event.target.value = '';
+                  }}
+                />
+              </label>
+              <Button variant="secondary" onClick={downloadTemplate}>Download CSV template</Button>
+            </div>
+
+            {preview && (
+              <div className="space-y-3 rounded-xl border border-line bg-surface-2/40 p-3 text-xs">
+                <p className="font-semibold">Detected {preview.totalRows} row(s) · Map spreadsheet columns</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {IMPORT_TARGET_FIELDS.map((field) => (
+                    <label key={field.key} className="space-y-1">
+                      <span className="text-muted">{field.label}</span>
+                      <select
+                        className="input w-full py-1 text-xs"
+                        value={mapping[field.key] ?? ''}
+                        onChange={(e) => setMapping({ ...mapping, [field.key]: e.target.value })}
+                      >
+                        <option value="">(Not mapped)</option>
+                        {preview.headers.map((header) => (
+                          <option key={header} value={header}>{header}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="text-muted">Duplicate handling</span>
+                    <select
+                      className="input w-full py-1 text-xs"
+                      value={importOptions.duplicateStrategy}
+                      onChange={(e) => setImportOptions({ ...importOptions, duplicateStrategy: e.target.value as 'SKIP' | 'FAIL' | 'UPDATE' })}
+                    >
+                      <option value="SKIP">Skip existing candidates</option>
+                      <option value="UPDATE">Update existing candidates</option>
+                      <option value="FAIL">Report existing candidates as errors</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted">Associate with published exam(s)</span>
+                    <select
+                      className="input w-full py-1 text-xs"
+                      multiple
+                      value={importOptions.examinationIds}
+                      onChange={(e) => setImportOptions({ ...importOptions, examinationIds: Array.from(e.target.selectedOptions).map((o) => o.value) })}
+                    >
+                      {publishedExams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={importOptions.generateCredentials}
+                      onChange={(e) => setImportOptions({ ...importOptions, generateCredentials: e.target.checked })}
+                    />
+                    Enable candidate portal login for imported rows
+                  </label>
+                  {importOptions.generateCredentials && (
+                    <div className="space-y-2 pl-5">
+                      <div className="flex flex-wrap gap-3">
+                        <label className="flex items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={importOptions.passwordMode === 'AUTO_GENERATE'}
+                            onChange={() => setImportOptions({ ...importOptions, passwordMode: 'AUTO_GENERATE' })}
+                          />
+                          Auto-generate unique temporary password
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <input
+                            type="radio"
+                            checked={importOptions.passwordMode === 'MANUAL'}
+                            onChange={() => setImportOptions({ ...importOptions, passwordMode: 'MANUAL' })}
+                          />
+                          Use default manual password
+                        </label>
+                      </div>
+                      {importOptions.passwordMode === 'MANUAL' && (
+                        <div>
+                          <input
+                            className="input w-full py-1 text-xs"
+                            type="password"
+                            placeholder="Default temporary password"
+                            value={importOptions.manualPassword}
+                            onChange={(e) => setImportOptions({ ...importOptions, manualPassword: e.target.value })}
+                          />
+                          <p className="mt-1 text-[11px] text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+                        </div>
+                      )}
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={importOptions.requirePasswordChange}
+                          onChange={(e) => setImportOptions({ ...importOptions, requirePasswordChange: e.target.checked })}
+                        />
+                        Force password change on first login
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={importOptions.sendEmail}
+                          onChange={(e) => setImportOptions({ ...importOptions, sendEmail: e.target.checked })}
+                        />
+                        Send credential notification emails
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <Button
+                  disabled={
+                    importMutation.isPending ||
+                    (importOptions.generateCredentials &&
+                      importOptions.passwordMode === 'MANUAL' &&
+                      Boolean(importOptions.manualPassword) &&
+                      !isStrongPassword(importOptions.manualPassword))
+                  }
+                  onClick={() => importMutation.mutate()}
+                >
+                  {importMutation.isPending ? 'Importing…' : `Import ${preview.totalRows} candidate(s)`}
+                </Button>
+              </div>
+            )}
+
+            {importResult && (
+              <div className="space-y-2 rounded-xl border border-line bg-surface-2/40 p-3 text-xs">
+                <p className="font-semibold">
+                  Imported {importResult.importedCount} · Updated {importResult.updatedCount} · Skipped {importResult.skippedCount} · Errors {importResult.failedCount}
+                </p>
+                {importResult.errors.length > 0 && (
+                  <div className="max-h-28 overflow-y-auto rounded border border-danger/30 bg-danger/5 p-2 text-danger">
+                    {importResult.errors.map((err, idx) => (
+                      <p key={idx}>Row {err.row} ({err.identifier}): {err.reason}</p>
+                    ))}
+                  </div>
+                )}
+                {importResult.credentials.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium">Generated credentials ({importResult.credentials.length})</span>
+                      <Button variant="secondary" onClick={downloadGeneratedCredentials}>Download credentials CSV</Button>
+                    </div>
+                    <div className="max-h-28 overflow-y-auto rounded border border-line bg-surface p-2 font-mono text-[11px]">
+                      {importResult.credentials.slice(0, 10).map((cred) => (
+                        <p key={cred.candidateId}>{cred.candidateCode} · {cred.email} · {cred.temporaryPassword}</p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Card>
+      </div>
+
       <Card>
         <input className="input mb-4 max-w-xs" placeholder="Search candidates" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
         {candidates.isLoading || !candidates.data ? <LoadingRows /> : candidates.data.items.length === 0 ? <EmptyState message="No candidates found." /> : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-muted"><th className="py-2">Code</th><th className="py-2">Name</th><th className="py-2">Email</th><th className="py-2">Status</th></tr></thead>
+              <thead>
+                <tr className="border-b border-line text-xs uppercase tracking-wide text-muted">
+                  <th className="py-2">Code / Identifiers</th>
+                  <th className="py-2">Name</th>
+                  <th className="py-2">Email</th>
+                  <th className="py-2">Portal</th>
+                  <th className="py-2">Exams</th>
+                  <th className="py-2">Status</th>
+                </tr>
+              </thead>
               <tbody>
                 {candidates.data.items.map((item) => (
                   <tr key={item.id} className="border-b border-line/60 last:border-0">
-                    <td className="py-2 font-mono text-xs">{item.candidateCode}</td>
+                    <td className="py-2 text-xs">
+                      <p className="font-mono font-medium">{item.candidateCode}</p>
+                      <p className="text-[11px] text-muted">
+                        {[
+                          item.studentId ? `SID: ${item.studentId}` : null,
+                          item.rollNumber ? `Roll: ${item.rollNumber}` : null,
+                          item.registrationNumber ? `Reg: ${item.registrationNumber}` : null,
+                          item.username ? `@${item.username}` : null,
+                        ].filter(Boolean).join(' · ') || '—'}
+                      </p>
+                    </td>
                     <td className="py-2">{item.firstName} {item.lastName}</td>
                     <td className="py-2 text-xs text-muted">{item.email}</td>
+                    <td className="py-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={item.portalEnabled ? 'success' : 'neutral'}>
+                          {item.portalEnabled ? (item.mustChangePassword ? 'Temp PWD' : 'Active') : 'Disabled'}
+                        </Badge>
+                        <Button variant="ghost" disabled={issueCredentials.isPending} onClick={() => issueCredentials.mutate(item)}>
+                          {item.portalEnabled ? 'Reset PWD' : 'Enable'}
+                        </Button>
+                      </div>
+                    </td>
+                    <td className="py-2 text-xs text-muted">{item.assignedExamIds?.length ?? 0} assigned</td>
                     <td className="py-2">
                       <CandidateStatusCell
                         value={item.status}

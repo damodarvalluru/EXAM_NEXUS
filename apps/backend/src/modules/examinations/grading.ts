@@ -17,6 +17,9 @@ export interface SnapshotOption extends GradeableOption {
 export interface SnapshotQuestion {
   id: string;
   sectionId: string | null;
+  sectionName?: string | null;
+  subject?: string | null;
+  explanation?: string | null;
   type: QuestionType;
   prompt: string;
   marks: number;

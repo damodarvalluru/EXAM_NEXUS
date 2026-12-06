@@ -1,24 +1,141 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ExamStatus,
   ExamType,
   PASSWORD_REQUIREMENTS,
   isStrongPassword,
+  type CandidateCredentialsResult,
   type CandidateView,
   type EligibilityView,
   type ExamView,
+  type QuestionBankItemView,
   type QuestionBankView,
-  type QuestionView,
 } from '@examnexus/shared';
-import { apiGet, apiPost } from '../../lib/api-client';
+import { apiGet, apiPatch, apiPost } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, statusTone } from '../../components/ui/DataState';
 
-const EXAM_STATUSES = Object.values(ExamStatus);
 const EXAM_TYPES = Object.values(ExamType);
+
+const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ['SCHEDULED', 'CANCELLED', 'ARCHIVED'],
+  SCHEDULED: ['LIVE', 'PAUSED', 'COMPLETED', 'CANCELLED'],
+  LIVE: ['PAUSED', 'COMPLETED', 'CANCELLED'],
+  PAUSED: ['LIVE', 'COMPLETED', 'CANCELLED'],
+  COMPLETED: ['ARCHIVED'],
+  CANCELLED: ['ARCHIVED'],
+  ARCHIVED: [],
+};
+
+function QuestionPicker({
+  banks,
+  questions,
+  selectedIds,
+  onChange,
+}: {
+  banks: QuestionBankView[];
+  questions: QuestionBankItemView[];
+  selectedIds: string[];
+  onChange: (nextIds: string[]) => void;
+}) {
+  const [bankFilter, setBankFilter] = useState('');
+  const [search, setSearch] = useState('');
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return questions.filter((q) => {
+      if (bankFilter && q.bankId !== bankFilter) return false;
+      if (term && !q.prompt.toLowerCase().includes(term) && !(q.tags ?? []).some((t) => t.toLowerCase().includes(term))) {
+        return false;
+      }
+      return true;
+    });
+  }, [questions, bankFilter, search]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedMarks = useMemo(
+    () => questions.filter((q) => selectedSet.has(q.id)).reduce((sum, q) => sum + q.marks, 0),
+    [questions, selectedSet],
+  );
+
+  const toggle = (id: string, checked: boolean) => {
+    if (checked) {
+      onChange(selectedSet.has(id) ? selectedIds : [...selectedIds, id]);
+    } else {
+      onChange(selectedIds.filter((item) => item !== id));
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-surface-2/40 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-medium text-ink">
+          Select questions ({selectedIds.length} selected · {selectedMarks} total question marks)
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => onChange([...new Set([...selectedIds, ...filtered.map((q) => q.id)])])}
+            disabled={filtered.length === 0}
+          >
+            Select visible ({filtered.length})
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => onChange([])}
+            disabled={selectedIds.length === 0}
+          >
+            Clear
+          </Button>
+        </div>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <select className="input text-xs" value={bankFilter} onChange={(e) => setBankFilter(e.target.value)}>
+          <option value="">All question banks</option>
+          {banks.map((bank) => (
+            <option key={bank.id} value={bank.id}>
+              {bank.name} ({bank.questionCount})
+            </option>
+          ))}
+        </select>
+        <input
+          className="input text-xs"
+          placeholder="Search question prompt or subject tag..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      {filtered.length === 0 ? (
+        <p className="py-3 text-xs text-muted">No matching questions available. Add or import questions in Question Bank Management.</p>
+      ) : (
+        <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-line bg-surface p-2">
+          {filtered.map((q) => (
+            <label key={q.id} className="flex cursor-pointer items-start gap-2 rounded-lg p-1.5 text-xs hover:bg-surface-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={selectedSet.has(q.id)}
+                onChange={(event) => toggle(q.id, event.target.checked)}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-ink">{q.prompt}</p>
+                <p className="text-[11px] text-muted">
+                  {q.type} · {q.marks} marks · {q.difficulty}
+                  {q.tags?.length ? ` · ${q.tags.join(', ')}` : ''}
+                </p>
+              </div>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ExaminationManagementPage() {
   const queryClient = useQueryClient();
@@ -28,11 +145,33 @@ export function ExaminationManagementPage() {
     durationMinutes: 60,
     totalMarks: 100,
     passingMarks: 40,
-    questionIds: '',
+    instructions: '',
+    startsAt: '',
+    endsAt: '',
+    randomiseQuestions: false,
+    randomiseOptions: false,
+    questionIds: [] as string[],
+  });
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [draftForm, setDraftForm] = useState({
+    title: '',
+    durationMinutes: 60,
+    totalMarks: 100,
+    passingMarks: 40,
+    instructions: '',
+    questionIds: [] as string[],
   });
   const [selectedExamId, setSelectedExamId] = useState('');
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
-  const [credentials, setCredentials] = useState({ candidateId: '', email: '', password: '' });
+  const [credentials, setCredentials] = useState({
+    candidateId: '',
+    email: '',
+    password: '',
+    autoGeneratePassword: true,
+    mustChangePassword: true,
+    sendEmail: true,
+  });
+  const [issuedCredential, setIssuedCredential] = useState<CandidateCredentialsResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const exams = useQuery({
@@ -45,7 +184,7 @@ export function ExaminationManagementPage() {
   });
   const questions = useQuery({
     queryKey: ['examinations', 'questions'],
-    queryFn: ({ signal }) => apiGet<QuestionView[]>('/examinations/questions', { signal }),
+    queryFn: ({ signal }) => apiGet<QuestionBankItemView[]>('/examinations/questions', { signal }),
   });
   const candidates = useQuery({
     queryKey: ['examinations', 'candidates'],
@@ -57,98 +196,286 @@ export function ExaminationManagementPage() {
     queryFn: ({ signal }) => apiGet<EligibilityView[]>(`/examinations/${selectedExamId}/eligibility`, { signal }),
   });
 
+  useEffect(() => {
+    if (!eligibility.data) return;
+    setSelectedCandidateIds(eligibility.data.filter((row) => row.eligible).map((row) => row.candidateId));
+  }, [eligibility.data]);
+
   const refreshExams = () => queryClient.invalidateQueries({ queryKey: ['examinations'] });
 
   const createExam = useMutation({
-    mutationFn: () => {
-      const questionIds = examForm.questionIds
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean);
-      return apiPost('/examinations', {
+    mutationFn: () =>
+      apiPost<ExamView>('/examinations', {
         title: examForm.title,
         type: examForm.type,
         durationMinutes: Number(examForm.durationMinutes),
         totalMarks: Number(examForm.totalMarks),
         passingMarks: Number(examForm.passingMarks),
-        sections: questionIds.length
-          ? [{ name: 'Main', marks: Number(examForm.totalMarks), questionIds }]
+        instructions: examForm.instructions.trim() || undefined,
+        startsAt: examForm.startsAt ? new Date(examForm.startsAt).toISOString() : undefined,
+        endsAt: examForm.endsAt ? new Date(examForm.endsAt).toISOString() : undefined,
+        randomiseQuestions: examForm.randomiseQuestions,
+        randomiseOptions: examForm.randomiseOptions,
+        sections: examForm.questionIds.length
+          ? [{ name: 'Main', marks: Number(examForm.totalMarks), questionIds: examForm.questionIds }]
           : [],
-      });
-    },
+      }),
     onSuccess: async () => {
-      setNotice('Examination draft created.');
-      setExamForm({ ...examForm, title: '', questionIds: '' });
+      setNotice('Examination draft created with selected questions.');
+      setExamForm({
+        title: '',
+        type: ExamType.IMMEDIATE,
+        durationMinutes: 60,
+        totalMarks: 100,
+        passingMarks: 40,
+        instructions: '',
+        startsAt: '',
+        endsAt: '',
+        randomiseQuestions: false,
+        randomiseOptions: false,
+        questionIds: [],
+      });
+      await refreshExams();
+    },
+  });
+
+  const updateDraft = useMutation({
+    mutationFn: () =>
+      apiPatch<ExamView>(`/examinations/${editingDraftId}`, {
+        title: draftForm.title,
+        durationMinutes: Number(draftForm.durationMinutes),
+        totalMarks: Number(draftForm.totalMarks),
+        passingMarks: Number(draftForm.passingMarks),
+        instructions: draftForm.instructions.trim() || undefined,
+        sections: draftForm.questionIds.length
+          ? [{ name: 'Main', marks: Number(draftForm.totalMarks), questionIds: draftForm.questionIds }]
+          : [],
+      }),
+    onSuccess: async () => {
+      setNotice('Draft examination and question associations saved.');
+      setEditingDraftId(null);
       await refreshExams();
     },
   });
 
   const publishExam = useMutation({
     mutationFn: (id: string) => apiPost(`/examinations/${id}/publish`),
-    onSuccess: async () => { setNotice('Examination published; questions are now frozen in a version snapshot.'); await refreshExams(); },
+    onSuccess: async () => {
+      setNotice('Examination published; questions are now frozen in a version snapshot.');
+      await refreshExams();
+    },
   });
 
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => apiPost(`/examinations/${id}/status`, { status }),
-    onSuccess: async () => { setNotice('Examination status updated.'); await refreshExams(); },
+    onSuccess: async () => {
+      setNotice('Examination status updated.');
+      await refreshExams();
+    },
   });
 
   const saveEligibility = useMutation({
-    mutationFn: () => apiPost(`/examinations/${selectedExamId}/eligibility`, { candidateIds: selectedCandidateIds }),
-    onSuccess: async () => { setNotice('Eligibility list updated.'); await queryClient.invalidateQueries({ queryKey: ['examinations', 'eligibility', selectedExamId] }); },
+    mutationFn: () =>
+      apiPost(`/examinations/${selectedExamId}/eligibility`, {
+        candidateIds: selectedCandidateIds,
+        replace: true,
+      }),
+    onSuccess: async () => {
+      setNotice('Eligibility list updated.');
+      await queryClient.invalidateQueries({ queryKey: ['examinations', 'eligibility', selectedExamId] });
+    },
   });
 
   const createCredentials = useMutation({
-    mutationFn: () => apiPost(`/examinations/candidates/${credentials.candidateId}/credentials`, {
-      email: credentials.email,
-      password: credentials.password,
-    }),
-    onSuccess: () => { setNotice('Candidate portal credentials enabled.'); setCredentials({ candidateId: '', email: '', password: '' }); },
+    mutationFn: (reset: boolean) => {
+      const path = reset
+        ? `/examinations/candidates/${credentials.candidateId}/credentials/reset`
+        : `/examinations/candidates/${credentials.candidateId}/credentials`;
+      return apiPost<CandidateCredentialsResult>(path, {
+        email: credentials.email,
+        autoGeneratePassword: credentials.autoGeneratePassword,
+        ...(credentials.autoGeneratePassword ? {} : { password: credentials.password }),
+        mustChangePassword: credentials.mustChangePassword,
+        sendEmail: credentials.sendEmail,
+      });
+    },
+    onSuccess: (result) => {
+      setIssuedCredential(result);
+      setNotice(`Candidate portal credentials ${result.emailNotificationStatus === 'SENT' ? 'enabled and emailed' : 'enabled'}.`);
+      setCredentials({ ...credentials, password: '' });
+      void queryClient.invalidateQueries({ queryKey: ['examinations', 'candidates'] });
+    },
   });
 
   if (exams.isError || banks.isError || questions.isError || candidates.isError) {
-    return <ErrorBanner error={exams.error ?? banks.error ?? questions.error ?? candidates.error} onRetry={() => { void exams.refetch(); void banks.refetch(); void questions.refetch(); void candidates.refetch(); }} />;
+    return (
+      <ErrorBanner
+        error={exams.error ?? banks.error ?? questions.error ?? candidates.error}
+        onRetry={() => {
+          void exams.refetch();
+          void banks.refetch();
+          void questions.refetch();
+          void candidates.refetch();
+        }}
+      />
+    );
   }
 
   const items = exams.data?.items ?? [];
   const allQuestions = questions.data ?? [];
-  const error = createExam.error ?? publishExam.error ?? setStatus.error ?? saveEligibility.error ?? createCredentials.error;
+  const allBanks = banks.data ?? [];
+  const actionError =
+    createExam.error ??
+    updateDraft.error ??
+    publishExam.error ??
+    setStatus.error ??
+    saveEligibility.error ??
+    createCredentials.error;
+
+  const selectedCandidate = (candidates.data?.items ?? []).find((c) => c.id === credentials.candidateId);
+  const selectedCreateMarks = allQuestions
+    .filter((q) => examForm.questionIds.includes(q.id))
+    .reduce((sum, q) => sum + q.marks, 0);
+  const selectedDraftMarks = allQuestions
+    .filter((q) => draftForm.questionIds.includes(q.id))
+    .reduce((sum, q) => sum + q.marks, 0);
+
+  const openDraftEditor = (exam: ExamView) => {
+    const existingIds = exam.sections.flatMap((section) => section.questionIds);
+    setEditingDraftId(exam.id);
+    setDraftForm({
+      title: exam.title,
+      durationMinutes: exam.durationMinutes,
+      totalMarks: exam.totalMarks,
+      passingMarks: exam.passingMarks ?? 0,
+      instructions: exam.instructions ?? '',
+      questionIds: existingIds,
+    });
+  };
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Examination management" subtitle="Create, publish and schedule examinations from live question-bank data." />
+      <PageHeader title="Examination management" subtitle="Create, associate questions, publish and schedule examinations from live question-bank data." />
       {notice && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">{notice}</p>}
-      {error && <ErrorBanner error={error} />}
+      {actionError && (
+        <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+          <p className="font-semibold">Action could not be completed</p>
+          <p className="mt-1 text-xs">{actionError instanceof Error ? actionError.message : 'Request failed'}</p>
+        </div>
+      )}
       {(exams.isLoading || banks.isLoading || questions.isLoading || candidates.isLoading) ? <LoadingRows count={8} /> : (
         <>
           <Card title="Create examination draft">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="space-y-1 text-xs text-muted">Title
-                <input className="input w-full" value={examForm.title} onChange={(event) => setExamForm({ ...examForm, title: event.target.value })} />
-              </label>
-              <label className="space-y-1 text-xs text-muted">Type
-                <select className="input w-full" value={examForm.type} onChange={(event) => setExamForm({ ...examForm, type: event.target.value as typeof examForm.type })}>
-                  {EXAM_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs text-muted">Duration (minutes)
-                <input className="input w-full" type="number" min={1} value={examForm.durationMinutes} onChange={(event) => setExamForm({ ...examForm, durationMinutes: Number(event.target.value) })} />
-              </label>
-              <label className="space-y-1 text-xs text-muted">Total marks
-                <input className="input w-full" type="number" min={0} value={examForm.totalMarks} onChange={(event) => setExamForm({ ...examForm, totalMarks: Number(event.target.value) })} />
-              </label>
-              <label className="space-y-1 text-xs text-muted">Passing marks
-                <input className="input w-full" type="number" min={0} value={examForm.passingMarks} onChange={(event) => setExamForm({ ...examForm, passingMarks: Number(event.target.value) })} />
-              </label>
-              <label className="space-y-1 text-xs text-muted">Question IDs (comma separated)
-                <input className="input w-full" value={examForm.questionIds} placeholder={allQuestions.slice(0, 2).map((question) => question.id).join(', ')} onChange={(event) => setExamForm({ ...examForm, questionIds: event.target.value })} />
-              </label>
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="space-y-1 text-xs text-muted">Title
+                  <input className="input w-full" value={examForm.title} onChange={(event) => setExamForm({ ...examForm, title: event.target.value })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Type
+                  <select className="input w-full" value={examForm.type} onChange={(event) => setExamForm({ ...examForm, type: event.target.value as typeof examForm.type })}>
+                    {EXAM_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs text-muted">Duration (minutes)
+                  <input className="input w-full" type="number" min={1} value={examForm.durationMinutes} onChange={(event) => setExamForm({ ...examForm, durationMinutes: Number(event.target.value) })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Total marks
+                  <input className="input w-full" type="number" min={0} value={examForm.totalMarks} onChange={(event) => setExamForm({ ...examForm, totalMarks: Number(event.target.value) })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Passing marks
+                  <input className="input w-full" type="number" min={0} value={examForm.passingMarks} onChange={(event) => setExamForm({ ...examForm, passingMarks: Number(event.target.value) })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Instructions (optional)
+                  <input className="input w-full" value={examForm.instructions} onChange={(event) => setExamForm({ ...examForm, instructions: event.target.value })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Window start (optional)
+                  <input className="input w-full" type="datetime-local" value={examForm.startsAt} onChange={(event) => setExamForm({ ...examForm, startsAt: event.target.value })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Window end (optional)
+                  <input className="input w-full" type="datetime-local" value={examForm.endsAt} onChange={(event) => setExamForm({ ...examForm, endsAt: event.target.value })} />
+                </label>
+                <div className="flex flex-wrap items-center gap-4 pt-4 text-xs text-muted">
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={examForm.randomiseQuestions} onChange={(e) => setExamForm({ ...examForm, randomiseQuestions: e.target.checked })} />
+                    Randomise questions
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={examForm.randomiseOptions} onChange={(e) => setExamForm({ ...examForm, randomiseOptions: e.target.checked })} />
+                    Randomise options
+                  </label>
+                </div>
+              </div>
+
+              <QuestionPicker
+                banks={allBanks}
+                questions={allQuestions}
+                selectedIds={examForm.questionIds}
+                onChange={(questionIds) => setExamForm({ ...examForm, questionIds })}
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span>
+                  {allBanks.length} question banks · {allQuestions.length} questions available · Selected marks: {selectedCreateMarks} / {examForm.totalMarks}
+                </span>
+                {selectedCreateMarks > 0 && selectedCreateMarks !== examForm.totalMarks && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setExamForm({ ...examForm, totalMarks: selectedCreateMarks })}
+                  >
+                    Match total marks to selected ({selectedCreateMarks})
+                  </Button>
+                )}
+              </div>
+              {selectedCreateMarks > examForm.totalMarks && (
+                <p className="text-xs text-danger">Selected questions ({selectedCreateMarks} marks) exceed total marks ({examForm.totalMarks}). Adjust total marks before publishing.</p>
+              )}
+              <Button disabled={createExam.isPending || !examForm.title} onClick={() => createExam.mutate()}>
+                Create draft
+              </Button>
             </div>
-            <p className="mt-2 text-xs text-muted">
-              {banks.data?.length ?? 0} question banks · {allQuestions.length} questions available. Publish freezes the selected questions into an immutable version.
-            </p>
-            <Button className="mt-3" disabled={createExam.isPending || !examForm.title} onClick={() => createExam.mutate()}>Create draft</Button>
           </Card>
+
+          {editingDraftId && (
+            <Card title="Edit draft & manage questions" subtitle="Associate questions before publishing the examination.">
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="space-y-1 text-xs text-muted">Title
+                    <input className="input w-full" value={draftForm.title} onChange={(e) => setDraftForm({ ...draftForm, title: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Duration (min)
+                    <input className="input w-full" type="number" min={1} value={draftForm.durationMinutes} onChange={(e) => setDraftForm({ ...draftForm, durationMinutes: Number(e.target.value) })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Total marks
+                    <input className="input w-full" type="number" min={0} value={draftForm.totalMarks} onChange={(e) => setDraftForm({ ...draftForm, totalMarks: Number(e.target.value) })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Passing marks
+                    <input className="input w-full" type="number" min={0} value={draftForm.passingMarks} onChange={(e) => setDraftForm({ ...draftForm, passingMarks: Number(e.target.value) })} />
+                  </label>
+                </div>
+                <QuestionPicker
+                  banks={allBanks}
+                  questions={allQuestions}
+                  selectedIds={draftForm.questionIds}
+                  onChange={(questionIds) => setDraftForm({ ...draftForm, questionIds })}
+                />
+                {selectedDraftMarks > draftForm.totalMarks && (
+                  <p className="text-xs text-danger">Selected question marks ({selectedDraftMarks}) exceed total marks ({draftForm.totalMarks}).</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={updateDraft.isPending || !draftForm.title} onClick={() => updateDraft.mutate()}>
+                    Save draft changes
+                  </Button>
+                  {selectedDraftMarks > 0 && selectedDraftMarks !== draftForm.totalMarks && (
+                    <Button variant="secondary" onClick={() => setDraftForm({ ...draftForm, totalMarks: selectedDraftMarks })}>
+                      Match total marks ({selectedDraftMarks})
+                    </Button>
+                  )}
+                  <Button variant="ghost" onClick={() => setEditingDraftId(null)}>Cancel</Button>
+                </div>
+              </div>
+            </Card>
+          )}
 
           <Card title="Examinations">
             {items.length === 0 ? <EmptyState message="No examinations yet. Create a draft above." /> : (
@@ -156,33 +483,60 @@ export function ExaminationManagementPage() {
                 <table className="w-full text-left text-sm">
                   <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-muted"><th className="py-2">Title</th><th className="py-2">Status</th><th className="py-2">Version</th><th className="py-2">Questions</th><th className="py-2">Actions</th></tr></thead>
                   <tbody>
-                    {items.map((exam) => (
-                      <tr key={exam.id} className="border-b border-line/60 last:border-0">
-                        <td className="py-3"><p className="font-medium">{exam.title}</p><p className="text-xs text-muted">{exam.type} · {exam.durationMinutes} min · {exam.totalMarks} marks</p></td>
-                        <td className="py-3"><Badge tone={statusTone(exam.status)}>{exam.status}</Badge></td>
-                        <td className="py-3">v{exam.version}</td>
-                        <td className="py-3">{exam.questionCount}</td>
-                        <td className="py-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Button variant="secondary" disabled={publishExam.isPending || exam.status !== ExamStatus.DRAFT} onClick={() => publishExam.mutate(exam.id)}>Publish</Button>
-                            <select
-                              className="input max-w-[150px] py-1 text-xs"
-                              value={exam.status}
-                              onChange={(event) => setStatus.mutate({ id: exam.id, status: event.target.value })}
-                            >
-                              {EXAM_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
-                            </select>
-                            <Button
-                              variant="ghost"
-                              disabled={exam.status === ExamStatus.DRAFT}
-                              onClick={() => { setSelectedExamId(exam.id); setSelectedCandidateIds([]); }}
-                            >
-                              Eligibility
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {items.map((exam) => {
+                      const validTargets = ALLOWED_STATUS_TRANSITIONS[exam.status] ?? [];
+                      return (
+                        <tr key={exam.id} className="border-b border-line/60 last:border-0">
+                          <td className="py-3"><p className="font-medium">{exam.title}</p><p className="text-xs text-muted">{exam.type} · {exam.durationMinutes} min · {exam.totalMarks} marks</p></td>
+                          <td className="py-3"><Badge tone={statusTone(exam.status)}>{exam.status}</Badge></td>
+                          <td className="py-3">v{exam.version}</td>
+                          <td className="py-3">
+                            {exam.questionCount}
+                            {exam.status === ExamStatus.DRAFT && exam.questionCount === 0 && (
+                              <span className="ml-2 text-xs text-warning">Assign questions to publish</span>
+                            )}
+                          </td>
+                          <td className="py-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {exam.status === ExamStatus.DRAFT && (
+                                <Button variant="ghost" onClick={() => openDraftEditor(exam)}>
+                                  Manage questions
+                                </Button>
+                              )}
+                              <Button
+                                variant="secondary"
+                                disabled={publishExam.isPending || exam.status !== ExamStatus.DRAFT || exam.questionCount === 0}
+                                title={exam.questionCount === 0 ? 'Add at least one question before publishing' : undefined}
+                                onClick={() => publishExam.mutate(exam.id)}
+                              >
+                                Publish
+                              </Button>
+                              <select
+                                className="input max-w-[150px] py-1 text-xs"
+                                value={exam.status}
+                                onChange={(event) => {
+                                  if (event.target.value !== exam.status) {
+                                    setStatus.mutate({ id: exam.id, status: event.target.value });
+                                  }
+                                }}
+                              >
+                                <option value={exam.status}>{exam.status}</option>
+                                {validTargets.map((status) => (
+                                  <option key={status} value={status}>→ {status}</option>
+                                ))}
+                              </select>
+                              <Button
+                                variant="ghost"
+                                disabled={exam.status === ExamStatus.DRAFT}
+                                onClick={() => setSelectedExamId(exam.id)}
+                              >
+                                Eligibility
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -191,9 +545,18 @@ export function ExaminationManagementPage() {
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card title="Candidate eligibility">
-              {!selectedExamId ? <EmptyState message="Select an examination using the Eligibility action." /> : eligibility.isLoading ? <LoadingRows count={4} /> : (
+              {!selectedExamId ? <EmptyState message="Select a published examination using the Eligibility action." /> : eligibility.isLoading ? <LoadingRows count={4} /> : (
                 <div className="space-y-3">
-                  <p className="text-xs text-muted">Select candidates to mark eligible with the current exam window.</p>
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>Select candidates eligible for this examination.</span>
+                    <button
+                      type="button"
+                      className="text-brand underline"
+                      onClick={() => setSelectedCandidateIds((candidates.data?.items ?? []).map((c) => c.id))}
+                    >
+                      Select all
+                    </button>
+                  </div>
                   <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
                     {(candidates.data?.items ?? []).map((candidate) => (
                       <label key={candidate.id} className="flex items-center gap-2 text-sm">
@@ -215,21 +578,84 @@ export function ExaminationManagementPage() {
             <Card title="Candidate portal credentials">
               <div className="space-y-3">
                 <label className="block space-y-1 text-xs text-muted">Candidate
-                  <select className="input w-full" value={credentials.candidateId} onChange={(event) => setCredentials({ ...credentials, candidateId: event.target.value })}>
+                  <select
+                    className="input w-full"
+                    value={credentials.candidateId}
+                    onChange={(event) => {
+                      const cand = (candidates.data?.items ?? []).find((c) => c.id === event.target.value);
+                      setCredentials({
+                        ...credentials,
+                        candidateId: event.target.value,
+                        email: cand?.email ?? credentials.email,
+                      });
+                    }}
+                  >
                     <option value="">Select candidate</option>
-                    {(candidates.data?.items ?? []).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.firstName} {candidate.lastName} ({candidate.candidateCode})</option>)}
+                    {(candidates.data?.items ?? []).map((candidate) => (
+                      <option key={candidate.id} value={candidate.id}>
+                        {candidate.firstName} {candidate.lastName} ({candidate.candidateCode}) {candidate.portalEnabled ? '· Portal Active' : ''}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="block space-y-1 text-xs text-muted">Portal email
                   <input className="input w-full" type="email" value={credentials.email} onChange={(event) => setCredentials({ ...credentials, email: event.target.value })} />
                 </label>
-                <label className="block space-y-1 text-xs text-muted">Temporary password
-                  <input className="input w-full" type="password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
-                </label>
-                <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
-                <Button disabled={createCredentials.isPending || !credentials.candidateId || !credentials.email || !isStrongPassword(credentials.password)} onClick={() => createCredentials.mutate()}>
-                  Enable portal access
+                <div className="space-y-2 rounded-lg border border-line bg-surface-2/50 p-2.5 text-xs">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={credentials.autoGeneratePassword}
+                      onChange={(e) => setCredentials({ ...credentials, autoGeneratePassword: e.target.checked })}
+                    />
+                    Auto-generate secure temporary password
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={credentials.mustChangePassword}
+                      onChange={(e) => setCredentials({ ...credentials, mustChangePassword: e.target.checked })}
+                    />
+                    Require password change on first login
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={credentials.sendEmail}
+                      onChange={(e) => setCredentials({ ...credentials, sendEmail: e.target.checked })}
+                    />
+                    Queue/send credential notification email
+                  </label>
+                </div>
+                {!credentials.autoGeneratePassword && (
+                  <>
+                    <label className="block space-y-1 text-xs text-muted">Temporary password
+                      <input className="input w-full" type="password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
+                    </label>
+                    <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+                  </>
+                )}
+                <Button
+                  disabled={
+                    createCredentials.isPending ||
+                    !credentials.candidateId ||
+                    !credentials.email ||
+                    (!credentials.autoGeneratePassword && !isStrongPassword(credentials.password))
+                  }
+                  onClick={() => createCredentials.mutate(Boolean(selectedCandidate?.portalEnabled))}
+                >
+                  {selectedCandidate?.portalEnabled ? 'Reset & issue temporary password' : 'Enable portal access'}
                 </Button>
+                {issuedCredential && (
+                  <div className="rounded-lg border border-brand/30 bg-brand/5 p-3 text-xs">
+                    <p className="font-semibold text-brand">Temporary credentials issued</p>
+                    <p className="mt-1">Email: <code className="font-mono">{issuedCredential.email}</code></p>
+                    {issuedCredential.temporaryPassword && (
+                      <p className="mt-1">Temporary password: <code className="font-mono font-semibold">{issuedCredential.temporaryPassword}</code></p>
+                    )}
+                    <p className="mt-1 text-muted">Email status: {issuedCredential.emailNotificationStatus ?? 'QUEUED'} · First-login password change: {issuedCredential.mustChangePassword ? 'Required' : 'Optional'}</p>
+                  </div>
+                )}
               </div>
             </Card>
           </div>

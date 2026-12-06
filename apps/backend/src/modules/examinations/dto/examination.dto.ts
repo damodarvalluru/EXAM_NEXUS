@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBase64,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -271,6 +272,10 @@ export class CreateExaminationDto {
   @ValidateNested()
   @Type(() => ExamSecurityPolicyDto)
   securityPolicy?: ExamSecurityPolicyDto;
+
+  @IsOptional()
+  @IsObject()
+  resultDisplayConfig?: Record<string, unknown>;
 }
 
 export class UpdateExaminationDto {
@@ -327,6 +332,10 @@ export class UpdateExaminationDto {
   @ValidateNested({ each: true })
   @Type(() => ExamSectionDto)
   sections?: ExamSectionDto[];
+
+  @IsOptional()
+  @IsObject()
+  resultDisplayConfig?: Record<string, unknown>;
 }
 
 export class ExaminationQueryDto extends PaginationDto {
@@ -345,6 +354,10 @@ export class EligibilityDto {
   @MaxLength(500, { each: true })
   @IsString({ each: true })
   candidateIds!: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  replace?: boolean;
 }
 
 export class CreateCandidateCredentialsDto {
@@ -352,9 +365,47 @@ export class CreateCandidateCredentialsDto {
   @MaxLength(320)
   email!: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  username?: string;
+
+  @IsOptional()
   @IsStrongPassword()
   @MaxLength(200)
-  password!: string;
+  password?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoGeneratePassword?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  mustChangePassword?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sendEmail?: boolean;
+}
+
+export class QuestionImportPreviewDto {
+  @IsString()
+  @MaxLength(255)
+  fileName!: string;
+
+  @IsString()
+  @IsBase64()
+  @MaxLength(14_000_000)
+  contentBase64!: string;
+}
+
+export class QuestionImportDto extends QuestionImportPreviewDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => CreateQuestionDto)
+  questions?: CreateQuestionDto[];
 }
 
 export class SaveAnswerDto {

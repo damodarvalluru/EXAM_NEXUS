@@ -242,6 +242,8 @@ model Organisation {
   logoKey                 String?            @db.VarChar(512)
   primaryColour           String?            @db.VarChar(16)
   address                 Json?
+  studentLoginConfig      Json?
+  resultDisplayConfig     Json?
   status                  OrganisationStatus @default(DRAFT)
   verificationSubmittedAt DateTime?
   approvedAt              DateTime?
@@ -315,6 +317,7 @@ model User {
   lastLoginAt       DateTime?
   lastLoginIp       String?     @db.VarChar(64)
   passwordChangedAt DateTime?
+  mustChangePassword Boolean    @default(false)
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
   deletedAt         DateTime?
@@ -594,6 +597,7 @@ model Examination {
   negativeMarking    Float        @default(0)
   randomiseQuestions Boolean      @default(false)
   randomiseOptions   Boolean      @default(false)
+  resultDisplayConfig Json?
   createdBy          String?      @db.VarChar(36)
   creator            User?        @relation("ExamCreatedBy", fields: [createdBy], references: [id])
   publishedAt        DateTime?
@@ -777,9 +781,13 @@ model Candidate {
   id            String       @id @default(uuid()) @db.VarChar(36)
   tenantId      String       @db.VarChar(36)
   organisation  Organisation @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  userId        String?      @db.VarChar(36)
-  candidateCode String       @db.VarChar(80)
-  firstName     String       @db.VarChar(120)
+  userId             String?      @db.VarChar(36)
+  candidateCode      String       @db.VarChar(80)
+  studentId          String?      @db.VarChar(80)
+  rollNumber         String?      @db.VarChar(80)
+  registrationNumber String?      @db.VarChar(80)
+  username           String?      @db.VarChar(120)
+  firstName          String       @db.VarChar(120)
   lastName      String       @db.VarChar(120)
   email         String       @db.VarChar(320)
   phone         String?      @db.VarChar(32)
@@ -800,6 +808,10 @@ model Candidate {
   @@unique([tenantId, candidateCode])
   @@unique([tenantId, email])
   @@index([tenantId, status])
+  @@index([tenantId, studentId])
+  @@index([tenantId, rollNumber])
+  @@index([tenantId, registrationNumber])
+  @@index([tenantId, username])
   @@map("candidates")
 }
 
@@ -928,12 +940,14 @@ model Result {
   attempt       ExaminationAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
   examination   Examination        @relation(fields: [examinationId], references: [id], onDelete: Cascade)
   candidate     Candidate          @relation(fields: [candidateId], references: [id], onDelete: Cascade)
-  score         Float
-  maxScore      Float
-  percentage    Float
-  passed        Boolean
-  rank          Int?
-  status        ResultStatus       @default(PENDING)
+  score            Float
+  maxScore         Float
+  percentage       Float
+  grade            String?            @db.VarChar(40)
+  passed           Boolean
+  rank             Int?
+  subjectBreakdown Json?
+  status           ResultStatus       @default(PENDING)
   version       Int                @default(1)
   publishedAt   DateTime?
   approvedBy    String?            @db.VarChar(36)

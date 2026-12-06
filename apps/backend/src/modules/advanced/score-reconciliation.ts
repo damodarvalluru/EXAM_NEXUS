@@ -3,6 +3,7 @@ import type { ResultStatus } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { ExaminationsService } from '../examinations/examinations.service';
 import { gradeAnswer, isAutomaticallyGradable, type GradeableQuestion } from '../examinations/grading';
+import { computeGrade, computeSubjectBreakdown, normalizeResultDisplayConfig } from '../examinations/result-config';
 import { isAcceptedEvaluation, latestEvaluationByQuestion } from './current-evaluation';
 
 export interface ReconciliationOutcome {
@@ -45,6 +46,7 @@ export async function recomputeAttemptScore(
     let score = 0;
     let reviewedAnswers = 0;
     const seen = new Set<string>();
+    const awardedByQuestionId = new Map<string, number>();
 
     for (const answer of attempt.answers) {
       if (seen.has(answer.questionId)) continue;
@@ -68,7 +70,9 @@ export async function recomputeAttemptScore(
         };
         const payload = answer.answer as { value?: unknown };
         const outcome = gradeAnswer(gradeable, payload?.value);
-        score += outcome.marks ?? 0;
+        const awarded = outcome.marks ?? 0;
+        score += awarded;
+        awardedByQuestionId.set(answer.questionId, awarded);
         await tx.candidateAnswer.update({
           where: { id: answer.id },
           data: { marksAwarded: outcome.marks, isCorrect: outcome.isCorrect },
@@ -88,6 +92,7 @@ export async function recomputeAttemptScore(
       reviewedAnswers += 1;
       const capped = Math.max(0, Math.min(frozen.marks, Math.round((current.score ?? 0) * 100) / 100));
       score += capped;
+      awardedByQuestionId.set(answer.questionId, capped);
       await tx.candidateAnswer.update({
         where: { id: answer.id },
         data: { marksAwarded: capped, isCorrect: null },
@@ -96,6 +101,17 @@ export async function recomputeAttemptScore(
 
     score = Math.max(0, Math.min(attempt.examination.totalMarks, Math.round(score * 100) / 100));
     await tx.examinationAttempt.update({ where: { id: attempt.id }, data: { score } });
+
+    const org = await tx.organisation.findUnique({
+      where: { id: tenantId },
+      select: { resultDisplayConfig: true },
+    });
+    const displayConfig = normalizeResultDisplayConfig(org?.resultDisplayConfig, attempt.examination.resultDisplayConfig);
+    const percentage = attempt.examination.totalMarks > 0
+      ? Math.round((score / attempt.examination.totalMarks) * 10_000) / 100
+      : 0;
+    const grade = computeGrade(percentage, displayConfig.gradeBands);
+    const subjectBreakdown = computeSubjectBreakdown(snapshot, awardedByQuestionId);
 
     const version = (attempt.results[0]?.version ?? 0) + 1;
     const result = await tx.result.create({
@@ -106,10 +122,10 @@ export async function recomputeAttemptScore(
         candidateId: attempt.candidateId,
         score,
         maxScore: attempt.examination.totalMarks,
-        percentage: attempt.examination.totalMarks > 0
-          ? Math.round((score / attempt.examination.totalMarks) * 10_000) / 100
-          : 0,
+        percentage,
+        grade,
         passed: attempt.examination.passingMarks !== null && score >= attempt.examination.passingMarks,
+        subjectBreakdown: subjectBreakdown as unknown as Prisma.InputJsonValue,
         status,
         version,
         metadata: {

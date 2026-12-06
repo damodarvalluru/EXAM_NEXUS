@@ -209,6 +209,15 @@ export function ResultApprovalPage() {
     },
     onError: (error) => { setActionError(error instanceof Error ? error.message : 'Publication sweep failed'); setNotice(null); },
   });
+  const persistRanksMutation = useMutation({
+    mutationFn: (examId: string) => apiPost<RankListView>(`/advanced/results/rank/${encodeURIComponent(examId)}`, {}),
+    onSuccess: (data) => {
+      setNotice(`Saved competition ranks for ${data.entries.length} published result(s).`);
+      setActionError(null);
+      invalidateAdvanced();
+    },
+    onError: (error) => { setActionError(error instanceof Error ? error.message : 'Could not persist ranks'); setNotice(null); },
+  });
 
   if (results.isError) {
     return <AdvancedErrorBanner error={results.error} onRetry={() => void results.refetch()} />;
@@ -219,7 +228,12 @@ export function ResultApprovalPage() {
       <PageHeader
         title="Result approval"
         subtitle="Approve, publish, reject or withhold computed results with an auditable reviewer decision."
-        action={<Link to="/verify-certificate" className="text-sm text-brand no-underline">Public certificate verification ↗</Link>}
+        action={
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <Link to="/org/results/settings" className="text-brand no-underline">Result display settings ↗</Link>
+            <Link to="/verify-certificate" className="text-brand no-underline">Public certificate verification ↗</Link>
+          </div>
+        }
       />
       <Notice message={notice} />
       <Notice message={actionError} tone="danger" />
@@ -337,7 +351,7 @@ export function ResultApprovalPage() {
                   <p>Certificate: <Link className="text-brand" to={`/verify-certificate?code=${encodeURIComponent(selected.certificateVerificationCode)}`}>Verify certificate</Link></p>
                 )}
                 {!selected.certificateVerificationCode && selected.certificateId && (
-                  <p>Certificate: <Link className="text-brand" to="/certificates">{selected.certificateId}</Link></p>
+                  <p>Certificate: <Link className="text-brand" to="/org/certificates">{selected.certificateId}</Link></p>
                 )}
               </div>
 
@@ -435,13 +449,24 @@ export function ResultApprovalPage() {
           ) : rankList.isLoading || !rankList.data ? <LoadingRows count={5} /> : rankList.data.entries.length === 0 ? (
             <EmptyState message="No published results to rank yet." />
           ) : (
-            <div className="space-y-1">
-              {rankList.data.entries.map((entry) => (
-                <div key={entry.resultId} className="flex items-center justify-between rounded border border-line px-2 py-1.5 text-xs">
-                  <span>#{entry.rank} {entry.candidateName} ({entry.candidateCode})</span>
-                  <span className="text-muted">{entry.score}/{entry.maxScore} · {entry.percentage}%</span>
-                </div>
-              ))}
+            <div className="space-y-2">
+              {canManage && (
+                <Button
+                  variant="secondary"
+                  disabled={persistRanksMutation.isPending}
+                  onClick={() => persistRanksMutation.mutate(selected.examinationId!)}
+                >
+                  {persistRanksMutation.isPending ? 'Saving ranks…' : 'Save ranks to results'}
+                </Button>
+              )}
+              <div className="space-y-1">
+                {rankList.data.entries.map((entry) => (
+                  <div key={entry.resultId} className="flex items-center justify-between rounded border border-line px-2 py-1.5 text-xs">
+                    <span>#{entry.rank} {entry.candidateName} ({entry.candidateCode})</span>
+                    <span className="text-muted">{entry.score}/{entry.maxScore} · {entry.percentage}%</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </Card>

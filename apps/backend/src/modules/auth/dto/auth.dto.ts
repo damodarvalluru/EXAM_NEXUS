@@ -20,6 +20,11 @@ export class LoginDto {
   @MinLength(8)
   @MaxLength(200)
   password!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  organisationSlug?: string;
 }
 
 /** Google ID token from the Firebase browser SDK; never logged or persisted. */
@@ -149,6 +154,8 @@ export class ChangePasswordDto {
   @MaxLength(200)
   newPassword!: string;
 }
+
+export class FirstLoginPasswordChangeDto extends ChangePasswordDto {}
 
 export class ForgotPasswordDto {
   @IsEmail()

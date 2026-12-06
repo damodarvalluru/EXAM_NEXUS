@@ -42,6 +42,7 @@ import {
 } from './token.service';
 import { permissionsForGlobalRole } from './principal.service';
 import { FirebaseTokenService, type VerifiedFirebaseToken } from './firebase-token.service';
+import { normalizeStudentLoginConfig } from '../examinations/result-config';
 import type {
   AdminLoginDto,
   ChangeAdminCredentialsDto,
@@ -105,11 +106,13 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, request: RequestWithContext): Promise<AuthOutcome<LoginResult>> {
-    const identifier = dto.identifier.trim().toLowerCase();
-    const key = `${request.ip ?? 'unknown'}:${identifier}`;
+    const rawIdentifier = dto.identifier.trim();
+    const identifier = rawIdentifier.toLowerCase();
+    const organisationSlug = dto.organisationSlug?.trim().toLowerCase() || undefined;
+    const key = `${request.ip ?? 'unknown'}:${organisationSlug ?? ''}:${identifier}`;
     await this.rateLimit.consume('login', key, 10, 300);
 
-    const user = await this.findUser(identifier);
+    const user = await this.findUser(rawIdentifier, organisationSlug);
     const passwordValid = await this.crypto.verifySecret(
       user?.passwordHash ?? (await this.dummyHash),
       dto.password,
@@ -814,11 +817,50 @@ export class AuthService {
     await this.prisma.withElevated((tx) =>
       tx.user.update({
         where: { id: userId },
-        data: { passwordHash, passwordChangedAt: new Date() },
+        data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false },
       }),
     );
     await this.sessions.revokeAllForUser(userId);
     return { requiresRelogin: true };
+  }
+
+  async firstLoginPasswordChange(
+    userId: string,
+    dto: ChangePasswordDto,
+    request: RequestWithContext,
+  ): Promise<AuthOutcome<LoginResult>> {
+    const user = await this.findUserById(userId);
+    if (!user?.passwordHash || !(await this.crypto.verifySecret(user.passwordHash, dto.currentPassword))) {
+      throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Current temporary password is incorrect' });
+    }
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'New password must be different from your temporary password',
+      });
+    }
+    const passwordHash = await this.crypto.hashSecret(dto.newPassword);
+    await this.prisma.withElevated((tx) =>
+      tx.user.update({
+        where: { id: userId },
+        data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false },
+      }),
+    );
+    await this.sessions.revokeAllForUser(userId);
+    await this.audit.record({
+      actorUserId: userId,
+      actorEmail: user.email,
+      tenantId: user.tenantId,
+      action: 'auth.first_login_password_changed',
+      resourceType: 'user',
+      resourceId: userId,
+      request,
+    });
+    const refreshed = await this.findUserById(userId);
+    if (!refreshed) {
+      throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
+    }
+    return this.issueLogin(refreshed, 'PASSWORD', request, true);
   }
 
   /** Used by organisation registration; the token is single-use and expires. */
@@ -892,7 +934,7 @@ export class AuthService {
     if (!userId) throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Reset link is invalid or expired' });
     const passwordHash = await this.crypto.hashSecret(newPassword);
     await this.prisma.withElevated((tx) =>
-      tx.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: new Date() } }),
+      tx.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false } }),
     );
     await this.sessions.revokeAllForUser(userId);
     await this.redis.client.del(key);
@@ -1206,7 +1248,7 @@ export class AuthService {
     await this.prisma.withElevated((tx) =>
       tx.user.update({
         where: { id: user.id },
-        data: { passwordHash, passwordChangedAt: new Date() },
+        data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword: false },
       }),
     );
     await this.sessions.revokeAllForUser(user.id);
@@ -1259,6 +1301,7 @@ export class AuthService {
       tenantRoles: assignments.map((item) => item.role.name),
       permissions,
       mfaEnabled: user.mfaMethods.some((method) => method.enabled),
+      mustChangePassword: Boolean((user as { mustChangePassword?: boolean }).mustChangePassword),
       profile: user.profile
         ? { firstName: user.profile.firstName, lastName: user.profile.lastName }
         : null,
@@ -1743,11 +1786,23 @@ export class AuthService {
     }
   }
 
-  private async findUser(identifier: string): Promise<AuthUser | null> {
+  private async findUser(rawIdentifier: string, organisationSlug?: string): Promise<AuthUser | null> {
+    const identifier = rawIdentifier.trim().toLowerCase();
+    const trimmed = rawIdentifier.trim();
     const user = await this.prisma.withElevated((tx) =>
       tx.user.findFirst({
         where: {
           deletedAt: null,
+          ...(organisationSlug
+            ? {
+                memberships: {
+                  some: {
+                    status: 'ACTIVE',
+                    organisation: { slug: organisationSlug, deletedAt: null },
+                  },
+                },
+              }
+            : {}),
           OR: [
             { email: identifier },
             { username: identifier },
@@ -1767,7 +1822,95 @@ export class AuthService {
         include: { profile: true, mfaMethods: true, superAdminPin: true, memberships: true, recoveryCodes: true },
       }),
     );
-    return user ? this.expireLock(user) : null;
+    if (user) {
+      // If this user is linked to a candidate and signed in with username/email, verify org identifier policy if configured.
+      return this.expireLock(user);
+    }
+
+    const candidates = await this.prisma.withElevated(async (tx) => {
+      const delegate = (tx as unknown as {
+        candidate?: {
+          findMany: (args: unknown) => Promise<
+            Array<{
+              id: string;
+              userId: string | null;
+              email: string;
+              candidateCode: string;
+              studentId: string | null;
+              rollNumber: string | null;
+              registrationNumber: string | null;
+              username: string | null;
+              organisation: { slug: string; studentLoginConfig: unknown };
+            }>
+          >;
+        };
+      }).candidate;
+      if (!delegate?.findMany) return [];
+      return delegate.findMany({
+        where: {
+          userId: { not: null },
+          status: 'ACTIVE',
+          organisation: {
+            status: 'APPROVED',
+            deletedAt: null,
+            ...(organisationSlug ? { slug: organisationSlug } : {}),
+          },
+          OR: [
+            { candidateCode: trimmed },
+            { studentId: trimmed },
+            { rollNumber: trimmed },
+            { registrationNumber: trimmed },
+            { username: identifier },
+            { email: identifier },
+          ],
+        },
+        select: {
+          id: true,
+          userId: true,
+          email: true,
+          candidateCode: true,
+          studentId: true,
+          rollNumber: true,
+          registrationNumber: true,
+          username: true,
+          organisation: { select: { slug: true, studentLoginConfig: true } },
+        },
+        take: 10,
+      });
+    });
+
+    if (!candidates.length) return null;
+
+    const allowedMatches = candidates.filter((candidate) => {
+      const cfg = normalizeStudentLoginConfig(candidate.organisation.studentLoginConfig);
+      const allowed = new Set(cfg.allowedIdentifiers);
+      const eq = (a: string | null | undefined, b: string) => Boolean(a && a.trim().toLowerCase() === b.toLowerCase());
+      return (
+        (allowed.has('EMAIL') && eq(candidate.email, identifier)) ||
+        (allowed.has('USERNAME') && eq(candidate.username, identifier)) ||
+        (allowed.has('STUDENT_ID') && eq(candidate.studentId, trimmed)) ||
+        (allowed.has('ROLL_NUMBER') && eq(candidate.rollNumber, trimmed)) ||
+        (allowed.has('REGISTRATION_NUMBER') && eq(candidate.registrationNumber, trimmed)) ||
+        (allowed.has('CANDIDATE_CODE') && eq(candidate.candidateCode, trimmed))
+      );
+    });
+
+    if (!allowedMatches.length) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'This login identifier type is disabled by your organisation',
+      });
+    }
+
+    const distinctUsers = [...new Set(allowedMatches.map((c) => c.userId).filter((id): id is string => Boolean(id)))];
+    if (distinctUsers.length > 1) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Multiple organisations match this student identifier. Enter your organisation code/slug to sign in.',
+      });
+    }
+
+    return distinctUsers[0] ? this.findUserById(distinctUsers[0]) : null;
   }
 
   /** Google linking matches the verified email only, never a username. */

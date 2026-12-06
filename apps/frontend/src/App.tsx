@@ -7,6 +7,7 @@ import { PermissionGate } from './components/auth/PermissionGate';
 import { AuthProvider, useAuth } from './features/auth/AuthProvider';
 import {
   AcceptInvitationPage,
+  ForcePasswordChangePage,
   ForgotPasswordPage,
   ResetPasswordPage,
   VerifyEmailPage,
@@ -53,6 +54,7 @@ import { EvaluationPage, LiveMonitoringPage } from './features/examinations/Moni
 import { QuestionBankPage } from './features/examinations/QuestionBankPage';
 import { AdvancedEvaluationPage } from './features/advanced/EvaluationPages';
 import { ResultApprovalPage } from './features/advanced/ResultApprovalPage';
+import { ResultSettingsPage } from './features/advanced/ResultSettingsPage';
 import { ProctoringPage } from './features/advanced/ProctoringPages';
 import { AdvancedReportsPage } from './features/advanced/ReportsPage';
 import {
@@ -109,6 +111,14 @@ function RoutesContent() {
         <Route path="invitations/accept" element={<AcceptInvitationPage />} />
         <Route path="password/forgot" element={<ForgotPasswordPage />} />
         <Route path="password/reset" element={<ResetPasswordPage />} />
+        <Route
+          path="force-password-change"
+          element={
+            <Protected>
+              <ForcePasswordChangePage />
+            </Protected>
+          }
+        />
         <Route path="logout" element={<LogoutPage />} />
 
         <Route path="admin" element={<Navigate to="/admin/overview" replace />} />
@@ -384,6 +394,14 @@ function RoutesContent() {
           element={
             <Protected permission={PERMISSIONS.ORG_EVALUATION_MANAGE}>
               <ResultApprovalPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="org/results/settings"
+          element={
+            <Protected permission={[PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE]}>
+              <ResultSettingsPage />
             </Protected>
           }
         />

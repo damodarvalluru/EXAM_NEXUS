@@ -272,6 +272,26 @@ export class CreateCandidateDto {
   @MaxLength(80)
   candidateCode!: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  studentId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  rollNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  registrationNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  username?: string;
+
   @IsString()
   @MaxLength(120)
   firstName!: string;
@@ -288,6 +308,148 @@ export class CreateCandidateDto {
   @IsString()
   @MaxLength(32)
   phone?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  examinationIds?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  generateCredentials?: boolean;
+
+  @IsOptional()
+  @IsStrongPassword()
+  @MaxLength(200)
+  password?: string;
+}
+
+export class CandidateImportPreviewDto {
+  @IsString()
+  @MaxLength(255)
+  fileName!: string;
+
+  @IsString()
+  @IsBase64()
+  @MaxLength(14_000_000)
+  contentBase64!: string;
+}
+
+export class CandidateImportDto {
+  @IsString()
+  @MaxLength(255)
+  fileName!: string;
+
+  @IsString()
+  @IsBase64()
+  @MaxLength(14_000_000)
+  contentBase64!: string;
+
+  @IsOptional()
+  @IsObject()
+  mapping?: Record<string, string>;
+
+  @IsOptional()
+  @IsIn(['SKIP', 'FAIL', 'UPDATE'])
+  duplicateStrategy?: 'SKIP' | 'FAIL' | 'UPDATE';
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  examinationIds?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  generateCredentials?: boolean;
+
+  @IsOptional()
+  @IsIn(['AUTO_GENERATE', 'MANUAL'])
+  passwordMode?: 'AUTO_GENERATE' | 'MANUAL';
+
+  @IsOptional()
+  @IsStrongPassword()
+  @MaxLength(200)
+  manualPassword?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  requirePasswordChange?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sendEmail?: boolean;
+}
+
+export class AssignCandidateExamsDto {
+  @IsArray()
+  @IsString({ each: true })
+  examinationIds!: string[];
+}
+
+export class UpdateStudentLoginConfigDto {
+  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE'])
+  primaryIdentifier!: string;
+
+  @IsArray()
+  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE'], { each: true })
+  allowedIdentifiers!: string[];
+
+  @IsIn(['AUTO_GENERATE', 'MANUAL'])
+  passwordMode!: 'AUTO_GENERATE' | 'MANUAL';
+
+  @IsBoolean()
+  requirePasswordChangeOnFirstLogin!: boolean;
+}
+
+export class GradeBandDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  label!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  @Type(() => Number)
+  minPercentage!: number;
+}
+
+export class UpdateResultDisplayConfigDto {
+  @IsBoolean()
+  showTotalMarks!: boolean;
+
+  @IsBoolean()
+  showMarksObtained!: boolean;
+
+  @IsBoolean()
+  showPercentage!: boolean;
+
+  @IsBoolean()
+  showGrade!: boolean;
+
+  @IsBoolean()
+  showRank!: boolean;
+
+  @IsBoolean()
+  showSubjectWiseMarks!: boolean;
+
+  @IsBoolean()
+  showPassFailStatus!: boolean;
+
+  @IsBoolean()
+  showDetailedAnswers!: boolean;
+
+  @IsBoolean()
+  showCorrectAnswers!: boolean;
+
+  @IsBoolean()
+  showResultImmediately!: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => GradeBandDto)
+  gradeBands?: GradeBandDto[];
 }
 
 export class AcceptInvitationDto {

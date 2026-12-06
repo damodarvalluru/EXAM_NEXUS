@@ -1,32 +1,39 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma, type Examination, type ExaminationVersion } from '@prisma/client';
 import {
   ERROR_CODES,
   ExamStatus,
+  isStrongPassword,
   type AttemptSummaryView,
   type CandidateCredentialsResult,
   type EligibilityView,
   type ExamSectionView,
   type ExamView,
   type Principal,
+  type QuestionBankItemView,
   type QuestionBankView,
+  type QuestionImportPreview,
+  type QuestionImportResult,
   type QuestionView,
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
 import { CryptoService } from '../../common/crypto/crypto.service';
+import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
 import {
   normaliseAnswer,
   snapshotHash,
   type ExaminationSnapshot,
   type SnapshotQuestion,
 } from './grading';
+import { parseQuestionImportFile } from './question-import';
+import { normalizeResultDisplayConfig, normalizeStudentLoginConfig } from './result-config';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import type {
   BulkQuestionsDto,
@@ -36,6 +43,8 @@ import type {
   CreateQuestionDto,
   EligibilityDto,
   ExaminationQueryDto,
+  QuestionImportDto,
+  QuestionImportPreviewDto,
   UpdateExamStatusDto,
   UpdateExaminationDto,
   UpdateQuestionDto,
@@ -66,6 +75,7 @@ export class ExaminationsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
+    @Optional() private readonly notifications?: NotificationDispatchService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -117,7 +127,7 @@ export class ExaminationsService {
     return { id: bank.id, name: bank.name, description: bank.description, category: bank.category, questionCount: 0, createdAt: bank.createdAt.toISOString() };
   }
 
-  async listQuestions(tenantId: string, bankId?: string): Promise<QuestionView[]> {
+  async listQuestions(tenantId: string, bankId?: string): Promise<QuestionBankItemView[]> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const questions = await tx.question.findMany({
         where: { ...(bankId ? { bankId } : {}), isActive: true },
@@ -125,8 +135,94 @@ export class ExaminationsService {
         take: 300,
         include: { options: { orderBy: { position: 'asc' } } },
       });
-      return questions.map((question) => this.toQuestionView(question));
+      return questions.map((question) => this.toQuestionBankItemView(question));
     });
+  }
+
+  async previewQuestionImport(dto: QuestionImportPreviewDto): Promise<QuestionImportPreview> {
+    const buffer = Buffer.from(dto.contentBase64, 'base64');
+    if (!buffer.byteLength || buffer.byteLength > 10 * 1024 * 1024) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Import file must be between 1 byte and 10 MB',
+      });
+    }
+    try {
+      const preview = await parseQuestionImportFile(dto.fileName, buffer);
+      if (!preview.totalParsed) {
+        throw new Error('No questions could be detected in the uploaded file');
+      }
+      return preview;
+    } catch (error) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: error instanceof Error ? error.message : 'Unable to parse question bank file',
+      });
+    }
+  }
+
+  async importQuestions(
+    tenantId: string,
+    bankId: string,
+    dto: QuestionImportDto,
+    principal: Principal | null,
+    request: RequestWithContext,
+  ): Promise<QuestionImportResult> {
+    const preview = await this.previewQuestionImport(dto);
+    const validQuestions = dto.questions?.length
+      ? dto.questions
+      : preview.questions
+          .filter((item) => item.valid)
+          .map((item) => ({
+            type: item.type,
+            prompt: item.prompt,
+            marks: item.marks,
+            negativeMarks: item.negativeMarks,
+            difficulty: item.difficulty as CreateQuestionDto['difficulty'],
+            explanation: item.explanation,
+            tags: item.tags,
+            options: item.options,
+          }));
+
+    if (!validQuestions.length) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: preview.errors[0]?.message ?? 'No valid questions found to import',
+        details: { errors: preview.errors },
+      });
+    }
+
+    const created = await this.createQuestions(
+      tenantId,
+      bankId,
+      { questions: validQuestions },
+      principal,
+      request,
+    );
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      tenantId,
+      action: 'question.bulk_import',
+      resourceType: 'question_bank',
+      resourceId: bankId,
+      newValues: {
+        format: preview.detectedFormat,
+        totalParsed: preview.totalParsed,
+        importedCount: created.length,
+        failedCount: preview.invalidCount,
+      },
+      request,
+    });
+
+    return {
+      bankId,
+      totalParsed: preview.totalParsed,
+      importedCount: created.length,
+      failedCount: preview.invalidCount,
+      errors: preview.errors,
+      questions: created as QuestionBankItemView[],
+    };
   }
 
   async createQuestions(
@@ -169,7 +265,7 @@ export class ExaminationsService {
           },
           include: { options: { orderBy: { position: 'asc' } } },
         });
-        rows.push(this.toQuestionView(question));
+        rows.push(this.toQuestionBankItemView(question));
       }
       return rows;
     });
@@ -241,7 +337,7 @@ export class ExaminationsService {
       newValues: dto as unknown as Record<string, unknown>,
       request,
     });
-    return this.toQuestionView(question);
+    return this.toQuestionBankItemView(question);
   }
 
   async deleteQuestion(tenantId: string, questionId: string, principal: Principal | null, request: RequestWithContext) {
@@ -337,6 +433,9 @@ export class ExaminationsService {
           negativeMarking: dto.negativeMarking ?? 0,
           randomiseQuestions: dto.randomiseQuestions ?? false,
           randomiseOptions: dto.randomiseOptions ?? false,
+          ...(dto.resultDisplayConfig
+            ? { resultDisplayConfig: normalizeResultDisplayConfig(dto.resultDisplayConfig) as unknown as Prisma.InputJsonValue }
+            : {}),
           createdBy: principal?.userId ?? null,
           status: 'DRAFT',
         },
@@ -403,6 +502,9 @@ export class ExaminationsService {
           totalMarks: dto.totalMarks,
           randomiseQuestions: dto.randomiseQuestions,
           randomiseOptions: dto.randomiseOptions,
+          ...(dto.resultDisplayConfig !== undefined
+            ? { resultDisplayConfig: normalizeResultDisplayConfig(dto.resultDisplayConfig) as unknown as Prisma.InputJsonValue }
+            : {}),
         },
       });
       if (dto.sections) await this.replaceSections(tx, tenantId, examId, dto.sections, exam.type);
@@ -454,6 +556,12 @@ export class ExaminationsService {
 
       // Freeze the complete question content (including correctness and marks)
       // into this version. Delivery and grading must never read live rows.
+      const sectionNameByQuestionId = new Map<string, string>();
+      for (const section of sections) {
+        for (const qId of section.questionIds) {
+          if (!sectionNameByQuestionId.has(qId)) sectionNameByQuestionId.set(qId, section.name);
+        }
+      }
       const byId = new Map(questions.map((question) => [question.id, question]));
       const frozenQuestions: SnapshotQuestion[] = uniqueIds.map((id) => {
         const question = byId.get(id)!;
@@ -473,6 +581,7 @@ export class ExaminationsService {
             message: 'A fill-in-the-blank question has no correct answer configured',
           });
         }
+        const tags = Array.isArray(question.tags) ? question.tags.filter((t): t is string => typeof t === 'string') : [];
         const core = {
           id: question.id,
           type: question.type,
@@ -485,6 +594,9 @@ export class ExaminationsService {
         return {
           ...core,
           sectionId: question.sectionId,
+          sectionName: sectionNameByQuestionId.get(question.id) ?? null,
+          subject: tags[0] ?? sectionNameByQuestionId.get(question.id) ?? null,
+          explanation: question.explanation ?? null,
           difficulty: String(question.difficulty),
           questionHash: snapshotHash(core),
         };
@@ -599,7 +711,16 @@ export class ExaminationsService {
         throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'One or more candidates do not belong to this organisation' });
       }
       const windowStartAt = exam.startsAt ?? new Date();
-      const windowEndAt = exam.endsAt ?? new Date(windowStartAt.getTime() + exam.durationMinutes * 60_000);
+      const windowEndAt = exam.endsAt ?? null;
+      if (dto.replace) {
+        await tx.candidateExamination.updateMany({
+          where: {
+            examinationId: examId,
+            ...(ids.length ? { candidateId: { notIn: ids } } : {}),
+          },
+          data: { eligible: false },
+        });
+      }
       for (const candidateId of ids) {
         await tx.candidateExamination.upsert({
           where: { candidateId_examinationId: { candidateId, examinationId: examId } },
@@ -672,19 +793,50 @@ export class ExaminationsService {
     request: RequestWithContext,
   ): Promise<CandidateCredentialsResult> {
     const email = dto.email.toLowerCase().trim();
+    const username = dto.username?.trim().toLowerCase() || null;
+
+    const org = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
+    );
+    const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
+    const shouldGenerate = dto.autoGeneratePassword ?? (!dto.password || loginCfg.passwordMode === 'AUTO_GENERATE');
+    const plainPassword = dto.password?.trim() || (shouldGenerate ? this.crypto.generateTemporaryPassword(12) : '');
+    if (!plainPassword || !isStrongPassword(plainPassword)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'A strong password is required (or enable automatic temporary password generation)',
+      });
+    }
+    const mustChangePassword = dto.mustChangePassword ?? loginCfg.requirePasswordChangeOnFirstLogin;
+    const passwordHash = await this.crypto.hashSecret(plainPassword);
+    let notificationRow: { id: string; tenantId: string | null; channel: string; templateKey: string | null; recipient: string; subject: string | null; body: string; status: string } | null = null;
+
     await this.prisma.withTenant(tenantId, async (tx) => {
       const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
       if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
       if (candidate.userId) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Candidate already has portal access' });
       }
-      const existing = await tx.user.findFirst({ where: { email } });
-      if (existing) throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Email is already in use' });
+      const existing = await this.prisma.withElevated((elevatedTx) =>
+        elevatedTx.user.findFirst({
+          where: {
+            OR: [{ email }, ...(username ? [{ username }] : [])],
+          },
+        }),
+      );
+      if (existing) throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Email or username is already in use' });
       const candidateRole = await tx.role.findFirst({ where: { tenantId, name: 'CANDIDATE' } });
       if (!candidateRole) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
-      const passwordHash = await this.crypto.hashSecret(dto.password);
       const user = await tx.user.create({
-        data: { tenantId, email, passwordHash, status: 'ACTIVE', emailVerifiedAt: new Date() },
+        data: {
+          tenantId,
+          email,
+          username: username ?? candidate.username ?? null,
+          passwordHash,
+          status: 'ACTIVE',
+          emailVerifiedAt: new Date(),
+          mustChangePassword,
+        },
       });
       await tx.userProfile.create({
         data: { tenantId, userId: user.id, firstName: candidate.firstName, lastName: candidate.lastName },
@@ -693,18 +845,130 @@ export class ExaminationsService {
         data: { tenantId, userId: user.id, isPrimary: true, status: 'ACTIVE', joinedAt: new Date() },
       });
       await tx.userRole.create({ data: { tenantId, userId: user.id, roleId: candidateRole.id } });
-      await tx.candidate.update({ where: { id: candidateId }, data: { userId: user.id } });
+      await tx.candidate.update({
+        where: { id: candidateId },
+        data: { userId: user.id, ...(username ? { username } : {}) },
+      });
+
+      if (dto.sendEmail !== false) {
+        notificationRow = await tx.notification.create({
+          data: {
+            tenantId,
+            userId: user.id,
+            candidateId,
+            channel: 'EMAIL',
+            templateKey: 'candidate.credentials.email',
+            recipient: email,
+            subject: `${org?.name ?? 'ExamNexus'} — Candidate Portal Credentials`,
+            body: `Hello ${candidate.firstName} ${candidate.lastName},\n\nYour candidate portal access for ${org?.name ?? 'ExamNexus'}${org?.slug ? ` (${org.slug})` : ''} has been enabled.\nEmail: ${email}\nAllowed identifiers: ${loginCfg.allowedIdentifiers.join(', ')}\nTemporary password: ${plainPassword}\n\nYou will be asked to change this temporary password on first login.`,
+          },
+        });
+      }
     });
+
+    let emailNotificationStatus = dto.sendEmail === false ? 'SKIPPED' : 'QUEUED';
+    if (notificationRow && this.notifications) {
+      const sent = await this.notifications.dispatch(notificationRow, request);
+      emailNotificationStatus = sent ? 'SENT' : 'FAILED';
+    }
+
     await this.audit.record({
       actorUserId: principal?.userId,
       tenantId,
       action: 'candidate.portal_access_created',
       resourceType: 'candidate',
       resourceId: candidateId,
-      newValues: { email },
+      newValues: { email, mustChangePassword, emailNotificationStatus },
       request,
     });
-    return { candidateId, email, enabled: true };
+    return {
+      candidateId,
+      email,
+      username: username ?? null,
+      enabled: true,
+      temporaryPassword: plainPassword,
+      mustChangePassword,
+      emailNotificationStatus,
+    };
+  }
+
+  async resetCandidateCredentials(
+    tenantId: string,
+    candidateId: string,
+    dto: CreateCandidateCredentialsDto,
+    principal: Principal | null,
+    request: RequestWithContext,
+  ): Promise<CandidateCredentialsResult> {
+    const org = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
+    );
+    const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
+    const shouldGenerate = dto.autoGeneratePassword ?? (!dto.password || loginCfg.passwordMode === 'AUTO_GENERATE');
+    const plainPassword = dto.password?.trim() || (shouldGenerate ? this.crypto.generateTemporaryPassword(12) : '');
+    if (!plainPassword || !isStrongPassword(plainPassword)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'A strong password is required (or enable automatic temporary password generation)',
+      });
+    }
+    const mustChangePassword = dto.mustChangePassword ?? true;
+    const passwordHash = await this.crypto.hashSecret(plainPassword);
+    let targetEmail = dto.email.toLowerCase().trim();
+    let notificationRow: { id: string; tenantId: string | null; channel: string; templateKey: string | null; recipient: string; subject: string | null; body: string; status: string } | null = null;
+
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
+      if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
+      if (!candidate.userId) {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate does not have portal access yet' });
+      }
+      targetEmail = dto.email?.trim() ? dto.email.toLowerCase().trim() : candidate.email;
+      await this.prisma.withElevated((elevatedTx) =>
+        elevatedTx.user.update({
+          where: { id: candidate.userId! },
+          data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword, failedLoginCount: 0, lockedUntil: null },
+        }),
+      );
+      if (dto.sendEmail !== false) {
+        notificationRow = await tx.notification.create({
+          data: {
+            tenantId,
+            userId: candidate.userId,
+            candidateId,
+            channel: 'EMAIL',
+            templateKey: 'candidate.credentials.reset.email',
+            recipient: targetEmail,
+            subject: `${org?.name ?? 'ExamNexus'} — Temporary Password Reset`,
+            body: `Hello ${candidate.firstName} ${candidate.lastName},\n\nA new temporary password has been issued for your ${org?.name ?? 'ExamNexus'} candidate portal account.\nEmail: ${targetEmail}\nTemporary password: ${plainPassword}\n\nPlease sign in and set a new permanent password.`,
+          },
+        });
+      }
+    });
+
+    let emailNotificationStatus = dto.sendEmail === false ? 'SKIPPED' : 'QUEUED';
+    if (notificationRow && this.notifications) {
+      const sent = await this.notifications.dispatch(notificationRow, request);
+      emailNotificationStatus = sent ? 'SENT' : 'FAILED';
+    }
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      tenantId,
+      action: 'candidate.portal_credentials_reset',
+      resourceType: 'candidate',
+      resourceId: candidateId,
+      newValues: { email: targetEmail, mustChangePassword, emailNotificationStatus },
+      request,
+    });
+
+    return {
+      candidateId,
+      email: targetEmail,
+      enabled: true,
+      temporaryPassword: plainPassword,
+      mustChangePassword,
+      emailNotificationStatus,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -924,6 +1188,41 @@ export class ExaminationsService {
         id: option.id,
         label: option.label,
         content: option.content,
+        position: option.position,
+      })),
+    };
+  }
+
+  private toQuestionBankItemView(question: {
+    id: string;
+    bankId?: string | null;
+    type: QuestionView['type'];
+    prompt: string;
+    explanation?: string | null;
+    tags?: Prisma.JsonValue | null;
+    marks: number;
+    negativeMarks: number;
+    difficulty: string;
+    sectionId: string | null;
+    options: Array<{ id: string; label: string; content: string; isCorrect: boolean; position: number }>;
+  }): QuestionBankItemView {
+    const tags = Array.isArray(question.tags) ? question.tags.filter((t): t is string => typeof t === 'string') : [];
+    return {
+      id: question.id,
+      bankId: question.bankId ?? null,
+      type: question.type,
+      prompt: question.prompt,
+      explanation: question.explanation ?? null,
+      tags,
+      marks: question.marks,
+      negativeMarks: question.negativeMarks,
+      difficulty: question.difficulty,
+      sectionId: question.sectionId,
+      options: question.options.map((option) => ({
+        id: option.id,
+        label: option.label,
+        content: option.content,
+        isCorrect: option.isCorrect,
         position: option.position,
       })),
     };

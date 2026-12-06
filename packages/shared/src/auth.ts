@@ -11,6 +11,7 @@ export interface UserView {
   tenantRoles: string[];
   permissions: string[];
   mfaEnabled: boolean;
+  mustChangePassword?: boolean;
   profile: { firstName: string | null; lastName: string | null } | null;
 }
 
