@@ -57,6 +57,24 @@ describe('tenant scoping extension', () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 
+  it('scopes Organisation unique reads by id and enforces tenant ownership on ResultLink', async () => {
+    const query = jest.fn(async (args: any) => args);
+    const orgCount = jest.fn(async () => 1);
+    const linkCount = jest.fn(async () => 1);
+    const tx = {
+      organisation: { count: orgCount },
+      resultLink: { count: linkCount },
+    };
+
+    await runInTenantScope({ tenantId: 'tenant-1', elevated: false, tx }, async () => {
+      await allOperations({ model: 'Organisation', operation: 'findUnique', args: { where: { id: 'tenant-1' } }, query });
+      await allOperations({ model: 'ResultLink', operation: 'findUnique', args: { where: { id: 'link-1' } }, query });
+    });
+
+    expect(orgCount).toHaveBeenCalledWith({ where: { id: 'tenant-1' } });
+    expect(linkCount).toHaveBeenCalledWith({ where: { id: 'link-1', tenantId: 'tenant-1' } });
+  });
+
   it('fails closed outside a tenant context and for platform-only models', async () => {
     const query = jest.fn(async (args: any) => args);
 

@@ -22,6 +22,25 @@ export interface GradeBand {
   minPercentage: number;
 }
 
+export type ResultAccessIdentifierType =
+  | 'ROLL_NUMBER'
+  | 'STUDENT_ID'
+  | 'REGISTRATION_NUMBER'
+  | 'CANDIDATE_CODE'
+  | 'EMAIL'
+  | 'USERNAME'
+  | 'OTHER';
+
+export const RESULT_IDENTIFIER_LABELS: Record<ResultAccessIdentifierType, string> = {
+  ROLL_NUMBER: 'Roll Number',
+  STUDENT_ID: 'Student ID',
+  REGISTRATION_NUMBER: 'Registration Number',
+  CANDIDATE_CODE: 'Candidate Code',
+  EMAIL: 'Email Address',
+  USERNAME: 'Username',
+  OTHER: 'Unique Identifier',
+};
+
 export interface ResultDisplayConfig {
   showTotalMarks: boolean;
   showMarksObtained: boolean;
@@ -33,6 +52,8 @@ export interface ResultDisplayConfig {
   showDetailedAnswers: boolean;
   showCorrectAnswers: boolean;
   showResultImmediately: boolean;
+  resultIdentifierType: ResultAccessIdentifierType;
+  resultIdentifierLabel: string | null;
   gradeBands: GradeBand[];
 }
 
@@ -54,6 +75,8 @@ export const DEFAULT_RESULT_DISPLAY_CONFIG: ResultDisplayConfig = {
   showDetailedAnswers: true,
   showCorrectAnswers: false,
   showResultImmediately: true,
+  resultIdentifierType: 'ROLL_NUMBER',
+  resultIdentifierLabel: null,
   gradeBands: [
     { label: 'A+', minPercentage: 90 },
     { label: 'A', minPercentage: 80 },
@@ -169,6 +192,7 @@ export interface OrganisationDashboard {
     questions?: number;
     publishedResults?: number;
     pendingEvaluations?: number;
+    activeResultLinks?: number;
   };
   recentExaminations: Array<{
     id: string;
@@ -199,6 +223,7 @@ export interface CandidateView {
   rollNumber?: string | null;
   registrationNumber?: string | null;
   username?: string | null;
+  customIdentifier?: string | null;
   firstName: string;
   lastName: string;
   email: string;

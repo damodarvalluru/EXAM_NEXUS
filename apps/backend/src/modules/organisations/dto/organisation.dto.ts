@@ -292,6 +292,11 @@ export class CreateCandidateDto {
   @MaxLength(120)
   username?: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  customIdentifier?: string;
+
   @IsString()
   @MaxLength(120)
   firstName!: string;
@@ -444,6 +449,15 @@ export class UpdateResultDisplayConfigDto {
 
   @IsBoolean()
   showResultImmediately!: boolean;
+
+  @IsOptional()
+  @IsIn(['ROLL_NUMBER', 'STUDENT_ID', 'REGISTRATION_NUMBER', 'CANDIDATE_CODE', 'EMAIL', 'USERNAME', 'OTHER'])
+  resultIdentifierType?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  resultIdentifierLabel?: string | null;
 
   @IsOptional()
   @IsArray()

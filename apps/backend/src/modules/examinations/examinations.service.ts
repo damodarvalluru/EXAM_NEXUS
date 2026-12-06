@@ -34,6 +34,7 @@ import {
 } from './grading';
 import { parseQuestionImportFile } from './question-import';
 import { normalizeResultDisplayConfig, normalizeStudentLoginConfig } from './result-config';
+import { ResultLinksService } from './result-links.service';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import type {
   BulkQuestionsDto,
@@ -76,6 +77,7 @@ export class ExaminationsService {
     private readonly audit: AuditService,
     private readonly crypto: CryptoService,
     @Optional() private readonly notifications?: NotificationDispatchService,
+    @Optional() private readonly resultLinks?: ResultLinksService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -630,6 +632,7 @@ export class ExaminationsService {
       if (existing) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'This examination version already exists' });
       }
+      const publishedAt = new Date();
       await tx.examinationVersion.create({
         data: {
           tenantId,
@@ -638,13 +641,20 @@ export class ExaminationsService {
           snapshot: snapshot as unknown as Prisma.InputJsonValue,
           immutableHash: hash,
           contentHash,
-          publishedAt: new Date(),
+          publishedAt,
         },
       });
       await tx.examination.update({
         where: { id: examId },
-        data: { status: exam.type === 'IMMEDIATE' ? 'LIVE' : 'SCHEDULED', publishedAt: new Date() },
+        data: { status: exam.type === 'IMMEDIATE' ? 'LIVE' : 'SCHEDULED', publishedAt },
       });
+      await this.resultLinks?.ensureActiveLinkForExamTx(
+        tx,
+        tenantId,
+        examId,
+        principal?.userId,
+        publishedAt,
+      );
     });
     await this.audit.record({
       actorUserId: principal?.userId,
@@ -1140,6 +1150,28 @@ export class ExaminationsService {
 
   private async toExamView(tx: Prisma.TransactionClient, exam: Examination): Promise<ExamView> {
     const sections = await this.readSections(tx, exam.tenantId, exam.id);
+    const linkDelegate = (tx as unknown as {
+      resultLink?: {
+        findFirst?: (args: unknown) => Promise<Parameters<ResultLinksService['toView']>[0] | null>;
+      };
+    }).resultLink;
+    let activeResultLink: ExamView['activeResultLink'] = null;
+    if (linkDelegate?.findFirst && this.resultLinks) {
+      const link = await linkDelegate.findFirst({
+        where: {
+          tenantId: exam.tenantId,
+          examinationId: exam.id,
+          status: 'ACTIVE',
+          closedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        include: { examination: { select: { title: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (link) {
+        activeResultLink = this.resultLinks.toView(link);
+      }
+    }
     return {
       id: exam.id,
       title: exam.title,
@@ -1162,6 +1194,7 @@ export class ExaminationsService {
       publishedAt: exam.publishedAt?.toISOString() ?? null,
       questionCount: sections.reduce((sum, section) => sum + section.questionIds.length, 0),
       sections,
+      activeResultLink,
       createdAt: exam.createdAt.toISOString(),
     };
   }

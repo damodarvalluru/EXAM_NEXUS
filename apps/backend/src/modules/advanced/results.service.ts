@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import { Prisma, type Result, type ResultStatus } from '@prisma/client';
 import {
   ERROR_CODES,
@@ -19,6 +20,7 @@ import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
 import { ExaminationsService } from '../examinations/examinations.service';
 import { isAutomaticallyGradable } from '../examinations/grading';
+import { computeGrade, normalizeResultDisplayConfig } from '../examinations/result-config';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { isAcceptedEvaluation, latestEvaluationByQuestion } from './current-evaluation';
 import type {
@@ -27,6 +29,7 @@ import type {
   RejectResultDto,
   ResultQueryDto,
   SchedulePublicationDto as SchedulePublicationInputDto,
+  UpdateResultRecordDto,
   WithholdResultDto,
 } from './dto';
 
@@ -37,9 +40,20 @@ export interface ResultReviewView {
   examinationTitle: string;
   candidateId: string;
   candidateName: string;
+  candidateCode: string;
+  studentId: string | null;
+  rollNumber: string | null;
+  registrationNumber: string | null;
+  username: string | null;
+  customIdentifier: string | null;
+  candidateEmail: string;
+  departmentName: string | null;
   score: number;
   maxScore: number;
+  passingMarks: number | null;
   percentage: number;
+  grade: string | null;
+  rank: number | null;
   passed: boolean;
   status: ResultStatus;
   version: number;
@@ -50,11 +64,23 @@ export interface ResultReviewView {
   certificateRevoked: boolean;
   scheduledPublishAt: string | null;
   createdAt: string;
+  updatedAt: string;
 }
 
 type ResultWithRelations = Result & {
-  examination: { title: string; totalMarks: number };
-  candidate: { firstName: string; lastName: string; candidateCode: string; departmentId: string | null };
+  examination: { title: string; totalMarks: number; passingMarks: number | null; resultDisplayConfig?: Prisma.JsonValue | null };
+  candidate: {
+    firstName: string;
+    lastName: string;
+    candidateCode: string;
+    studentId: string | null;
+    rollNumber: string | null;
+    registrationNumber: string | null;
+    username: string | null;
+    customIdentifier?: string | null;
+    email: string;
+    departmentId: string | null;
+  };
   certificate: { id: string; verificationCode: string; revokedAt: Date | null } | null;
 };
 
@@ -76,18 +102,239 @@ export class ResultsService {
 
   async list(tenantId: string, query: ResultQueryDto): Promise<ResultReviewView[]> {
     return this.prisma.withTenant(tenantId, async (tx) => {
-      const rows = await tx.result.findMany({
-        where: {
-          ...(query.examinationId ? { examinationId: query.examinationId } : {}),
-          ...(query.status ? { status: query.status } : {}),
-          ...(query.departmentId ? { candidate: { departmentId: query.departmentId } } : {}),
+      const [rows, departments] = await Promise.all([
+        tx.result.findMany({
+          where: {
+            ...(query.examinationId ? { examinationId: query.examinationId } : {}),
+            ...(query.status ? { status: query.status } : {}),
+            ...(query.outcome === 'PASSED' ? { passed: true } : {}),
+            ...(query.outcome === 'FAILED' ? { passed: false } : {}),
+            ...(query.departmentId ? { candidate: { departmentId: query.departmentId } } : {}),
+          },
+          include: { examination: true, candidate: true, certificate: true },
+          orderBy: { createdAt: 'desc' },
+          take: 1000,
+        }),
+        tx.department.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+      ]);
+      const deptMap = new Map(departments.map((d) => [d.id, d.name]));
+      const views = rows.map((row) => this.toView(row as ResultWithRelations, deptMap));
+      const term = query.search?.trim().toLowerCase();
+      if (!term) return views;
+      return views.filter((item) =>
+        [
+          item.candidateName,
+          item.candidateCode,
+          item.rollNumber ?? '',
+          item.studentId ?? '',
+          item.registrationNumber ?? '',
+          item.username ?? '',
+          item.customIdentifier ?? '',
+          item.candidateEmail,
+          item.examinationTitle,
+          item.departmentName ?? '',
+        ].some((field) => field.toLowerCase().includes(term)),
+      );
+    });
+  }
+
+  async updateResult(
+    tenantId: string,
+    resultId: string,
+    dto: UpdateResultRecordDto,
+    principal: Principal,
+    request: RequestWithContext,
+  ): Promise<ResultReviewView> {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const row = await this.load(tx, resultId);
+      const org = await tx.organisation.findUnique({
+        where: { id: tenantId },
+        select: { resultDisplayConfig: true },
+      });
+      const displayConfig = normalizeResultDisplayConfig(
+        org?.resultDisplayConfig,
+        row.examination.resultDisplayConfig,
+      );
+
+      const nextScore = dto.score !== undefined ? Math.round(dto.score * 100) / 100 : row.score;
+      if (nextScore < 0 || nextScore > row.maxScore) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `Score must be between 0 and ${row.maxScore}`,
+        });
+      }
+      const nextPercentage =
+        row.maxScore > 0 ? Math.round((nextScore / row.maxScore) * 10_000) / 100 : 0;
+      const passingThreshold = row.examination.passingMarks;
+      const nextPassed =
+        dto.passed !== undefined
+          ? dto.passed
+          : passingThreshold !== null && passingThreshold !== undefined
+            ? nextScore >= passingThreshold
+            : nextPercentage >= 40;
+      const nextGrade =
+        dto.grade?.trim() || computeGrade(nextPercentage, displayConfig.gradeBands);
+
+      const updated = await tx.result.update({
+        where: { id: row.id },
+        data: {
+          score: nextScore,
+          percentage: nextPercentage,
+          passed: nextPassed,
+          grade: nextGrade,
+          metadata: this.mergeMetadata(row.metadata, {
+            ...(dto.note ? { manualEditNote: dto.note.trim() } : {}),
+            editedBy: principal.userId,
+            editedAt: new Date().toISOString(),
+          }),
         },
         include: { examination: true, candidate: true, certificate: true },
-        orderBy: { createdAt: 'desc' },
-        take: 500,
       });
-      return rows.map((row) => this.toView(row as ResultWithRelations));
+
+      await this.audit.record({
+        actorUserId: principal.userId,
+        tenantId,
+        action: 'result.updated',
+        resourceType: 'result',
+        resourceId: row.id,
+        previousValues: {
+          score: row.score,
+          percentage: row.percentage,
+          passed: row.passed,
+          grade: row.grade,
+        },
+        newValues: {
+          score: nextScore,
+          percentage: nextPercentage,
+          passed: nextPassed,
+          grade: nextGrade,
+          note: dto.note ?? null,
+        },
+        request,
+      });
+
+      return this.toView(updated as ResultWithRelations);
     });
+  }
+
+  async exportExcel(
+    tenantId: string,
+    query: ResultQueryDto,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const [items, org] = await Promise.all([
+      this.list(tenantId, query),
+      this.prisma.withTenant(tenantId, (tx) =>
+        tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
+      ),
+    ]);
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'ExamNexus';
+    workbook.created = new Date();
+
+    const sheet = workbook.addWorksheet('Examination Results', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+
+    sheet.columns = [
+      { header: 'Candidate Code', key: 'candidateCode', width: 16 },
+      { header: 'Student Name', key: 'candidateName', width: 24 },
+      { header: 'Roll Number', key: 'rollNumber', width: 16 },
+      { header: 'Student ID', key: 'studentId', width: 16 },
+      { header: 'Registration No.', key: 'registrationNumber', width: 18 },
+      { header: 'Username', key: 'username', width: 18 },
+      { header: 'Other Identifier', key: 'customIdentifier', width: 18 },
+      { header: 'Email', key: 'candidateEmail', width: 28 },
+      { header: 'Department', key: 'departmentName', width: 20 },
+      { header: 'Examination', key: 'examinationTitle', width: 28 },
+      { header: 'Marks Obtained', key: 'score', width: 15 },
+      { header: 'Total Marks', key: 'maxScore', width: 14 },
+      { header: 'Passing Marks', key: 'passingMarks', width: 14 },
+      { header: 'Percentage (%)', key: 'percentage', width: 15 },
+      { header: 'Grade', key: 'grade', width: 10 },
+      { header: 'Rank', key: 'rank', width: 10 },
+      { header: 'Pass / Fail', key: 'outcome', width: 12 },
+      { header: 'Result Status', key: 'status', width: 15 },
+      { header: 'Published At', key: 'publishedAt', width: 22 },
+      { header: 'Updated At', key: 'updatedAt', width: 22 },
+    ];
+
+    const headerRow = sheet.getRow(1);
+    headerRow.height = 24;
+    headerRow.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E40AF' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    });
+
+    sheet.autoFilter = {
+      from: 'A1',
+      to: 'T1',
+    };
+
+    for (const item of items) {
+      const row = sheet.addRow({
+        candidateCode: item.candidateCode,
+        candidateName: item.candidateName,
+        rollNumber: item.rollNumber ?? '',
+        studentId: item.studentId ?? '',
+        registrationNumber: item.registrationNumber ?? '',
+        username: item.username ?? '',
+        customIdentifier: item.customIdentifier ?? '',
+        candidateEmail: item.candidateEmail,
+        departmentName: item.departmentName ?? '',
+        examinationTitle: item.examinationTitle,
+        score: item.score,
+        maxScore: item.maxScore,
+        passingMarks: item.passingMarks ?? '',
+        percentage: item.percentage,
+        grade: item.grade ?? '',
+        rank: item.rank ?? '',
+        outcome: item.passed ? 'PASS' : 'FAIL',
+        status: item.status,
+        publishedAt: item.publishedAt ? new Date(item.publishedAt).toISOString() : '',
+        updatedAt: new Date(item.updatedAt).toISOString(),
+      });
+      row.getCell('score').numFmt = '0.##';
+      row.getCell('maxScore').numFmt = '0.##';
+      row.getCell('percentage').numFmt = '0.00';
+    }
+
+    const summary = workbook.addWorksheet('Summary');
+    summary.columns = [
+      { header: 'Metric', key: 'metric', width: 28 },
+      { header: 'Value', key: 'value', width: 32 },
+    ];
+    summary.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    summary.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E40AF' } };
+    const passedCount = items.filter((i) => i.passed).length;
+    const publishedCount = items.filter((i) => i.status === 'PUBLISHED').length;
+    const avgScore = items.length ? Math.round((items.reduce((s, i) => s + i.score, 0) / items.length) * 100) / 100 : 0;
+    const avgPct = items.length ? Math.round((items.reduce((s, i) => s + i.percentage, 0) / items.length) * 100) / 100 : 0;
+    const highest = items.length ? Math.max(...items.map((i) => i.score)) : 0;
+    const lowest = items.length ? Math.min(...items.map((i) => i.score)) : 0;
+
+    summary.addRows([
+      { metric: 'Organisation', value: org?.name ?? tenantId },
+      { metric: 'Exported At (UTC)', value: new Date().toISOString() },
+      { metric: 'Total Results Exported', value: items.length },
+      { metric: 'Published Results', value: publishedCount },
+      { metric: 'Passed', value: passedCount },
+      { metric: 'Failed', value: items.length - passedCount },
+      { metric: 'Pass Rate (%)', value: items.length ? Math.round((passedCount / items.length) * 10_000) / 100 : 0 },
+      { metric: 'Average Score', value: avgScore },
+      { metric: 'Average Percentage (%)', value: avgPct },
+      { metric: 'Highest Score', value: highest },
+      { metric: 'Lowest Score', value: lowest },
+    ]);
+
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    const prefix = (org?.slug || 'examnexus').replace(/[^a-z0-9-_]+/gi, '-');
+    const examSuffix = query.examinationId ? `-${query.examinationId.slice(0, 8)}` : '';
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      fileName: `${prefix}-results${examSuffix}.xlsx`,
+    };
   }
 
   async detail(tenantId: string, resultId: string): Promise<ResultReviewView> {
@@ -598,7 +845,7 @@ export class ResultsService {
     return { ...base, ...patch } as Prisma.InputJsonValue;
   }
 
-  private toView(row: ResultWithRelations): ResultReviewView {
+  private toView(row: ResultWithRelations, departmentNames?: Map<string, string>): ResultReviewView {
     return {
       id: row.id,
       attemptId: row.attemptId,
@@ -606,9 +853,20 @@ export class ResultsService {
       examinationTitle: row.examination.title,
       candidateId: row.candidateId,
       candidateName: `${row.candidate.firstName} ${row.candidate.lastName}`.trim() || row.candidate.candidateCode,
+      candidateCode: row.candidate.candidateCode,
+      studentId: row.candidate.studentId ?? null,
+      rollNumber: row.candidate.rollNumber ?? null,
+      registrationNumber: row.candidate.registrationNumber ?? null,
+      username: row.candidate.username ?? null,
+      customIdentifier: row.candidate.customIdentifier ?? null,
+      candidateEmail: row.candidate.email,
+      departmentName: row.candidate.departmentId ? (departmentNames?.get(row.candidate.departmentId) ?? null) : null,
       score: row.score,
       maxScore: row.maxScore,
+      passingMarks: row.examination.passingMarks ?? null,
       percentage: row.percentage,
+      grade: row.grade ?? null,
+      rank: row.rank ?? null,
       passed: row.passed,
       status: row.status,
       version: row.version,
@@ -619,6 +877,7 @@ export class ResultsService {
       certificateRevoked: Boolean(row.certificate?.revokedAt),
       scheduledPublishAt: this.scheduledAt(row.metadata),
       createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
     };
   }
 }

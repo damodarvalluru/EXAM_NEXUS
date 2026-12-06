@@ -4,7 +4,9 @@ import { Link } from 'react-router-dom';
 import {
   DEFAULT_RESULT_DISPLAY_CONFIG,
   PERMISSIONS,
+  RESULT_IDENTIFIER_LABELS,
   type GradeBand,
+  type ResultAccessIdentifierType,
   type ResultDisplayConfig,
 } from '@examnexus/shared';
 import { apiGet, apiPatch } from '../../lib/api-client';
@@ -15,7 +17,12 @@ import { Card } from '../../components/ui/Card';
 import { ErrorBanner, LoadingRows, PageHeader } from '../../components/ui/DataState';
 import { Notice } from './common';
 
-const TOGGLES: Array<{ key: keyof Omit<ResultDisplayConfig, 'gradeBands'>; label: string; description: string }> = [
+type ResultVisibilityKey = Exclude<
+  keyof ResultDisplayConfig,
+  'gradeBands' | 'resultIdentifierType' | 'resultIdentifierLabel'
+>;
+
+const TOGGLES: Array<{ key: ResultVisibilityKey; label: string; description: string }> = [
   { key: 'showResultImmediately', label: 'Publish objective results immediately', description: 'Automatically publish results upon submission for fully objective exams.' },
   { key: 'showTotalMarks', label: 'Show total marks', description: 'Display the maximum possible marks of the examination.' },
   { key: 'showMarksObtained', label: 'Show marks obtained', description: 'Display the numeric score achieved by the student.' },
@@ -77,14 +84,64 @@ export function ResultSettingsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Result display settings"
-        subtitle="Control exactly which result parameters students are authorised to view."
-        action={<Link to="/org/results/approval" className="text-sm text-brand no-underline">Result approval ↗</Link>}
+        subtitle="Control result access identification and exactly which result parameters students are authorised to view."
+        action={
+          <div className="flex flex-wrap gap-3 text-sm">
+            <Link to="/org/results" className="text-brand no-underline">Results & Links ↗</Link>
+            <Link to="/org/results/approval" className="text-brand no-underline">Result approval ↗</Link>
+          </div>
+        }
       />
       <Notice message={notice} />
       <Notice message={error} tone="danger" />
 
       {settings.isLoading ? <LoadingRows count={6} /> : (
         <>
+          <Card
+            title="Student result access identification"
+            subtitle="Choose which student identification field students must enter on generated 27-day result links."
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs text-muted">Required student identifier
+                <select
+                  className="input w-full"
+                  disabled={!canManage}
+                  value={form.resultIdentifierType}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      resultIdentifierType: event.target.value as ResultAccessIdentifierType,
+                    })
+                  }
+                >
+                  {(Object.entries(RESULT_IDENTIFIER_LABELS) as Array<[ResultAccessIdentifierType, string]>).map(
+                    ([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label className="space-y-1 text-xs text-muted">Custom prompt label (optional)
+                <input
+                  className="input w-full"
+                  disabled={!canManage}
+                  placeholder={
+                    form.resultIdentifierType === 'OTHER'
+                      ? 'e.g. Hall Ticket Number'
+                      : `Defaults to ${RESULT_IDENTIFIER_LABELS[form.resultIdentifierType]}`
+                  }
+                  value={form.resultIdentifierLabel ?? ''}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      resultIdentifierLabel: event.target.value || null,
+                    })
+                  }
+                />
+              </label>
+            </div>
+          </Card>
+
           <Card title="Student result visibility" subtitle="Only enabled fields are returned by the API and rendered on student result screens.">
             <div className="grid gap-3 md:grid-cols-2">
               {TOGGLES.map((item) => (

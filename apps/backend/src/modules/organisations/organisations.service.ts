@@ -839,6 +839,7 @@ export class OrganisationsService {
         questions,
         publishedResults,
         pendingEvaluations,
+        activeResultLinks,
         recentExaminations,
         roles,
       ] = await Promise.all([
@@ -858,6 +859,11 @@ export class OrganisationsService {
         tx.question.count({ where: { tenantId, isActive: true } }),
         tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }),
         tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }),
+        (tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }).resultLink?.count
+          ? (tx as unknown as { resultLink: { count: (args: unknown) => Promise<number> } }).resultLink.count({
+              where: { tenantId, status: 'ACTIVE', closedAt: null, expiresAt: { gt: new Date() } },
+            })
+          : Promise.resolve(0),
         tx.examination.findMany({
           where: { tenantId },
           orderBy: { createdAt: 'desc' },
@@ -889,6 +895,7 @@ export class OrganisationsService {
           questions,
           publishedResults,
           pendingEvaluations,
+          activeResultLinks,
         },
         recentExaminations: recentExaminations.map((exam) => ({
           id: exam.id,
@@ -1334,6 +1341,7 @@ export class OrganisationsService {
                 { rollNumber: { contains: query.search } },
                 { registrationNumber: { contains: query.search } },
                 { username: { contains: query.search } },
+                { customIdentifier: { contains: query.search } },
                 { email: { contains: query.search } },
                 { firstName: { contains: query.search } },
                 { lastName: { contains: query.search } },
@@ -1374,6 +1382,7 @@ export class OrganisationsService {
             rollNumber: row.rollNumber ?? null,
             registrationNumber: row.registrationNumber ?? null,
             username: row.username ?? null,
+            customIdentifier: (row as { customIdentifier?: string | null }).customIdentifier ?? null,
             firstName: row.firstName,
             lastName: row.lastName,
             email: row.email,
@@ -1408,6 +1417,7 @@ export class OrganisationsService {
           rollNumber: dto.rollNumber?.trim() || null,
           registrationNumber: dto.registrationNumber?.trim() || null,
           username,
+          customIdentifier: dto.customIdentifier?.trim() || null,
           firstName: dto.firstName.trim(),
           lastName: dto.lastName.trim(),
           email,
@@ -1603,6 +1613,7 @@ export class OrganisationsService {
               rollNumber: record.rollNumber,
               registrationNumber: record.registrationNumber,
               username: record.username,
+              customIdentifier: record.customIdentifier,
               departmentId: findDeptId(record.department),
               branchId: findBranchId(record.branch),
             },
@@ -1651,6 +1662,7 @@ export class OrganisationsService {
               rollNumber: record.rollNumber,
               registrationNumber: record.registrationNumber,
               username: record.username,
+              customIdentifier: record.customIdentifier,
               firstName: record.firstName,
               lastName: record.lastName,
               email: record.email,

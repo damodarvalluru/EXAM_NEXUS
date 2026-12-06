@@ -9,6 +9,7 @@ export interface ParsedCandidateRow {
   rollNumber: string | null;
   registrationNumber: string | null;
   username: string | null;
+  customIdentifier: string | null;
   firstName: string;
   lastName: string;
   email: string;
@@ -31,6 +32,7 @@ const HEADER_ALIASES: Record<string, string[]> = {
   rollNumber: ['rollnumber', 'roll_number', 'rollno', 'roll_no', 'roll'],
   registrationNumber: ['registrationnumber', 'registration_number', 'regno', 'reg_no', 'regnumber', 'reg_number'],
   username: ['username', 'user_name', 'loginid', 'login_id', 'userid'],
+  customIdentifier: ['customidentifier', 'custom_identifier', 'hallticket', 'hall_ticket', 'uniqueid', 'unique_id', 'seatno', 'seat_no'],
   firstName: ['firstname', 'first_name', 'fname', 'givenname', 'given_name'],
   lastName: ['lastname', 'last_name', 'lname', 'surname', 'familyname', 'family_name'],
   fullName: ['fullname', 'full_name', 'name', 'candidatename', 'candidate_name', 'studentname', 'student_name'],
@@ -161,6 +163,7 @@ export function normalizeCandidateImportRows(
     const rollNumber = get('rollNumber') || null;
     const registrationNumber = get('registrationNumber') || null;
     const username = get('username') ? get('username').toLowerCase() : null;
+    const customIdentifier = get('customIdentifier') || null;
     const explicitCode = get('candidateCode');
     const candidateCode = explicitCode || studentId || rollNumber || registrationNumber || '';
 
@@ -222,6 +225,7 @@ export function normalizeCandidateImportRows(
       rollNumber,
       registrationNumber,
       username,
+      customIdentifier,
       firstName: firstName.slice(0, 120),
       lastName: lastName.slice(0, 120),
       email,

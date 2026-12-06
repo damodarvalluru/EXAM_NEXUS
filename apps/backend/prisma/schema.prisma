@@ -274,6 +274,7 @@ model Organisation {
   fileObjects         FileObject[]
   deviceRegistrations DeviceRegistration[]
   supportTickets      SupportTicket[]
+  resultLinks         ResultLink[]
 
   @@index([status, createdAt])
   @@map("organisations")
@@ -611,6 +612,7 @@ model Examination {
   attempts       ExaminationAttempt[]
   results        Result[]
   securityPolicy ExaminationSecurityPolicy?
+  resultLinks    ResultLink[]
 
   @@index([tenantId, status, startsAt])
   @@index([tenantId, createdAt])
@@ -787,6 +789,7 @@ model Candidate {
   rollNumber         String?      @db.VarChar(80)
   registrationNumber String?      @db.VarChar(80)
   username           String?      @db.VarChar(120)
+  customIdentifier   String?      @db.VarChar(120)
   firstName          String       @db.VarChar(120)
   lastName      String       @db.VarChar(120)
   email         String       @db.VarChar(320)
@@ -812,6 +815,7 @@ model Candidate {
   @@index([tenantId, rollNumber])
   @@index([tenantId, registrationNumber])
   @@index([tenantId, username])
+  @@index([tenantId, customIdentifier])
   @@map("candidates")
 }
 
@@ -960,6 +964,37 @@ model Result {
   @@unique([attemptId, version])
   @@index([tenantId, examinationId, status])
   @@map("results")
+}
+
+enum ResultLinkStatus {
+  ACTIVE
+  CLOSED
+  EXPIRED
+}
+
+model ResultLink {
+  id              String           @id @default(uuid()) @db.VarChar(36)
+  tenantId        String           @db.VarChar(36)
+  organisation    Organisation     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  examinationId   String           @db.VarChar(36)
+  examination     Examination      @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  token           String           @unique @db.VarChar(64)
+  identifierType  String           @default("ROLL_NUMBER") @db.VarChar(40)
+  identifierLabel String?          @db.VarChar(120)
+  status          ResultLinkStatus @default(ACTIVE)
+  activatedAt     DateTime         @default(now())
+  expiresAt       DateTime
+  closedAt        DateTime?
+  closedBy        String?          @db.VarChar(36)
+  createdBy       String?          @db.VarChar(36)
+  accessCount     Int              @default(0)
+  lastAccessedAt  DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([tenantId, examinationId])
+  @@index([tenantId, status, expiresAt])
+  @@map("result_links")
 }
 
 model Certificate {

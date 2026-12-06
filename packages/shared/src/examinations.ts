@@ -1,4 +1,5 @@
 import type { AttemptStatus, ExamStatus, ExamType, QuestionType } from './enums';
+import type { ResultAccessIdentifierType } from './organisations';
 
 /** Views returned by the Phase 4 examination APIs. No correct answers are ever exposed to candidates. */
 export interface QuestionOptionView {
@@ -48,6 +49,53 @@ export interface ExamSectionView {
   questionIds: string[];
 }
 
+export type ResultLinkStatus = 'ACTIVE' | 'CLOSED' | 'EXPIRED';
+
+export interface ResultLinkView {
+  id: string;
+  tenantId: string;
+  examinationId: string;
+  examinationTitle?: string;
+  token: string;
+  accessPath: string;
+  identifierType: ResultAccessIdentifierType;
+  identifierLabel: string;
+  status: ResultLinkStatus;
+  activatedAt: string;
+  expiresAt: string;
+  closedAt: string | null;
+  accessCount: number;
+  lastAccessedAt: string | null;
+  remainingDays: number;
+  createdAt: string;
+}
+
+export interface PublicResultLinkInfo {
+  examinationId: string;
+  examinationTitle: string;
+  organisationName: string;
+  organisationSlug: string;
+  identifierType: ResultAccessIdentifierType;
+  identifierLabel: string;
+  activatedAt: string;
+  expiresAt: string;
+  remainingDays: number;
+}
+
+export interface PublicCandidateResultResponse {
+  link: PublicResultLinkInfo;
+  candidate: {
+    candidateCode: string;
+    name: string;
+    rollNumber?: string | null;
+    studentId?: string | null;
+    registrationNumber?: string | null;
+    matchedIdentifierLabel: string;
+    matchedIdentifierValue: string;
+  };
+  result: CandidateResultView;
+}
+
 export interface ExamView {
   id: string;
   title: string;
@@ -70,6 +118,7 @@ export interface ExamView {
   publishedAt: string | null;
   questionCount: number;
   sections: ExamSectionView[];
+  activeResultLink?: ResultLinkView | null;
   createdAt: string;
 }
 

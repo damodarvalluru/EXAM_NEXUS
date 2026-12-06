@@ -240,6 +240,48 @@ export async function apiDownload(path: string): Promise<Blob> {
   return response.blob();
 }
 
+export async function apiDownloadFile(
+  path: string,
+  options: { method?: 'GET' | 'POST'; body?: unknown; skipAuth?: boolean; defaultFileName?: string } = {},
+): Promise<{ blob: Blob; fileName: string }> {
+  const headers: Record<string, string> = {};
+  if (!options.skipAuth && accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: options.method ?? 'GET',
+    credentials: 'include',
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  if (!response.ok) {
+    const body = await readBody<unknown>(response).catch(() => null);
+    throw failureFrom(
+      response,
+      (body ?? { success: false, error: { code: 'DOWNLOAD_FAILED', message: 'Download failed' } }) as ApiResponse<unknown>,
+    );
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return {
+    blob: await response.blob(),
+    fileName: match?.[1] ?? options.defaultFileName ?? 'download.xlsx',
+  };
+}
+
+export function saveBlobAsFile(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Login-like calls must not trigger a refresh loop; they own the token result. */
+export const publicGet = <T>(path: string, options: RequestOptions = {}): Promise<T> =>
+  apiGet<T>(path, { ...options, skipRefresh: true });
+
 export const publicPost = <T>(path: string, body?: unknown): Promise<T> =>
   apiPost<T>(path, body, { skipRefresh: true });

@@ -53,6 +53,7 @@ const IMPORT_TARGET_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'rollNumber', label: 'Roll Number' },
   { key: 'registrationNumber', label: 'Registration Number' },
   { key: 'username', label: 'Username' },
+  { key: 'customIdentifier', label: 'Other Unique Identifier' },
   { key: 'phone', label: 'Phone' },
   { key: 'department', label: 'Department' },
   { key: 'branch', label: 'Branch' },
@@ -118,10 +119,12 @@ export function TenantDashboardPage() {
     ['Attempts', counts.attempts],
     ['Published results', counts.publishedResults ?? 0],
     ['Pending evaluation', counts.pendingEvaluations ?? 0],
+    ['Active result links', counts.activeResultLinks ?? 0],
     ['Connected integrations', counts.connectedIntegrations],
   ] as const;
 
   const moduleLinks: Array<{ label: string; to: string; perm: string | string[]; desc: string }> = [
+    { label: 'Results & Excel Export', to: '/org/results', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE], desc: 'View all results, export .xlsx & manage 27-day links' },
     { label: 'Examinations', to: '/org/examinations', perm: PERMISSIONS.ORG_EXAMINATIONS_MANAGE, desc: 'Create, attach questions, publish & schedule tests' },
     { label: 'Question Bank', to: '/org/question-bank', perm: PERMISSIONS.ORG_QUESTION_BANK_READ, desc: 'Manage & import Word/Excel question banks' },
     { label: 'Candidates', to: '/org/candidates', perm: PERMISSIONS.ORG_CANDIDATES_READ, desc: 'Register, bulk import & issue portal credentials' },
@@ -597,6 +600,7 @@ export function TenantCandidatesPage() {
     rollNumber: '',
     registrationNumber: '',
     username: '',
+    customIdentifier: '',
     firstName: '',
     lastName: '',
     email: '',
@@ -644,6 +648,7 @@ export function TenantCandidatesPage() {
         rollNumber: candidate.rollNumber || undefined,
         registrationNumber: candidate.registrationNumber || undefined,
         username: candidate.username || undefined,
+        customIdentifier: candidate.customIdentifier || undefined,
         firstName: candidate.firstName,
         lastName: candidate.lastName,
         email: candidate.email,
@@ -660,6 +665,7 @@ export function TenantCandidatesPage() {
         rollNumber: '',
         registrationNumber: '',
         username: '',
+        customIdentifier: '',
         firstName: '',
         lastName: '',
         email: '',
@@ -792,6 +798,7 @@ export function TenantCandidatesPage() {
             <input className="input" placeholder="Roll Number (optional)" value={candidate.rollNumber} onChange={(event) => setCandidate({ ...candidate, rollNumber: event.target.value })} />
             <input className="input" placeholder="Registration Number (optional)" value={candidate.registrationNumber} onChange={(event) => setCandidate({ ...candidate, registrationNumber: event.target.value })} />
             <input className="input" placeholder="Username (optional)" value={candidate.username} onChange={(event) => setCandidate({ ...candidate, username: event.target.value })} />
+            <input className="input" placeholder="Other unique ID (optional)" value={candidate.customIdentifier} onChange={(event) => setCandidate({ ...candidate, customIdentifier: event.target.value })} />
             <input className="input" placeholder="Phone (optional)" value={candidate.phone} onChange={(event) => setCandidate({ ...candidate, phone: event.target.value })} />
             {publishedExams.length > 0 && (
               <select

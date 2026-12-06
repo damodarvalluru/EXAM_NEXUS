@@ -9,9 +9,8 @@ import { useAuth } from './AuthProvider';
 import { getIdTokenWithGoogle, isGoogleSignInConfigured } from './firebase';
 
 const schema = z.object({
-  identifier: z.string().min(1, 'Enter your registered identifier'),
+  identifier: z.string().min(1, 'Enter your username or email'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
-  organisationSlug: z.string().optional(),
 });
 
 type LoginValues = z.infer<typeof schema>;
@@ -42,13 +41,13 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({
     resolver: zodResolver(schema),
-    defaultValues: { identifier: '', password: '', organisationSlug: '' },
+    defaultValues: { identifier: '', password: '' },
   });
 
   const onSubmit = handleSubmit(async (values) => {
     setSubmitError(null);
     try {
-      const result = await login(values.identifier, values.password, values.organisationSlug);
+      const result = await login(values.identifier, values.password);
       if (result.status === 'MFA_REQUIRED') {
         navigate('/mfa', { state: { from } });
         return;
@@ -101,26 +100,16 @@ export function LoginPage() {
         <form onSubmit={onSubmit} className="relative space-y-4" noValidate>
           <div>
             <label htmlFor="identifier" className="mb-1.5 block text-xs font-medium text-ink">
-              Email or username (or student ID / roll number)
+              Username / Email
             </label>
             <input
               id="identifier"
               autoComplete="username"
+              placeholder="Enter your username or email"
               className="input"
               {...register('identifier')}
             />
             {errors.identifier && <p className="mt-1 text-xs text-danger">{errors.identifier.message}</p>}
-          </div>
-          <div>
-            <label htmlFor="organisationSlug" className="mb-1.5 block text-xs font-medium text-muted">
-              Organisation code (optional — for Roll No. / Student ID)
-            </label>
-            <input
-              id="organisationSlug"
-              className="input"
-              placeholder="e.g. demo-academy"
-              {...register('organisationSlug')}
-            />
           </div>
           <div>
             <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-ink">

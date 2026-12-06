@@ -36,7 +36,7 @@ const TENANT_MODELS = new Set([
   'Evaluation', 'Result', 'Certificate', 'Integration', 'IntegrationCredential',
   'IntegrationPermission', 'WebhookEndpoint', 'WebhookEvent',
   'ExaminationSecurityEvent', 'RiskAssessment', 'ExamSession',
-  'DeviceRegistration', 'Subscription', 'Payment', 'FileObject',
+  'DeviceRegistration', 'Subscription', 'Payment', 'FileObject', 'ResultLink',
 ]);
 
 /** Models with a nullable tenantId: platform rows are only visible when elevated. */
@@ -168,6 +168,16 @@ function scopeWhere(where: unknown, tenantId: string): Record<string, unknown> {
   return { ...record, tenantId };
 }
 
+function scopeOrganisationWhere(where: unknown, tenantId: string): Record<string, unknown> {
+  if (where === undefined || where === null) return { id: tenantId };
+  if (typeof where !== 'object' || Array.isArray(where)) {
+    throw new Error('Invalid tenant query predicate');
+  }
+  const record = where as Record<string, unknown>;
+  assertTenantValue(record.id, tenantId, 'id');
+  return { ...record, id: tenantId };
+}
+
 function uniqueWhere(args: unknown): Record<string, unknown> {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) return {};
   const { select: _select, include: _include, where, ...rest } = args as Record<string, unknown>;
@@ -211,7 +221,11 @@ async function tenantRowExists(
     throw new Error(`Cannot verify ${model} tenant ownership outside a scoped transaction`);
   }
   const scalarWhere = expandCompoundWhere(where);
-  const count = await tx[delegate].count({ where: { ...scalarWhere, tenantId: scope.tenantId } });
+  const scopedWhere =
+    model === 'Organisation'
+      ? { ...scalarWhere, id: scope.tenantId }
+      : { ...scalarWhere, tenantId: scope.tenantId };
+  const count = await tx[delegate].count({ where: scopedWhere });
   return Number(count) > 0;
 }
 
@@ -260,9 +274,8 @@ export function createTenantScopeExtension() {
               throw new Error('Organisation creation requires an elevated context');
             }
             if (FILTERED_OPERATIONS.has(operation)) {
-              const where = scopeWhere(record.where, tenantId);
-              assertTenantValue(where.id, tenantId, 'id');
-              return params.query({ ...record, where: { ...where, id: tenantId } });
+              const where = scopeOrganisationWhere(record.where, tenantId);
+              return params.query({ ...record, where });
             }
             if (UNIQUE_READ_OPERATIONS.has(operation) || UNIQUE_WRITE_OPERATIONS.has(operation)) {
               const unique = uniqueWhere(UNIQUE_WRITE_OPERATIONS.has(operation) ? (record.where ?? {}) : record);

@@ -1,9 +1,11 @@
 import {
   DEFAULT_RESULT_DISPLAY_CONFIG,
   DEFAULT_STUDENT_LOGIN_CONFIG,
+  RESULT_IDENTIFIER_LABELS,
   type CandidateResultView,
   type DetailedAnswerResult,
   type GradeBand,
+  type ResultAccessIdentifierType,
   type ResultDisplayConfig,
   type StudentLoginConfig,
   type StudentLoginIdentifier,
@@ -11,6 +13,19 @@ import {
   type SubmitReceipt,
 } from '@examnexus/shared';
 import type { ExaminationSnapshot, SnapshotQuestion } from './grading';
+
+export const RESULT_LINK_EXPIRY_DAYS = 27;
+export const RESULT_LINK_EXPIRY_MS = RESULT_LINK_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+
+const VALID_RESULT_IDENTIFIERS = new Set<ResultAccessIdentifierType>([
+  'ROLL_NUMBER',
+  'STUDENT_ID',
+  'REGISTRATION_NUMBER',
+  'CANDIDATE_CODE',
+  'EMAIL',
+  'USERNAME',
+  'OTHER',
+]);
 
 const VALID_IDENTIFIERS = new Set<StudentLoginIdentifier>([
   'EMAIL',
@@ -79,6 +94,16 @@ export function normalizeResultDisplayConfig(orgRaw: unknown, examRaw?: unknown)
     const obj = raw as Record<string, unknown>;
     const pickBool = (key: keyof Omit<ResultDisplayConfig, 'gradeBands'>, fallback: boolean): boolean =>
       typeof obj[key] === 'boolean' ? (obj[key] as boolean) : fallback;
+    const resultIdentifierType: ResultAccessIdentifierType =
+      typeof obj.resultIdentifierType === 'string' && VALID_RESULT_IDENTIFIERS.has(obj.resultIdentifierType as ResultAccessIdentifierType)
+        ? (obj.resultIdentifierType as ResultAccessIdentifierType)
+        : base.resultIdentifierType;
+    const resultIdentifierLabel =
+      typeof obj.resultIdentifierLabel === 'string' && obj.resultIdentifierLabel.trim()
+        ? obj.resultIdentifierLabel.trim().slice(0, 120)
+        : obj.resultIdentifierLabel === null
+          ? null
+          : base.resultIdentifierLabel;
     return {
       showTotalMarks: pickBool('showTotalMarks', base.showTotalMarks),
       showMarksObtained: pickBool('showMarksObtained', base.showMarksObtained),
@@ -90,6 +115,8 @@ export function normalizeResultDisplayConfig(orgRaw: unknown, examRaw?: unknown)
       showDetailedAnswers: pickBool('showDetailedAnswers', base.showDetailedAnswers),
       showCorrectAnswers: pickBool('showCorrectAnswers', base.showCorrectAnswers),
       showResultImmediately: pickBool('showResultImmediately', base.showResultImmediately),
+      resultIdentifierType,
+      resultIdentifierLabel,
       gradeBands: obj.gradeBands !== undefined ? normalizeGradeBands(obj.gradeBands) : base.gradeBands,
     };
   };
@@ -101,6 +128,66 @@ export function normalizeResultDisplayConfig(orgRaw: unknown, examRaw?: unknown)
     orgRaw,
   );
   return examRaw ? mergeSource(orgConfig, examRaw) : orgConfig;
+}
+
+export function resolveResultIdentifierLabel(
+  identifierType: ResultAccessIdentifierType | string,
+  customLabel?: string | null,
+): string {
+  if (identifierType === 'OTHER' && customLabel?.trim()) {
+    return customLabel.trim();
+  }
+  if (customLabel?.trim() && identifierType !== 'EMAIL' && identifierType !== 'USERNAME') {
+    return customLabel.trim();
+  }
+  return VALID_RESULT_IDENTIFIERS.has(identifierType as ResultAccessIdentifierType)
+    ? RESULT_IDENTIFIER_LABELS[identifierType as ResultAccessIdentifierType]
+    : RESULT_IDENTIFIER_LABELS.ROLL_NUMBER;
+}
+
+export interface CandidateIdentifierFields {
+  candidateCode: string;
+  studentId: string | null;
+  rollNumber: string | null;
+  registrationNumber: string | null;
+  username: string | null;
+  email: string;
+  customIdentifier?: string | null;
+}
+
+export function extractCandidateIdentifierValue(
+  candidate: CandidateIdentifierFields,
+  identifierType: ResultAccessIdentifierType | string,
+): string | null {
+  switch (identifierType) {
+    case 'ROLL_NUMBER':
+      return candidate.rollNumber ?? null;
+    case 'STUDENT_ID':
+      return candidate.studentId ?? null;
+    case 'REGISTRATION_NUMBER':
+      return candidate.registrationNumber ?? null;
+    case 'CANDIDATE_CODE':
+      return candidate.candidateCode ?? null;
+    case 'EMAIL':
+      return candidate.email ?? null;
+    case 'USERNAME':
+      return candidate.username ?? null;
+    case 'OTHER':
+      return candidate.customIdentifier ?? candidate.candidateCode ?? null;
+    default:
+      return candidate.rollNumber ?? null;
+  }
+}
+
+export function matchesCandidateResultIdentifier(
+  candidate: CandidateIdentifierFields,
+  identifierType: ResultAccessIdentifierType | string,
+  rawInput: string,
+): boolean {
+  const needle = rawInput.trim().toLowerCase();
+  if (!needle) return false;
+  const target = extractCandidateIdentifierValue(candidate, identifierType);
+  return Boolean(target && target.trim().toLowerCase() === needle);
 }
 
 export function computeGrade(percentage: number, gradeBands: GradeBand[]): string {

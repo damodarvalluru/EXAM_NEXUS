@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertTriangle,
+  Award,
   BarChart3,
   Bell,
   BookOpen,
@@ -77,6 +78,7 @@ export const TENANT_NAV_ITEMS: NavItem[] = [
   { slug: 'tenant-integrations', label: 'Application Integrations', phase: 5, icon: Plug, path: '/org/integrations', tenant: true },
   { slug: 'tenant-api-management', label: 'API Management', phase: 5, icon: Key, path: '/org/api-management', tenant: true },
   { slug: 'advanced-evaluation', label: 'Advanced Evaluation', phase: 7, icon: ClipboardCheck, path: '/org/evaluation/advanced', tenant: true },
+  { slug: 'results', label: 'Results', phase: 4, icon: Award, path: '/org/results', tenant: true },
   { slug: 'results-approval', label: 'Result Approval', phase: 7, icon: CheckCircle2, path: '/org/results/approval', tenant: true },
   { slug: 'result-settings', label: 'Result Display Settings', phase: 4, icon: Settings, path: '/org/results/settings', tenant: true },
   { slug: 'proctoring', label: 'Proctoring Review', phase: 7, icon: Shield, path: '/org/proctoring', tenant: true },

@@ -8,7 +8,7 @@ import type {
   QuestionView,
   SubmitReceipt,
 } from '@examnexus/shared';
-import { ApiError, apiGet, apiPost, apiPut } from '../../lib/api-client';
+import { ApiError, apiDownloadFile, apiGet, apiPost, apiPut, saveBlobAsFile } from '../../lib/api-client';
 import { randomId } from '../../lib/id';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
@@ -525,7 +525,25 @@ export function CandidatePortalPage() {
           {result.isLoading ? (
             <LoadingRows count={3} />
           ) : result.data ? (
-            <CandidateResultCard result={result.data} />
+            <div className="space-y-4">
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    if (!attemptId) return;
+                    void apiDownloadFile(`/candidate/attempts/${encodeURIComponent(attemptId)}/result/download`, {
+                      defaultFileName: 'my-exam-result.xlsx',
+                    }).then(({ blob, fileName }) => saveBlobAsFile(blob, fileName));
+                  }}
+                >
+                  Download scorecard (.xlsx)
+                </Button>
+                <Button variant="ghost" onClick={() => window.print()}>
+                  Print / Save PDF
+                </Button>
+              </div>
+              <CandidateResultCard result={result.data} />
+            </div>
           ) : resultPending ? (
             <EmptyState message="Result has not been published yet or is awaiting evaluation." />
           ) : result.isError ? (

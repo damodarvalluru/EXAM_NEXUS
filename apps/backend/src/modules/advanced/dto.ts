@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -260,6 +261,74 @@ export class ResultQueryDto {
   @IsOptional()
   @IsEnum({ PENDING: 'PENDING', UNDER_REVIEW: 'UNDER_REVIEW', APPROVED: 'APPROVED', PUBLISHED: 'PUBLISHED', REVISION: 'REVISION', WITHHELD: 'WITHHELD' })
   status?: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'PUBLISHED' | 'REVISION' | 'WITHHELD';
+
+  @IsOptional()
+  @IsIn(['PASSED', 'FAILED'])
+  outcome?: 'PASSED' | 'FAILED';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
+}
+
+export class UpdateResultRecordDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100_000)
+  score?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  passed?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  grade?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  note?: string;
+}
+
+const VALID_RESULT_IDENTIFIER_VALUES = [
+  'ROLL_NUMBER',
+  'STUDENT_ID',
+  'REGISTRATION_NUMBER',
+  'CANDIDATE_CODE',
+  'EMAIL',
+  'USERNAME',
+  'OTHER',
+] as const;
+
+export class CreateResultLinkDto {
+  @IsString()
+  @MaxLength(36)
+  examinationId!: string;
+
+  @IsOptional()
+  @IsIn(VALID_RESULT_IDENTIFIER_VALUES)
+  identifierType?: (typeof VALID_RESULT_IDENTIFIER_VALUES)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  identifierLabel?: string | null;
+}
+
+export class UpdateResultLinkDto {
+  @IsOptional()
+  @IsIn(VALID_RESULT_IDENTIFIER_VALUES)
+  identifierType?: (typeof VALID_RESULT_IDENTIFIER_VALUES)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  identifierLabel?: string | null;
 }
 
 export class InvestigateEventDto {

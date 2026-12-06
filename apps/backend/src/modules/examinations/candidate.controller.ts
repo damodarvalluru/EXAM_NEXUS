@@ -1,11 +1,13 @@
-import { Body, Controller, Get, Param, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Principal } from '@examnexus/shared';
+import type { Response } from 'express';
 import { CurrentPrincipal } from '../../common/decorators/current-principal.decorator';
 import { TenantScoped } from '../../common/decorators/tenant-scoped.decorator';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { AttemptsService } from './attempts.service';
 import { SaveAnswerDto, SubmitAttemptDto } from './dto/examination.dto';
+import { ResultLinksService } from './result-links.service';
 
 /** Candidate-facing examination portal. Access is tied to the linked candidate profile. */
 @ApiTags('candidate-examinations')
@@ -67,5 +69,29 @@ export class CandidateController {
   @ApiOperation({ summary: 'Get a published candidate result' })
   result(@Param('attemptId') attemptId: string, @CurrentPrincipal() principal: Principal) {
     return this.attempts.result(principal.tenantId!, attemptId, principal);
+  }
+
+  @Get('attempts/:attemptId/result/download')
+  @ApiOperation({ summary: 'Download a published candidate result scorecard as Excel (.xlsx)' })
+  async downloadResult(
+    @Param('attemptId') attemptId: string,
+    @CurrentPrincipal() principal: Principal,
+    @Res() response: Response,
+  ): Promise<void> {
+    const view = await this.attempts.result(principal.tenantId!, attemptId, principal);
+    const { buffer, fileName } = await ResultLinksService.renderCandidateScorecardWorkbook(
+      'ExamNexus',
+      principal.email ?? 'Candidate',
+      'Email / Attempt',
+      principal.email ?? attemptId,
+      view,
+    );
+    response.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    response.setHeader('Cache-Control', 'no-store');
+    response.send(buffer);
   }
 }

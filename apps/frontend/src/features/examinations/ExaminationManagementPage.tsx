@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { Copy, ExternalLink } from 'lucide-react';
 import {
   ExamStatus,
   ExamType,
@@ -11,6 +13,7 @@ import {
   type ExamView,
   type QuestionBankItemView,
   type QuestionBankView,
+  type ResultLinkView,
 } from '@examnexus/shared';
 import { apiGet, apiPatch, apiPost } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
@@ -172,6 +175,7 @@ export function ExaminationManagementPage() {
     sendEmail: true,
   });
   const [issuedCredential, setIssuedCredential] = useState<CandidateCredentialsResult | null>(null);
+  const [publishedResultLink, setPublishedResultLink] = useState<ResultLinkView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const exams = useQuery({
@@ -259,9 +263,14 @@ export function ExaminationManagementPage() {
   });
 
   const publishExam = useMutation({
-    mutationFn: (id: string) => apiPost(`/examinations/${id}/publish`),
-    onSuccess: async () => {
-      setNotice('Examination published; questions are now frozen in a version snapshot.');
+    mutationFn: (id: string) => apiPost<ExamView>(`/examinations/${id}/publish`),
+    onSuccess: async (publishedExam) => {
+      setPublishedResultLink(publishedExam.activeResultLink ?? null);
+      setNotice(
+        publishedExam.activeResultLink
+          ? `Examination "${publishedExam.title}" published. A 27-day student result link was automatically activated.`
+          : 'Examination published; questions are now frozen in a version snapshot.',
+      );
       await refreshExams();
     },
   });
@@ -357,6 +366,45 @@ export function ExaminationManagementPage() {
     <div className="space-y-5">
       <PageHeader title="Examination management" subtitle="Create, associate questions, publish and schedule examinations from live question-bank data." />
       {notice && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">{notice}</p>}
+      {publishedResultLink && (
+        <div className="rounded-xl border border-brand/30 bg-brand/5 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold text-ink">Student result-access link activated (27 days)</p>
+              <p className="mt-0.5 break-all font-mono text-[11px] text-muted">
+                {`${window.location.origin}${publishedResultLink.accessPath}`}
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted">
+                Required ID: {publishedResultLink.identifierLabel} · Expires {new Date(publishedResultLink.expiresAt).toLocaleDateString()}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const url = `${window.location.origin}${publishedResultLink.accessPath}`;
+                  void navigator.clipboard?.writeText(url);
+                  setNotice(`Copied result link: ${url}`);
+                }}
+              >
+                <Copy size={13} /> Copy link
+              </Button>
+              <Link
+                to={publishedResultLink.accessPath}
+                className="inline-flex items-center gap-1 rounded border border-line px-2.5 py-1.5 text-xs text-brand no-underline hover:bg-surface-2"
+              >
+                <ExternalLink size={13} /> Open portal
+              </Link>
+              <Link
+                to="/org/results"
+                className="inline-flex items-center gap-1 rounded border border-line px-2.5 py-1.5 text-xs text-brand no-underline hover:bg-surface-2"
+              >
+                Manage links ↗
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
       {actionError && (
         <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
           <p className="font-semibold">Action could not be completed</p>
@@ -481,7 +529,7 @@ export function ExaminationManagementPage() {
             {items.length === 0 ? <EmptyState message="No examinations yet. Create a draft above." /> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
-                  <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-muted"><th className="py-2">Title</th><th className="py-2">Status</th><th className="py-2">Version</th><th className="py-2">Questions</th><th className="py-2">Actions</th></tr></thead>
+                  <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-muted"><th className="py-2">Title</th><th className="py-2">Status</th><th className="py-2">Version</th><th className="py-2">Questions</th><th className="py-2">Result link</th><th className="py-2">Actions</th></tr></thead>
                   <tbody>
                     {items.map((exam) => {
                       const validTargets = ALLOWED_STATUS_TRANSITIONS[exam.status] ?? [];
@@ -494,6 +542,35 @@ export function ExaminationManagementPage() {
                             {exam.questionCount}
                             {exam.status === ExamStatus.DRAFT && exam.questionCount === 0 && (
                               <span className="ml-2 text-xs text-warning">Assign questions to publish</span>
+                            )}
+                          </td>
+                          <td className="py-3 text-xs">
+                            {exam.activeResultLink ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded bg-success/10 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                                  {exam.activeResultLink.remainingDays}d left
+                                </span>
+                                <button
+                                  type="button"
+                                  className="text-brand underline"
+                                  onClick={() => {
+                                    const url = `${window.location.origin}${exam.activeResultLink!.accessPath}`;
+                                    void navigator.clipboard?.writeText(url);
+                                    setNotice(`Copied result link: ${url}`);
+                                  }}
+                                >
+                                  Copy
+                                </button>
+                                <Link className="text-brand underline" to={exam.activeResultLink.accessPath}>
+                                  Open
+                                </Link>
+                              </div>
+                            ) : exam.publishedAt ? (
+                              <Link className="text-xs text-brand underline" to="/org/results">
+                                Manage links
+                              </Link>
+                            ) : (
+                              <span className="text-muted">Auto on publish</span>
                             )}
                           </td>
                           <td className="py-3">
