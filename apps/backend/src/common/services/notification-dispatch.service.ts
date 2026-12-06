@@ -127,7 +127,12 @@ export class NotificationDispatchService {
         },
         request,
       });
-      if (!response.ok) this.logger.warn(`Notification ${notification.id} delivery returned ${response.status}`);
+      if (!response.ok) {
+        const providerError = this.extractErrorDetail(response.body);
+        this.logger.warn(
+          `Notification ${notification.id} (${notification.channel}/${delivery.provider}) returned ${response.status}${providerError ? `: ${providerError}` : ''}`,
+        );
+      }
       return response.ok;
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Unknown notification error';
@@ -303,7 +308,17 @@ export class NotificationDispatchService {
         ? this.config.get<string>('notifications.twilioWhatsappFrom') ?? ''
         : this.config.get<string>('notifications.twilioFrom') ?? '';
     if (!sid || !token || !from) return null;
-    const body = new URLSearchParams({ To: notification.recipient, From: from, Body: rendered.body }).toString();
+    const isMessagingService = from.startsWith('MG') && from.length === 34;
+    if (!isMessagingService && from === notification.recipient) {
+      this.logger.warn(
+        `Notification ${notification.id}: configured TWILIO_PHONE sender matches the recipient number; Twilio rejects SMS when To and From are identical.`,
+      );
+    }
+    const params = new URLSearchParams({
+      To: notification.recipient,
+      ...(isMessagingService ? { MessagingServiceSid: from } : { From: from }),
+      Body: rendered.body,
+    });
     return {
       provider: 'TWILIO',
       url: `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
@@ -311,8 +326,21 @@ export class NotificationDispatchService {
         authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
         'content-type': 'application/x-www-form-urlencoded',
       },
-      body,
+      body: params.toString(),
     };
+  }
+
+  private extractErrorDetail(body: string): string | null {
+    if (!body) return null;
+    try {
+      const parsed = JSON.parse(body) as Record<string, unknown>;
+      const code = parsed.code ?? parsed.errorCode;
+      const msg = typeof parsed.message === 'string' ? parsed.message : null;
+      if (code && msg) return `[${code}] ${msg}`;
+      return msg ?? (code ? String(code) : null);
+    } catch {
+      return body.slice(0, 200);
+    }
   }
 
   private webhookFor(channel: string): string | null {

@@ -12,7 +12,6 @@ import { ConfigService } from '@nestjs/config';
 import { randomInt } from 'node:crypto';
 import type { Request } from 'express';
 import { Prisma } from '@prisma/client';
-import { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js';
 import {
   ERROR_CODES,
   isValidPin,
@@ -31,6 +30,7 @@ import { AuditService } from '../../common/services/audit.service';
 import { AuthEventService } from '../../common/services/auth-event.service';
 import { RateLimitService } from '../../common/services/rate-limit.service';
 import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
+import { mobileNumberMatches, normaliseMobileNumber } from '../../common/utils/phone';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { SessionService } from './session.service';
 import {
@@ -73,8 +73,6 @@ const MOBILE_RESET_TICKET_TTL_SECONDS = 5 * 60;
 const MOBILE_OTP_RESEND_SECONDS = 60;
 const MOBILE_OTP_MAX_ATTEMPTS = 5;
 const MOBILE_MISMATCH_MESSAGE = 'Please enter the mobile number used during registration.';
-/** Every ITU country calling code, used to recognise legacy stored numbers. */
-const CALLING_CODES = new Set(getCountries().map((country) => getCountryCallingCode(country)));
 
 /** Internal shape: refresh tokens are never serialised into a response body. */
 export interface AuthOutcome<T> {
@@ -1609,61 +1607,12 @@ export class AuthService {
     return Boolean(credential.lockedUntil && credential.lockedUntil > new Date());
   }
 
-  /**
-   * Parses a number with its country calling code and returns canonical E.164.
-   * Accepts full international values (`+91…`, `0091…`) and local values when
-   * the caller supplies the selected dialling code (`countryCode`).
-   */
   private normaliseMobile(value: string | null | undefined, countryCode?: string | null): string | null {
-    if (!value) return null;
-    const trimmed = value.trim();
-    if (!trimmed) return null;
-
-    let digits = trimmed.replace(/\D/g, '');
-    if (!digits) return null;
-
-    if (!trimmed.startsWith('+')) {
-      if (digits.startsWith('00')) {
-        digits = digits.slice(2);
-      } else {
-        const dialCode = (countryCode ?? '').replace(/\D/g, '');
-        if (dialCode) digits = `${dialCode}${digits.replace(/^0+/, '')}`;
-      }
-    }
-
-    const candidate = `+${digits}`;
-    if (candidate.length < 8 || candidate.length > 16) return null;
-    const parsed = parsePhoneNumberFromString(candidate);
-    // `isPossible` validates the country calling code and national length while
-    // still accepting reserved/test ranges used by staging environments.
-    if (!parsed || !parsed.isPossible()) return null;
-    return parsed.number;
+    return normaliseMobileNumber(value, countryCode);
   }
 
-  /** Digits only, tolerating spaces, brackets, dashes and legacy leading zeros. */
-  private mobileDigits(value: string | null | undefined): string | null {
-    if (!value) return null;
-    const digits = value.replace(/\D/g, '').replace(/^0+/, '');
-    return digits.length >= 7 && digits.length <= 15 ? digits : null;
-  }
-
-  /**
-   * True when the stored value and the verified E.164 value denote the same
-   * subscriber. Handles legacy rows that omitted the country code: a stored
-   * national number matches when the remaining prefix is a real calling code.
-   */
   private mobileMatches(stored: string | null | undefined, normalized: string): boolean {
-    const storedNormalized = this.normaliseMobile(stored);
-    if (storedNormalized === normalized) return true;
-
-    const storedDigits = this.mobileDigits(stored);
-    const targetDigits = normalized.replace(/\D/g, '');
-    if (!storedDigits) return false;
-    if (storedDigits === targetDigits) return true;
-    if (storedDigits.length < 8 || targetDigits.length <= storedDigits.length) return false;
-
-    const prefix = targetDigits.slice(0, targetDigits.length - storedDigits.length).replace(/^0+/, '');
-    return CALLING_CODES.has(prefix);
+    return mobileNumberMatches(stored, normalized);
   }
 
   /** Audit never stores a full phone number or an OTP. */
@@ -1704,11 +1653,13 @@ export class AuthService {
             AND ${compact('p.phone')} LIKE ${pattern}
         `);
         const candidateMatches = await tx.$queryRaw<Array<{ userId: string | null; phone: string | null }>>(Prisma.sql`
-          SELECT userId, phone
-          FROM candidates
-          WHERE userId IS NOT NULL
-            AND phone IS NOT NULL
-            AND ${compact('phone')} LIKE ${pattern}
+          SELECT c.userId AS userId, c.phone AS phone
+          FROM candidates c
+          JOIN users u ON u.id = c.userId
+          WHERE u.deletedAt IS NULL
+            AND c.userId IS NOT NULL
+            AND c.phone IS NOT NULL
+            AND ${compact('c.phone')} LIKE ${pattern}
         `);
         const organisationMatches = await tx.$queryRaw<Array<{ id: string; contactPhone: string | null }>>(Prisma.sql`
           SELECT id, contactPhone
@@ -1751,6 +1702,7 @@ export class AuthService {
             tenantId: { in: organisations.map((organisation) => organisation.id) },
             isPrimary: true,
             status: 'ACTIVE',
+            user: { deletedAt: null },
           },
           select: { userId: true, tenantId: true },
         });

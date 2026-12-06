@@ -49,7 +49,7 @@ export function toE164(country: CountryCode, input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
-  let digits = trimmed.replace(/\D/g, '');
+  const digits = trimmed.replace(/\D/g, '');
   if (!digits) return null;
 
   if (trimmed.startsWith('+')) {
@@ -58,10 +58,14 @@ export function toE164(country: CountryCode, input: string): string | null {
   if (digits.startsWith('00')) {
     return `+${digits.slice(2)}`;
   }
-  if (trimmed.startsWith('0')) {
-    digits = digits.replace(/^0+/, '');
+
+  const parsedNational = parsePhoneNumberFromString(trimmed, country);
+  if (parsedNational && parsedNational.isPossible()) {
+    return parsedNational.number;
   }
-  return `+${getCountryCallingCode(country)}${digits}`;
+
+  const cleanNational = digits.replace(/^0+/, '');
+  return `+${getCountryCallingCode(country)}${cleanNational}`;
 }
 
 /** Returns canonical E.164 only when the country code and length are plausible. */
@@ -77,4 +81,21 @@ export function normaliseMobile(country: CountryCode, input: string): string | n
 
 export function countryDialCode(country: CountryCode): string {
   return `+${getCountryCallingCode(country)}`;
+}
+
+/** Splits an existing phone string back into country ISO code and national number for editing. */
+export function splitPhoneNumber(
+  stored: string | null | undefined,
+  fallbackCountry: CountryCode = detectCountry(),
+): { country: CountryCode; nationalNumber: string } {
+  const trimmed = stored?.trim() ?? '';
+  if (!trimmed) return { country: fallbackCountry, nationalNumber: '' };
+  const parsed = parsePhoneNumberFromString(trimmed);
+  if (parsed) {
+    return {
+      country: parsed.country ?? fallbackCountry,
+      nationalNumber: parsed.nationalNumber,
+    };
+  }
+  return { country: fallbackCountry, nationalNumber: trimmed };
 }

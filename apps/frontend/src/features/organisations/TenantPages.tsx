@@ -19,7 +19,9 @@ import {
   type StudentLoginIdentifier,
 } from '@examnexus/shared';
 import { FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
+import type { CountryCode } from 'libphonenumber-js';
 import { apiDelete, apiGet, apiPatch, apiPost } from '../../lib/api-client';
+import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile, splitPhoneNumber } from '../../lib/phone';
 import { hasPermission } from '../../components/auth/PermissionGate';
 import { useAuth } from '../auth/AuthProvider';
 import { Badge } from '../../components/ui/Badge';
@@ -207,6 +209,7 @@ export function TenantProfilePage() {
   });
 
   const [form, setForm] = useState({ name: '', contactPhone: '', website: '', primaryColour: '' });
+  const [contactCountry, setContactCountry] = useState<CountryCode>(() => detectCountry());
   const [loginConfig, setLoginConfig] = useState<StudentLoginConfig>(DEFAULT_STUDENT_LOGIN_CONFIG);
   const [documentType, setDocumentType] = useState('ADDITIONAL');
   const [file, setFile] = useState<File | null>(null);
@@ -215,9 +218,11 @@ export function TenantProfilePage() {
 
   useEffect(() => {
     if (!query.data) return;
+    const split = splitPhoneNumber(query.data.contactPhone);
+    setContactCountry(split.country);
     setForm({
       name: query.data.name ?? '',
-      contactPhone: query.data.contactPhone ?? '',
+      contactPhone: split.nationalNumber,
       website: query.data.website ?? '',
       primaryColour: query.data.primaryColour ?? '',
     });
@@ -228,12 +233,23 @@ export function TenantProfilePage() {
   }, [loginConfigQuery.data]);
 
   const save = useMutation({
-    mutationFn: () => apiPatch('/organisations/me', {
-      name: form.name || undefined,
-      contactPhone: form.contactPhone || undefined,
-      website: form.website || undefined,
-      primaryColour: form.primaryColour || undefined,
-    }),
+    mutationFn: () => {
+      let normalisedPhone: string | undefined;
+      if (form.contactPhone.trim()) {
+        const parsed = normaliseMobile(contactCountry, form.contactPhone);
+        if (!parsed) {
+          throw new Error('Enter a valid contact mobile number for the selected country code.');
+        }
+        normalisedPhone = parsed;
+      }
+      return apiPatch('/organisations/me', {
+        name: form.name || undefined,
+        contactPhone: normalisedPhone,
+        contactCountryCode: normalisedPhone ? countryDialCode(contactCountry) : undefined,
+        website: form.website || undefined,
+        primaryColour: form.primaryColour || undefined,
+      });
+    },
     onSuccess: async () => { setError(null); setMessage('Organisation profile updated.'); await queryClient.invalidateQueries({ queryKey: ['tenant'] }); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Update failed'),
   });
@@ -275,7 +291,19 @@ export function TenantProfilePage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <input className="input" placeholder="Organisation name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
           <input className="input" value={organisation.officialEmail} disabled />
-          <input className="input" placeholder="Contact phone" value={form.contactPhone} onChange={(event) => setForm({ ...form, contactPhone: event.target.value })} />
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <select
+              aria-label="Country code"
+              className="input"
+              value={contactCountry}
+              onChange={(event) => setContactCountry(event.target.value as CountryCode)}
+            >
+              {COUNTRY_OPTIONS.map((option) => (
+                <option key={option.code} value={option.code}>{option.label}</option>
+              ))}
+            </select>
+            <input className="input" type="tel" placeholder="Contact phone" value={form.contactPhone} onChange={(event) => setForm({ ...form, contactPhone: event.target.value })} />
+          </div>
           <input className="input" placeholder="Website" value={form.website} onChange={(event) => setForm({ ...form, website: event.target.value })} />
           <input className="input" placeholder="Primary colour (#RRGGBB)" value={form.primaryColour} onChange={(event) => setForm({ ...form, primaryColour: event.target.value })} />
         </div>
@@ -608,6 +636,7 @@ export function TenantCandidatesPage() {
     examinationIds: [] as string[],
     generateCredentials: true,
   });
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(() => detectCountry());
   const [importFile, setImportFile] = useState<{ fileName: string; contentBase64: string } | null>(null);
   const [preview, setPreview] = useState<CandidateImportPreview | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
@@ -641,8 +670,16 @@ export function TenantCandidatesPage() {
   const publishedExams = (exams.data?.items ?? []).filter((e) => Boolean(e.publishedAt));
 
   const create = useMutation({
-    mutationFn: () =>
-      apiPost<CandidateView>('/organisations/me/candidates', {
+    mutationFn: () => {
+      let normalisedPhone: string | undefined;
+      if (candidate.phone.trim()) {
+        const parsed = normaliseMobile(phoneCountry, candidate.phone);
+        if (!parsed) {
+          throw new Error('Enter a valid phone number for the selected country code.');
+        }
+        normalisedPhone = parsed;
+      }
+      return apiPost<CandidateView>('/organisations/me/candidates', {
         candidateCode: candidate.candidateCode,
         studentId: candidate.studentId || undefined,
         rollNumber: candidate.rollNumber || undefined,
@@ -652,10 +689,11 @@ export function TenantCandidatesPage() {
         firstName: candidate.firstName,
         lastName: candidate.lastName,
         email: candidate.email,
-        phone: candidate.phone || undefined,
+        phone: normalisedPhone,
         examinationIds: candidate.examinationIds.length ? candidate.examinationIds : undefined,
         generateCredentials: candidate.generateCredentials,
-      }),
+      });
+    },
     onSuccess: async () => {
       setError(null);
       setNotice('Candidate registered.');
@@ -799,7 +837,19 @@ export function TenantCandidatesPage() {
             <input className="input" placeholder="Registration Number (optional)" value={candidate.registrationNumber} onChange={(event) => setCandidate({ ...candidate, registrationNumber: event.target.value })} />
             <input className="input" placeholder="Username (optional)" value={candidate.username} onChange={(event) => setCandidate({ ...candidate, username: event.target.value })} />
             <input className="input" placeholder="Other unique ID (optional)" value={candidate.customIdentifier} onChange={(event) => setCandidate({ ...candidate, customIdentifier: event.target.value })} />
-            <input className="input" placeholder="Phone (optional)" value={candidate.phone} onChange={(event) => setCandidate({ ...candidate, phone: event.target.value })} />
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <select
+                aria-label="Candidate phone country code"
+                className="input"
+                value={phoneCountry}
+                onChange={(event) => setPhoneCountry(event.target.value as CountryCode)}
+              >
+                {COUNTRY_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>{option.label}</option>
+                ))}
+              </select>
+              <input className="input" type="tel" placeholder="Phone (optional)" value={candidate.phone} onChange={(event) => setCandidate({ ...candidate, phone: event.target.value })} />
+            </div>
             {publishedExams.length > 0 && (
               <select
                 className="input"

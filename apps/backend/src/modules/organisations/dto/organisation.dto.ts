@@ -10,6 +10,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -110,9 +111,15 @@ export class RegisterOrganisationDto {
 
   /** Required for mobile-based password recovery and verification contact. */
   @IsString()
-  @MinLength(8)
+  @MinLength(6)
   @MaxLength(32)
   contactPhone!: string;
+
+  /** Optional dial code (`+91`) or ISO region (`IN`) used to normalise `contactPhone` to E.164. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\+?[0-9]{1,4}|[A-Za-z]{2})$/)
+  contactCountryCode?: string;
 
   @IsString()
   @MinLength(3)
@@ -180,6 +187,11 @@ export class UpdateOrganisationDto {
   @IsString()
   @MaxLength(32)
   contactPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\+?[0-9]{1,4}|[A-Za-z]{2})$/)
+  contactCountryCode?: string;
 
   @IsOptional()
   @IsString()

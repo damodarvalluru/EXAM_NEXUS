@@ -40,6 +40,7 @@ import { NotificationDispatchService } from '../../common/services/notification-
 import { getStorageAdapter } from '../../common/storage/storage.factory';
 import { STORAGE_ADAPTER, type StorageAdapter } from '../../common/storage/storage.types';
 import { AuthService } from '../auth/auth.service';
+import { e164PhoneOnly, normaliseMobileNumber } from '../../common/utils/phone';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import type {
   AcceptInvitationDto,
@@ -103,10 +104,7 @@ function readCriteria(value: Prisma.JsonValue | null | undefined): VerificationC
 
 /** Providers require E.164 numbers; anything else is skipped rather than guessed. */
 function e164(value: string | null | undefined): string | null {
-  const trimmed = value?.trim() ?? '';
-  if (/^\+[1-9]\d{7,14}$/.test(trimmed)) return trimmed;
-  const digits = trimmed.replace(/[^\d]/g, '');
-  return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
+  return e164PhoneOnly(value);
 }
 
 const VERIFICATION_TEMPLATE_KEYS = {
@@ -274,6 +272,17 @@ export class OrganisationsService {
     const adminEmail = (dto.admin.email ?? dto.officialEmail).toLowerCase().trim();
     const documents = dto.documents ?? [];
     this.assertRegistrationDocuments(documents);
+    const trimmedPhone = dto.contactPhone.trim();
+    const normalisedPhone =
+      normaliseMobileNumber(trimmedPhone, dto.contactCountryCode) ??
+      normaliseMobileNumber(trimmedPhone, dto.address?.country);
+    if (dto.contactCountryCode && !normalisedPhone) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Enter a valid mobile number for the selected country code',
+      });
+    }
+    const storedPhone = normalisedPhone ?? trimmedPhone;
 
     const conflict = await this.prisma.withElevated(async (tx) => {
       const org = await tx.organisation.findFirst({
@@ -304,7 +313,7 @@ export class OrganisationsService {
           legalName: dto.legalName.trim(),
           slug,
           officialEmail,
-          contactPhone: dto.contactPhone.trim(),
+          contactPhone: storedPhone,
           registrationNumber: dto.registrationNumber,
           website: dto.website.trim(),
           totalStudents: dto.totalStudents,
@@ -326,7 +335,7 @@ export class OrganisationsService {
           userId: admin.id,
           firstName: dto.admin.firstName,
           lastName: dto.admin.lastName,
-          phone: dto.contactPhone.trim(),
+          phone: storedPhone,
         },
       });
       await tx.organisationMembership.create({
@@ -917,18 +926,51 @@ export class OrganisationsService {
     const before = await this.prisma.withTenant(tenantId, (tx) =>
       tx.organisation.findUniqueOrThrow({ where: { id: tenantId } }),
     );
-    const updated = await this.prisma.withTenant(tenantId, (tx) =>
-      tx.organisation.update({
+    let nextContactPhone: string | undefined;
+    if (dto.contactPhone !== undefined) {
+      const trimmed = dto.contactPhone.trim();
+      if (trimmed) {
+        const parsed = normaliseMobileNumber(trimmed, dto.contactCountryCode);
+        if (!parsed) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'Enter a valid mobile number with country code',
+          });
+        }
+        nextContactPhone = parsed;
+      }
+    }
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      const saved = await tx.organisation.update({
         where: { id: tenantId },
         data: {
           ...(dto.name ? { name: dto.name } : {}),
-          ...(dto.contactPhone !== undefined ? { contactPhone: dto.contactPhone } : {}),
+          ...(nextContactPhone !== undefined ? { contactPhone: nextContactPhone } : {}),
           ...(dto.website !== undefined ? { website: dto.website } : {}),
           ...(dto.primaryColour !== undefined ? { primaryColour: dto.primaryColour } : {}),
           ...(dto.address !== undefined ? { address: dto.address as Prisma.InputJsonValue } : {}),
         },
-      }),
-    );
+      });
+      if (nextContactPhone !== undefined) {
+        const membershipDelegate = (tx as unknown as {
+          organisationMembership?: { findFirst?: (args: unknown) => Promise<{ userId: string } | null> };
+          userProfile?: { updateMany?: (args: unknown) => Promise<unknown> };
+        });
+        if (membershipDelegate.organisationMembership?.findFirst && membershipDelegate.userProfile?.updateMany) {
+          const primary = await membershipDelegate.organisationMembership.findFirst({
+            where: { tenantId, isPrimary: true, status: 'ACTIVE' },
+            select: { userId: true },
+          });
+          if (primary) {
+            await membershipDelegate.userProfile.updateMany({
+              where: { tenantId, userId: primary.userId },
+              data: { phone: nextContactPhone },
+            });
+          }
+        }
+      }
+      return saved;
+    });
     await this.audit.record({
       actorUserId: principal?.userId,
       actorEmail: principal?.email,

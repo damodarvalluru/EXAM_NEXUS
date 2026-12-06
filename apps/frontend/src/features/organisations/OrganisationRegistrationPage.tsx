@@ -1,10 +1,12 @@
 import { useState, type ChangeEvent, type ReactNode } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle2, FileUp } from 'lucide-react';
+import type { CountryCode } from 'libphonenumber-js';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { publicPost } from '../../lib/api-client';
+import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile } from '../../lib/phone';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 
@@ -30,7 +32,7 @@ const schema = z.object({
   legalName: z.string().min(2).max(255),
   officialEmail: z.string().email(),
   registrationNumber: z.string().max(120).optional(),
-  contactPhone: z.string().min(8).max(32),
+  contactPhone: z.string().min(6, 'Enter your mobile number').max(32),
   website: z.string().min(3).max(500),
   totalStudents: z.coerce.number().int().min(1).max(10_000_000),
   addressLine: z.string().min(1).max(255),
@@ -83,6 +85,7 @@ function readFile(file: File, documentType: string): Promise<RegisterDocumentPay
 }
 
 export function OrganisationRegistrationPage() {
+  const [contactCountry, setContactCountry] = useState<CountryCode>(() => detectCountry());
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [documentType, setDocumentType] = useState<string>('REGISTRATION');
   const [result, setResult] = useState<RegistrationResult | null>(null);
@@ -92,6 +95,7 @@ export function OrganisationRegistrationPage() {
   const {
     register,
     handleSubmit,
+    setError: setFieldError,
     formState: { errors },
   } = useForm<FormInput, unknown, FormValues>({ resolver: zodResolver(schema), mode: 'onBlur' });
 
@@ -126,6 +130,14 @@ export function OrganisationRegistrationPage() {
 
   const submit = handleSubmit(async (values) => {
     setError(null);
+    const normalisedPhone = normaliseMobile(contactCountry, values.contactPhone);
+    if (!normalisedPhone) {
+      setFieldError('contactPhone', {
+        type: 'manual',
+        message: 'Enter a valid mobile number for the selected country code.',
+      });
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -133,7 +145,8 @@ export function OrganisationRegistrationPage() {
         legalName: values.legalName,
         officialEmail: values.officialEmail,
         registrationNumber: values.registrationNumber || undefined,
-        contactPhone: values.contactPhone,
+        contactPhone: normalisedPhone,
+        contactCountryCode: countryDialCode(contactCountry),
         website: values.website,
         totalStudents: values.totalStudents,
         address: {
@@ -223,7 +236,27 @@ export function OrganisationRegistrationPage() {
               <input className="input" type="email" autoComplete="email" {...register('officialEmail')} />
             </Field>
             <Field label="Registered mobile number (password reset)" error={errors.contactPhone?.message}>
-              <input className="input" type="tel" autoComplete="tel" {...register('contactPhone')} />
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                <select
+                  aria-label="Country code"
+                  className="input"
+                  value={contactCountry}
+                  onChange={(event) => setContactCountry(event.target.value as CountryCode)}
+                >
+                  {COUNTRY_OPTIONS.map((option) => (
+                    <option key={option.code} value={option.code}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input"
+                  type="tel"
+                  autoComplete="tel-national"
+                  placeholder="98765 43210"
+                  {...register('contactPhone')}
+                />
+              </div>
             </Field>
             <Field label="Registration number" error={errors.registrationNumber?.message}>
               <input className="input" {...register('registrationNumber')} />

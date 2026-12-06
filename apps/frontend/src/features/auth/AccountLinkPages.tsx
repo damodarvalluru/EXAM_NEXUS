@@ -28,7 +28,11 @@ function useAction() {
       setBusy(false);
     }
   };
-  return { error, message, busy, run };
+  const clearFeedback = () => {
+    setError(null);
+    setMessage(null);
+  };
+  return { error, message, busy, run, clearFeedback };
 }
 
 function Feedback({ error, message }: { error: string | null; message: string | null }) {
@@ -99,7 +103,7 @@ export function ForgotPasswordPage() {
   const [cooldown, setCooldown] = useState(0);
   const [validationError, setValidationError] = useState<string | null>(null);
   const navigate = useNavigate();
-  const { error, message, busy, run } = useAction();
+  const { error, message, busy, run, clearFeedback } = useAction();
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -192,7 +196,12 @@ export function ForgotPasswordPage() {
                 />
               </div>
             </div>
-            <p className="text-xs text-muted">Select your country, then enter the number without the country code.</p>
+            <p className="text-xs text-muted">
+              Select your country from all {COUNTRY_OPTIONS.length} supported regions, then enter your registered number.
+              {number.trim() && normaliseMobile(country, number) ? (
+                <span className="ml-1 font-mono text-ink">({normaliseMobile(country, number)})</span>
+              ) : null}
+            </p>
             <Feedback error={error ?? validationError} message={message} />
             <Button type="submit" disabled={busy || !number.trim()} className="w-full">{busy ? 'Sending…' : 'Send verification code'}</Button>
             <p className="text-center text-xs text-muted"><Link to="/login" className="text-brand no-underline">Back to sign in</Link></p>
@@ -224,7 +233,7 @@ export function ForgotPasswordPage() {
             <button
               type="button"
               className="w-full text-center text-xs text-brand"
-              onClick={() => { setStep('mobile'); setCode(''); setValidationError(null); }}
+              onClick={() => { setStep('mobile'); setCode(''); setValidationError(null); clearFeedback(); }}
             >
               Use a different number
             </button>

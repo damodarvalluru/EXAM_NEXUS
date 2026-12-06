@@ -501,4 +501,53 @@ describe('mobile-number password reset', () => {
     ).rejects.toThrow(MISMATCH_MESSAGE);
     expect(mismatch.notifications.dispatch).not.toHaveBeenCalled();
   });
+
+  it('does not match another subscriber merely because both share a calling code', async () => {
+    const fixture = passwordResetFixture({ profilePhone: '555 123 4567' });
+    await expect(
+      fixture.service.requestMobilePasswordReset('+15551234568', fixture.request),
+    ).rejects.toThrow(MISMATCH_MESSAGE);
+    expect(fixture.notifications.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('matches an ISO region code combined with a local number and dispatches to E.164', async () => {
+    const fixture = passwordResetFixture({ profilePhone: '+91 99129 88310', useRaw: true });
+    const issued = await fixture.service.requestMobilePasswordReset('99129 88310', fixture.request, 'IN');
+
+    expect(issued.code).toMatch(/^\d{6}$/);
+    expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'SMS', recipient: '+919912988310' }),
+      fixture.request,
+    );
+    expect(fixture.redis.store.has(`pwdreset:otp:${sha('+919912988310')}`)).toBe(true);
+  });
+
+  it('expires the reset ticket five minutes after OTP verification', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    try {
+      const fixture = passwordResetFixture();
+      const issued = await fixture.service.requestMobilePasswordReset(MOBILE, fixture.request);
+      const verified = await fixture.service.verifyMobilePasswordReset(MOBILE, issued.code!, fixture.request);
+
+      jest.setSystemTime(new Date('2026-01-01T00:05:01Z'));
+      await expect(
+        fixture.service.confirmMobilePasswordReset(
+          MOBILE,
+          verified.ticket,
+          'a-very-new-password',
+          fixture.request,
+        ),
+      ).rejects.toThrow('Reset link is invalid or expired');
+      expect(fixture.tx.user.update).not.toHaveBeenCalled();
+      expect(fixture.audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'auth.password_reset.completed',
+          outcome: 'FAILURE',
+          newValues: { reason: 'invalid_or_expired_ticket' },
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

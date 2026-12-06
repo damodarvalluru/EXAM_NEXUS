@@ -1,0 +1,144 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ForgotPasswordPage, ResetPasswordPage } from './AccountLinkPages';
+
+const { publicPostMock } = vi.hoisted(() => ({ publicPostMock: vi.fn() }));
+
+vi.mock('../../lib/api-client', () => ({
+  publicPost: publicPostMock,
+}));
+
+function renderResetFlow(initialPath = '/password/forgot') {
+  return render(
+    <MemoryRouter initialEntries={[initialPath]}>
+      <Routes>
+        <Route path="/password/forgot" element={<ForgotPasswordPage />} />
+        <Route path="/password/reset" element={<ResetPasswordPage />} />
+        <Route path="/login" element={<p>Sign in screen</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('mobile password reset screens', () => {
+  beforeEach(() => {
+    publicPostMock.mockReset();
+  });
+
+  it('lists every country code and submits the selected dial code with E.164', async () => {
+    publicPostMock.mockResolvedValue({ message: 'Verification code sent.', expiresIn: 600 });
+    renderResetFlow();
+
+    const country = screen.getByLabelText('Country code') as HTMLSelectElement;
+    expect(country.options.length).toBeGreaterThan(200);
+    expect([...country.options].some((option) => option.textContent === 'India (+91)')).toBe(true);
+    expect([...country.options].some((option) => option.textContent === 'United States (+1)')).toBe(true);
+
+    fireEvent.change(country, { target: { value: 'IN' } });
+    fireEvent.change(screen.getByLabelText('Registered mobile number'), {
+      target: { value: '99129 88310' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
+
+    await waitFor(() =>
+      expect(publicPostMock).toHaveBeenCalledWith('/auth/password/mobile/request', {
+        mobile: '+919912988310',
+        countryCode: '+91',
+      }),
+    );
+    expect(await screen.findByLabelText('Verification code')).toBeInTheDocument();
+    expect(screen.getByText('Code sent to +919912988310. The code expires in 10 minutes.')).toBeInTheDocument();
+  });
+
+  it('blocks an invalid local number before contacting the API', async () => {
+    renderResetFlow();
+
+    fireEvent.change(screen.getByLabelText('Country code'), { target: { value: 'IN' } });
+    fireEvent.change(screen.getByLabelText('Registered mobile number'), {
+      target: { value: '123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
+
+    expect(
+      await screen.findByText('Enter a valid mobile number for the selected country code.'),
+    ).toBeInTheDocument();
+    expect(publicPostMock).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Verification code')).not.toBeInTheDocument();
+  });
+
+  it('rejects a wrong OTP, then opens the password window and confirms without the old password', async () => {
+    publicPostMock.mockImplementation(async (path: string, body?: unknown) => {
+      if (path === '/auth/password/mobile/request') {
+        return { message: 'Verification code sent.', expiresIn: 600 };
+      }
+      if (path === '/auth/password/mobile/verify') {
+        const code = (body as { code?: string } | undefined)?.code;
+        if (code !== '123456') throw new Error('Invalid or expired OTP');
+        return { ticket: 'ticket-1', expiresIn: 300 };
+      }
+      if (path === '/auth/password/mobile/confirm') {
+        return { success: true };
+      }
+      throw new Error(`Unexpected path ${path}`);
+    });
+    renderResetFlow();
+
+    fireEvent.change(screen.getByLabelText('Country code'), { target: { value: 'US' } });
+    fireEvent.change(screen.getByLabelText('Registered mobile number'), {
+      target: { value: '(555) 123-4567' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
+
+    const codeInput = await screen.findByLabelText('Verification code');
+    const resend = screen.getByRole('button', { name: /Resend code/ });
+    expect(resend).toBeDisabled();
+    expect(resend).toHaveTextContent('Resend code in');
+
+    fireEvent.change(codeInput, { target: { value: '000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }));
+    expect(await screen.findByText('Invalid or expired OTP')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('New password')).not.toBeInTheDocument();
+
+    fireEvent.change(codeInput, { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }));
+
+    expect(await screen.findByPlaceholderText('New password')).toBeInTheDocument();
+    expect(screen.getByText('Use a strong password. Your old password is not required.')).toBeInTheDocument();
+    expect(publicPostMock).toHaveBeenCalledWith('/auth/password/mobile/verify', {
+      mobile: '+15551234567',
+      countryCode: '+1',
+      code: '123456',
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('New password'), {
+      target: { value: 'StrongPass1!x' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+
+    await waitFor(() =>
+      expect(publicPostMock).toHaveBeenCalledWith('/auth/password/mobile/confirm', {
+        mobile: '+15551234567',
+        ticket: 'ticket-1',
+        newPassword: 'StrongPass1!x',
+      }),
+    );
+    const confirmCall = publicPostMock.mock.calls.find(
+      (call) => call[0] === '/auth/password/mobile/confirm',
+    );
+    expect(confirmCall?.[1]).not.toHaveProperty('currentPassword');
+    expect(await screen.findByText('Password reset. You can sign in now.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in with your new password' })).toBeInTheDocument();
+  });
+
+  it('keeps the password window closed when opened without an OTP ticket', () => {
+    renderResetFlow('/password/reset');
+
+    expect(screen.getByText('Verify your registered mobile number first.')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('New password')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Start password reset' })).toHaveAttribute(
+      'href',
+      '/password/forgot',
+    );
+  });
+});
