@@ -337,81 +337,94 @@ export class OrganisationsService {
 
     // Uploaded object keys are the only accepted evidence. Client-supplied
     // document keys are deliberately ignored.
-    const documentKeys = documents.length
-      ? await this.storeRegistrationDocuments(organisation.id, documents)
-      : [];
-    const assessment = assessOrganisationVerification({
-      name: organisation.name,
-      legalName: organisation.legalName,
-      officialEmail,
-      registrationNumber: dto.registrationNumber ?? null,
-      contactPhone: dto.contactPhone,
-      website: dto.website,
-      totalStudents: dto.totalStudents,
-      documentKeys,
-      adminName: `${dto.admin.firstName} ${dto.admin.lastName}`.trim(),
-    });
-    const status: 'UNDER_REVIEW' | 'SUBMITTED' = assessment.manualReviewRequired
-      ? 'UNDER_REVIEW'
-      : 'SUBMITTED';
+    try {
+      const documentKeys = documents.length
+        ? await this.storeRegistrationDocuments(organisation.id, documents)
+        : [];
+      const assessment = assessOrganisationVerification({
+        name: organisation.name,
+        legalName: organisation.legalName,
+        officialEmail,
+        registrationNumber: dto.registrationNumber ?? null,
+        contactPhone: dto.contactPhone,
+        website: dto.website,
+        totalStudents: dto.totalStudents,
+        documentKeys,
+        adminName: `${dto.admin.firstName} ${dto.admin.lastName}`.trim(),
+      });
+      const status: 'UNDER_REVIEW' | 'SUBMITTED' = assessment.manualReviewRequired
+        ? 'UNDER_REVIEW'
+        : 'SUBMITTED';
 
-    await this.prisma.withElevated(async (tx) => {
-      await tx.organisation.update({
-        where: { id: organisation.id },
-        data: { status, verificationSubmittedAt: new Date() },
+      await this.prisma.withElevated(async (tx) => {
+        await tx.organisation.update({
+          where: { id: organisation.id },
+          data: { status, verificationSubmittedAt: new Date() },
+        });
+        await tx.organisationVerification.create({
+          data: {
+            tenantId: organisation.id,
+            stage: 'INITIAL',
+            status: 'PENDING',
+            decisionSource: 'DETERMINISTIC_SUPPORT',
+            riskLevel: assessment.riskLevel,
+            manualReviewRequired: assessment.manualReviewRequired,
+            criteria: assessment.criteria as unknown as Prisma.InputJsonValue,
+            documentKeys: documentKeys as unknown as Prisma.InputJsonValue,
+            notes: 'Submitted through the public onboarding form',
+          },
+        });
+        const primaryMembership = await tx.organisationMembership.findFirst({
+          where: { tenantId: organisation.id, isPrimary: true },
+          select: { userId: true },
+        });
+        await tx.notification.create({
+          data: {
+            tenantId: organisation.id,
+            userId: primaryMembership?.userId ?? null,
+            channel: 'EMAIL',
+            templateKey: VERIFICATION_TEMPLATE_KEYS.submitted,
+            recipient: adminEmail,
+            subject: 'ExamNexus organisation registration received',
+            body: `Organisation ${organisation.name} (${organisation.slug}) was submitted for verification. Risk level: ${assessment.riskLevel}. Reviewer action is recorded in the admin verification queue.`,
+          },
+        });
       });
-      await tx.organisationVerification.create({
-        data: {
-          tenantId: organisation.id,
-          stage: 'INITIAL',
-          status: 'PENDING',
-          decisionSource: 'DETERMINISTIC_SUPPORT',
-          riskLevel: assessment.riskLevel,
-          manualReviewRequired: assessment.manualReviewRequired,
-          criteria: assessment.criteria as unknown as Prisma.InputJsonValue,
-          documentKeys: documentKeys as unknown as Prisma.InputJsonValue,
-          notes: 'Submitted through the public onboarding form',
-        },
-      });
-      const primaryMembership = await tx.organisationMembership.findFirst({
-        where: { tenantId: organisation.id, isPrimary: true },
-        select: { userId: true },
-      });
-      await tx.notification.create({
-        data: {
-          tenantId: organisation.id,
-          userId: primaryMembership?.userId ?? null,
-          channel: 'EMAIL',
-          templateKey: VERIFICATION_TEMPLATE_KEYS.submitted,
-          recipient: adminEmail,
-          subject: 'ExamNexus organisation registration received',
-          body: `Organisation ${organisation.name} (${organisation.slug}) was submitted for verification. Risk level: ${assessment.riskLevel}. Reviewer action is recorded in the admin verification queue.`,
-        },
-      });
-    });
 
-    await this.audit.record({
-      actorUserId: null,
-      actorEmail: adminEmail,
-      tenantId: organisation.id,
-      action: 'organisation.register',
-      resourceType: 'organisation',
-      resourceId: organisation.id,
-      newValues: { name: organisation.name, slug: organisation.slug, status },
-    });
+      await this.audit.record({
+        actorUserId: null,
+        actorEmail: adminEmail,
+        tenantId: organisation.id,
+        action: 'organisation.register',
+        resourceType: 'organisation',
+        resourceId: organisation.id,
+        newValues: { name: organisation.name, slug: organisation.slug, status },
+      });
 
-    const emailToken = await this.auth.issueEmailVerification(
-      await this.primaryAdminId(organisation.id),
-      organisation.id,
-    );
-    const dev = this.config.get<string>('app.environment') !== 'production';
-    return {
-      organisationId: organisation.id,
-      slug: organisation.slug,
-      status,
-      ...(dev ? { emailVerificationToken: emailToken } : {}),
-      ...(dev ? {} : { note: 'Registration recorded for verification. You will be notified after review.' }),
-    };
+      let emailToken: string | undefined;
+      try {
+        emailToken = await this.auth.issueEmailVerification(
+          await this.primaryAdminId(organisation.id),
+          organisation.id,
+        );
+      } catch {
+        // Registration is already persisted; a missing dev token must not block onboarding.
+      }
+      const dev = this.config.get<string>('app.environment') !== 'production';
+      return {
+        organisationId: organisation.id,
+        slug: organisation.slug,
+        status,
+        ...(dev && emailToken ? { emailVerificationToken: emailToken } : {}),
+        ...(dev ? {} : { note: 'Registration recorded for verification. You will be notified after review.' }),
+      };
+    } catch (error) {
+      // Avoid leaving a partially-created organisation that blocks retries with a conflict.
+      await this.prisma
+        .withElevated((tx) => tx.organisation.delete({ where: { id: organisation.id } }))
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
   /**

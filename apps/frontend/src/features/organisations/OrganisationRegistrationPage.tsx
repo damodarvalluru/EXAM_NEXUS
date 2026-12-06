@@ -93,7 +93,7 @@ export function OrganisationRegistrationPage() {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<FormInput, unknown, FormValues>({ resolver: zodResolver(schema) });
+  } = useForm<FormInput, unknown, FormValues>({ resolver: zodResolver(schema), mode: 'onBlur' });
 
   const addDocuments = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []).slice(0, 5 - documents.length);

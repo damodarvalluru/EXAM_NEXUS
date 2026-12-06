@@ -94,9 +94,9 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => void logout().then(() => navigate('/login'))}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-muted transition hover:bg-surface-2 hover:text-ink"
+            className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] text-muted transition-all duration-200 hover:bg-danger/[0.06] hover:text-danger"
           >
-            <Icon size={16} className="shrink-0" />
+            <Icon size={16} className="shrink-0 transition-transform duration-200 group-hover:scale-110" />
             <span className="flex-1 text-left">{item.label}</span>
           </button>
         </li>
@@ -108,16 +108,16 @@ export function AppShell() {
           to={item.path!}
           onClick={() => setOpen(false)}
           className={({ isActive }) =>
-            `flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] no-underline transition ${
+            `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-200 ${
               isActive
-                ? 'bg-brand/10 font-medium text-brand'
+                ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgba(37,99,235,1)]'
                 : 'text-muted hover:bg-surface-2 hover:text-ink'
             }`
           }
         >
-          <Icon size={16} className="shrink-0" />
+          <Icon size={16} className="shrink-0 transition-transform duration-200 group-hover:scale-110" />
           <span className="flex-1">{item.label}</span>
-          <span className="text-[10px] text-muted">P{item.phase}</span>
+          <span className={`text-[10px] ${item.path ? '' : ''} opacity-70`}>P{item.phase}</span>
         </NavLink>
       </li>
     );
@@ -125,11 +125,11 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line bg-surface px-4 lg:px-6">
+      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line/70 bg-surface/75 px-4 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_rgba(15,23,42,0.04)] backdrop-blur-xl lg:px-6">
         <div className="flex items-center gap-3">
           <Link
             to="/admin/login"
-            className="rounded-lg p-2 text-brand no-underline hover:bg-brand/10"
+            className="rounded-xl p-2 text-brand no-underline transition hover:bg-brand/10"
             aria-label="Super Admin sign in"
             title="Super Admin sign in"
           >
@@ -137,26 +137,26 @@ export function AppShell() {
           </Link>
           <button
             type="button"
-            className="rounded-lg p-2 text-muted hover:bg-surface-2 lg:hidden"
+            className="rounded-xl p-2 text-muted transition hover:bg-surface-2 hover:text-ink lg:hidden"
             onClick={() => setOpen((value) => !value)}
             aria-label="Toggle navigation"
           >
             {open ? <X size={20} /> : <Menu size={20} />}
           </button>
-          <Link to="/" className="flex items-center gap-2 no-underline">
-            <span className="grid h-9 w-9 place-items-center rounded-lg bg-brand text-sm font-bold text-brand-strong">
+          <Link to="/" className="group flex items-center gap-2.5 no-underline">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[linear-gradient(135deg,#2563eb_0%,#4f46e5_100%)] text-sm font-bold text-white shadow-[0_6px_16px_rgba(37,99,235,0.35)] transition-transform duration-200 group-hover:scale-[1.03]">
               EX
             </span>
-            <span className="text-base font-semibold tracking-tight">ExamNexus</span>
+            <span className="text-base font-bold tracking-tight text-ink">ExamNexus</span>
           </Link>
-          <span className="ml-2 hidden rounded-md border border-line px-2 py-0.5 text-[11px] text-muted sm:inline">
-            Phases 2–7 delivered
+          <span className="ml-2 hidden rounded-full border border-brand/15 bg-brand/[0.06] px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-brand sm:inline">
+            Phases 2-7 delivered
           </span>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            className="rounded-lg p-2 text-muted hover:bg-surface-2"
+            className="rounded-xl border border-transparent p-2 text-muted transition hover:border-line hover:bg-surface-2 hover:text-ink"
             onClick={toggle}
             aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
@@ -192,10 +192,10 @@ export function AppShell() {
         <aside
           className={`${open ? 'block' : 'hidden'} lg:sticky lg:top-16 lg:block lg:h-[calc(100vh-4rem)] lg:w-72 lg:shrink-0`}
         >
-          <nav className="h-full overflow-y-auto border-b border-line bg-surface p-3 lg:border-b-0 lg:border-r">
+          <nav className="h-full overflow-y-auto border-b border-line/70 bg-surface/60 p-3 backdrop-blur-md lg:border-b-0 lg:border-r">
             {workspace.length > 0 && (
               <>
-                <p className="px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-muted">
+                <p className="px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90">
                   Workspace
                 </p>
                 <ul className="space-y-0.5">{workspace.map(renderLink)}</ul>
@@ -203,7 +203,7 @@ export function AppShell() {
             )}
             {planned.length > 0 && (
               <>
-                <p className="mt-4 px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-muted">
+                <p className="mt-5 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90">
                   Planned
                 </p>
                 <ul className="space-y-0.5">
@@ -213,16 +213,16 @@ export function AppShell() {
                         to={`/module/${item.slug}`}
                         onClick={() => setOpen(false)}
                         className={({ isActive }) =>
-                          `flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] no-underline transition ${
+                          `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-200 ${
                             isActive
-                              ? 'bg-brand/10 font-medium text-brand'
+                              ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgba(37,99,235,1)]'
                               : 'text-muted hover:bg-surface-2 hover:text-ink'
                           }`
                         }
                       >
-                        <item.icon size={16} className="shrink-0" />
+                        <item.icon size={16} className="shrink-0 transition-transform duration-200 group-hover:scale-110" />
                         <span className="flex-1">{item.label}</span>
-                        <span className="text-[10px] text-muted">P{item.phase}</span>
+                        <span className="text-[10px] opacity-70">P{item.phase}</span>
                       </NavLink>
                     </li>
                   ))}
@@ -238,7 +238,7 @@ export function AppShell() {
       </div>
 
       <nav
-        className="fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-4 rounded-2xl border border-line/80 bg-surface/95 p-1.5 shadow-[0_12px_35px_rgba(15,23,42,0.2)] backdrop-blur lg:inset-x-auto lg:right-6 lg:w-96"
+        className="fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-4 rounded-2xl border border-line/70 bg-surface/80 p-1.5 shadow-[0_12px_35px_rgba(15,23,42,0.18),0_0_0_1px_rgba(255,255,255,0.4)] backdrop-blur-xl lg:inset-x-auto lg:right-6 lg:w-96"
         aria-label="Quick navigation"
       >
         {[

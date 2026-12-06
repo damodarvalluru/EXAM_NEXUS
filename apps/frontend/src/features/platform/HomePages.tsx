@@ -54,33 +54,109 @@ export function HomePage() {
   return (
     <div className="mx-auto max-w-6xl space-y-8 home-enter">
       <section className="home-hero overflow-hidden rounded-3xl px-6 py-10 sm:px-10 sm:py-14">
-        <div className="relative z-10 max-w-2xl">
-          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-brand">
-            <Sparkles size={15} /> ExamNexus
-          </p>
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight text-ink sm:text-5xl">
-            Exams, connected with confidence.
-          </h1>
-          <p className="mt-4 max-w-xl text-sm leading-7 text-muted sm:text-base">
-            A focused place for organisations, teams, and candidates to manage secure examinations.
-          </p>
-          {status === 'authenticated' && user ? (
-            <p className="mt-6 inline-flex rounded-full border border-brand/20 bg-brand/10 px-4 py-2 text-sm font-medium text-brand">
-              Welcome back, {user.profile?.firstName ?? user.email}.
+        <div aria-hidden="true" className="hero-grid" />
+        <div aria-hidden="true" className="hero-shine" />
+        <div className="relative z-10 flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="home-eyebrow">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand/10">
+                <Sparkles size={13} />
+              </span>
+              ExamNexus Platform
             </p>
-          ) : (
-            <div className="mt-7 flex flex-wrap gap-3">
-              <Link to="/login" className="home-primary-action">
-                Log in <ArrowRight size={16} />
-              </Link>
-              <Link to="/register" className="home-secondary-action">
-                Create an account
-              </Link>
+            <h1 className="mt-5 text-4xl font-extrabold tracking-tight text-ink sm:text-5xl lg:text-[3.4rem] lg:leading-[1.08]">
+              Exams, connected with{' '}
+              <span className="text-gradient-brand">confidence.</span>
+            </h1>
+            <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg">
+              A focused place for organisations, teams, and candidates to manage secure examinations
+              with clarity and control.
+            </p>
+            {status === 'authenticated' && user ? (
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <p className="inline-flex items-center gap-2 rounded-full border border-brand/20 bg-brand/[0.08] px-4 py-2 text-sm font-medium text-brand shadow-sm">
+                  <span className="h-2 w-2 rounded-full bg-success shadow-[0_0_0_4px_rgba(5,150,105,0.12)]" />
+                  Welcome back, {user.profile?.firstName ?? user.email}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-8 flex flex-wrap gap-3">
+                <Link to="/login" className="home-primary-action">
+                  Log in <ArrowRight size={16} />
+                </Link>
+                <Link to="/register" className="home-secondary-action">
+                  Create an account
+                </Link>
+              </div>
+            )}
+            <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted">
+              <span className="inline-flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                Secure by design
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand" />
+                Role-based access
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                Real-time monitoring
+              </span>
             </div>
-          )}
+          </div>
+
+          <div className="relative mx-auto w-full max-w-sm lg:mx-0 lg:mb-2">
+            <div className="absolute -inset-4 rounded-[2rem] bg-gradient-to-br from-brand/20 via-indigo-400/10 to-cyan-400/10 blur-2xl" aria-hidden="true" />
+            <div className="relative rounded-2xl border border-white/40 bg-surface/80 p-5 shadow-[0_20px_50px_rgba(15,23,42,0.14)] backdrop-blur-xl dark:border-white/10">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">Live overview</p>
+                  <p className="mt-1 text-sm font-semibold text-ink">Examination control</p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 text-[10px] font-semibold text-success">
+                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  Active
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-line/70 bg-surface-2/80 p-3">
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-muted">Integrity</p>
+                  <p className="mt-1 text-lg font-bold text-ink">99.9%</p>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
+                    <div className="h-full w-[92%] rounded-full bg-[linear-gradient(90deg,#2563eb,#6366f1)]" />
+                  </div>
+                </div>
+                <div className="rounded-xl border border-line/70 bg-surface-2/80 p-3">
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-muted">Monitoring</p>
+                  <p className="mt-1 text-lg font-bold text-ink">Live</p>
+                  <div className="mt-2 flex gap-1">
+                    {[40, 65, 45, 80, 55, 70].map((h, i) => (
+                      <div key={i} className="flex-1 rounded-full bg-brand/15" style={{ height: 22 }}>
+                        <div className="mt-auto w-full rounded-full bg-[linear-gradient(180deg,#60a5fa,#2563eb)]" style={{ height: `${h}%`, marginTop: `${100 - h}%` }} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 space-y-2">
+                {[
+                  { label: 'Identity verified', tone: 'bg-success' },
+                  { label: 'Session encrypted', tone: 'bg-brand' },
+                  { label: 'Audit trail recorded', tone: 'bg-indigo-400' },
+                ].map((row) => (
+                  <div key={row.label} className="flex items-center gap-2.5 rounded-lg border border-line/60 bg-surface/70 px-3 py-2">
+                    <span className={`h-1.5 w-1.5 rounded-full ${row.tone}`} />
+                    <span className="text-[11px] font-medium text-muted">{row.label}</span>
+                    <CheckCircle2 size={13} className="ml-auto text-success/80" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
         <div aria-hidden="true" className="home-orb home-orb-one" />
         <div aria-hidden="true" className="home-orb home-orb-two" />
+        <div aria-hidden="true" className="home-orb home-orb-three" />
       </section>
 
       <section className="home-panel" aria-labelledby="home-procedures-heading">

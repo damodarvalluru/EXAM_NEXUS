@@ -75,41 +75,49 @@ export function LoginPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-4 py-10">
-      <Card title="Sign in" subtitle="Organisation and candidate portal">
-        <form onSubmit={onSubmit} className="space-y-4" noValidate>
+    <div className="relative mx-auto flex max-w-md flex-col gap-4 py-10">
+      <div aria-hidden="true" className="pointer-events-none absolute -top-10 left-1/2 h-56 w-56 -translate-x-1/2 rounded-full bg-brand/15 blur-3xl" />
+      <div className="relative mb-2 text-center">
+        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[linear-gradient(135deg,#2563eb_0%,#4f46e5_100%)] text-base font-bold text-white shadow-[0_10px_28px_rgba(37,99,235,0.35)]">
+          EX
+        </div>
+        <p className="mt-4 text-xs font-semibold uppercase tracking-[0.18em] text-brand">Welcome back</p>
+      </div>
+      <Card title="Sign in" subtitle="Organisation and candidate portal" className="relative overflow-hidden shadow-[0_18px_50px_rgba(15,23,42,0.10)]">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-brand/10 blur-2xl" />
+        <form onSubmit={onSubmit} className="relative space-y-4" noValidate>
           <div>
-            <label htmlFor="identifier" className="mb-1 block text-xs font-medium">
+            <label htmlFor="identifier" className="mb-1.5 block text-xs font-medium text-ink">
               Official organisation email or username
             </label>
             <input
               id="identifier"
               autoComplete="username"
-              className="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm"
+              className="input"
               {...register('identifier')}
             />
             {errors.identifier && <p className="mt-1 text-xs text-danger">{errors.identifier.message}</p>}
           </div>
           <div>
-            <label htmlFor="password" className="mb-1 block text-xs font-medium">
+            <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-ink">
               Password
             </label>
             <input
               id="password"
               type="password"
               autoComplete="current-password"
-              className="w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm"
+              className="input"
               {...register('password')}
             />
             {errors.password && <p className="mt-1 text-xs text-danger">{errors.password.message}</p>}
           </div>
-          {submitError && <p className="text-xs text-danger">{submitError}</p>}
+          {submitError && <p className="rounded-lg border border-danger/20 bg-danger/[0.06] px-3 py-2 text-xs text-danger">{submitError}</p>}
           <Button type="submit" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? 'Verifying…' : 'Sign in'}
+            {isSubmitting ? 'Verifying...' : 'Sign in'}
           </Button>
         </form>
 
-        <div className="my-4 flex items-center gap-3 text-xs text-muted">
+        <div className="my-5 flex items-center gap-3 text-xs text-muted">
           <span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" />
         </div>
         <Button
@@ -119,19 +127,19 @@ export function LoginPage() {
           onClick={onGoogle}
           disabled={!googleConfigured || googleWorking || isSubmitting}
         >
-          {googleWorking ? 'Opening Google…' : 'Continue with Google'}
+          {googleWorking ? 'Opening Google...' : 'Continue with Google'}
         </Button>
         {!googleConfigured && (
-          <p className="mt-2 text-xs text-muted">
+          <p className="mt-2 text-xs leading-relaxed text-muted">
             Google sign-in is not configured for this deployment. Use your registered official email or
             username.
           </p>
         )}
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-          <Link to="/register" className="text-brand no-underline">Register an organisation</Link>
-          <Link to="/password/forgot" className="text-brand no-underline">Forgot password?</Link>
-          <Link to="/verify-certificate" className="text-brand no-underline">Verify a certificate</Link>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <Link to="/register" className="font-medium text-brand no-underline hover:underline">Register an organisation</Link>
+          <Link to="/password/forgot" className="font-medium text-brand no-underline hover:underline">Forgot password?</Link>
+          <Link to="/verify-certificate" className="font-medium text-brand no-underline hover:underline">Verify a certificate</Link>
         </div>
       </Card>
     </div>
