@@ -1,8 +1,9 @@
 export default () => {
   const environment = process.env.NODE_ENV ?? 'development';
+  const normalizeOrigin = (value: string): string => value.trim().replace(/\/+$/, '');
   const corsOrigins = (process.env.CORS_ORIGINS ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173')
     .split(',')
-    .map((origin) => origin.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
   // Vite can fall back to 5174 when 5173 is occupied. Keep that development
   // port usable without widening the production allow-list.
@@ -13,8 +14,13 @@ export default () => {
   // sends that origin to the backend even though the call is same-origin to the
   // user. Keep it allow-listed when the backend runs in production.
   if (environment === 'production') {
-    const publicWebOrigin = process.env.WEB_PUBLIC_URL?.trim();
-    for (const origin of [publicWebOrigin, 'https://examnexus-five.vercel.app']) {
+    const publicWebOrigin = process.env.WEB_PUBLIC_URL ? normalizeOrigin(process.env.WEB_PUBLIC_URL) : '';
+    for (const origin of [
+      publicWebOrigin,
+      'https://examnexus-five.vercel.app',
+      'https://examnexus-mr-damodar.vercel.app',
+      'https://examnexus-git-main-mr-damodar.vercel.app',
+    ]) {
       if (origin && !corsOrigins.includes(origin)) corsOrigins.push(origin);
     }
   }
@@ -39,11 +45,14 @@ export default () => {
   return {
     app: {
       environment,
-      port: Number.parseInt(process.env.API_PORT ?? '3000', 10),
+      port: Number.parseInt(process.env.API_PORT ?? process.env.PORT ?? '3000', 10),
       corsOrigin: corsOrigins[0] ?? 'http://localhost:5173',
       corsOrigins,
       jsonBodyLimit: process.env.API_JSON_BODY_LIMIT?.trim() || '25mb',
       cookieDomain: process.env.COOKIE_DOMAIN ?? 'localhost',
+      trustProxy:
+        (process.env.TRUST_PROXY ?? (environment === 'production' ? 'true' : 'false')).toLowerCase() ===
+        'true',
     },
   database: {
     url: process.env.DATABASE_URL ?? '',

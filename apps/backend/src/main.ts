@@ -24,6 +24,9 @@ async function bootstrap(): Promise<void> {
   });
   const config = app.get(ConfigService);
   const production = config.get<string>('app.environment') === 'production';
+  if (config.get<boolean>('app.trustProxy')) {
+    app.set('trust proxy', 1);
+  }
 
   // CORS is registered first so even payload/parser errors carry the headers
   // the browser needs to surface the real status instead of "Failed to fetch".
@@ -133,7 +136,7 @@ async function bootstrap(): Promise<void> {
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, swaggerConfig));
 
   const port = config.getOrThrow<number>('app.port');
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
   // eslint-disable-next-line no-console
   console.log(`ExamNexus API listening on http://localhost:${port}/api/v1`);
 }

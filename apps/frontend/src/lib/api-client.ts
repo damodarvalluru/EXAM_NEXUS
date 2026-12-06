@@ -1,12 +1,18 @@
 import type { ApiResponse, AuthenticatedResult } from '@examnexus/shared';
 
-const configuredApiOrigin = import.meta.env.VITE_API_ORIGIN?.trim();
+const configuredApiOrigin = import.meta.env.VITE_API_ORIGIN?.trim().replace(/\/+$/, '');
 const isLocalApiOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/i.test(
   configuredApiOrigin ?? '',
 );
+const isDifferentVercelOrigin =
+  import.meta.env.PROD &&
+  typeof window !== 'undefined' &&
+  window.location.hostname.endsWith('.vercel.app') &&
+  /^https:\/\/[^/]+\.vercel\.app$/i.test(configuredApiOrigin ?? '') &&
+  configuredApiOrigin !== window.location.origin;
 const API_ORIGIN =
-  configuredApiOrigin && !(import.meta.env.PROD && isLocalApiOrigin)
-    ? configuredApiOrigin.replace(/\/$/, '')
+  configuredApiOrigin && !(import.meta.env.PROD && isLocalApiOrigin) && !isDifferentVercelOrigin
+    ? configuredApiOrigin
     : import.meta.env.PROD
       ? ''
       : 'http://localhost:3000';
@@ -71,6 +77,13 @@ async function readBody<T>(response: Response): Promise<ApiResponse<T>> {
         'PAYLOAD_TOO_LARGE',
       );
     }
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      throw new ApiError(
+        'The backend service is starting up or temporarily unavailable. Please wait a few seconds and try again.',
+        response.status,
+        'BACKEND_UNAVAILABLE',
+      );
+    }
     throw new ApiError('Server returned an invalid response', response.status, 'INVALID_RESPONSE');
   }
 }
@@ -88,6 +101,26 @@ function failureFrom<T>(response: Response, body: ApiResponse<T>): ApiError {
   );
 }
 
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504]);
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function performRequest<T>(method: string, path: string, options: BodyOptions): Promise<{ response: Response; body: ApiResponse<T> }> {
   const url = options.raw ? `${API_ORIGIN}${path}` : `${API_BASE}${path}`;
   const headers: Record<string, string> = {
@@ -97,15 +130,30 @@ async function performRequest<T>(method: string, path: string, options: BodyOpti
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const response = await fetch(url, {
+  const init: RequestInit = {
     method,
     credentials: 'include',
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
-  });
-  const body = await readBody<T>(response);
-  return { response, body };
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await fetch(url, init);
+    try {
+      const body = await readBody<T>(response);
+      return { response, body };
+    } catch (error) {
+      // Retry once when an upstream gateway/cold-start returns a non-JSON 502/503/504
+      // before the NestJS backend has booted.
+      if (attempt === 0 && TRANSIENT_GATEWAY_STATUSES.has(response.status)) {
+        await waitForRetry(2500, options.signal);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new ApiError('The backend service is temporarily unavailable.', 503, 'BACKEND_UNAVAILABLE');
 }
 
 async function refreshSession(): Promise<boolean> {

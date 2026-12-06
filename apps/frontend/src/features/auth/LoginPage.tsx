@@ -52,7 +52,13 @@ export function LoginPage() {
       }
       navigate(from ?? destination(result.user), { replace: true });
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Sign-in failed');
+      setSubmitError(
+        error instanceof TypeError
+          ? 'Could not reach the authentication API. Check that the backend is running and that this origin is allowed.'
+          : error instanceof Error
+            ? error.message
+            : 'Sign-in failed',
+      );
     }
   });
 
