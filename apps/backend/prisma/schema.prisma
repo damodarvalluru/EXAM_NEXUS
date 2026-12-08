@@ -275,6 +275,7 @@ model Organisation {
   deviceRegistrations DeviceRegistration[]
   supportTickets      SupportTicket[]
   resultLinks         ResultLink[]
+  examinationAccessLinks ExaminationAccessLink[]
 
   @@index([status, createdAt])
   @@map("organisations")
@@ -613,6 +614,7 @@ model Examination {
   results        Result[]
   securityPolicy ExaminationSecurityPolicy?
   resultLinks    ResultLink[]
+  accessLinks    ExaminationAccessLink[]
 
   @@index([tenantId, status, startsAt])
   @@index([tenantId, createdAt])
@@ -995,6 +997,43 @@ model ResultLink {
   @@index([tenantId, examinationId])
   @@index([tenantId, status, expiresAt])
   @@map("result_links")
+}
+
+enum ExaminationAccessLinkStatus {
+  ACTIVE
+  CLOSED
+  EXPIRED
+}
+
+/**
+ * Public examination access link generated when an examination is published.
+ * It is separate from ResultLink so the organisation can configure a different
+ * student identifier (and the access lifecycle) for taking the exam versus
+ * retrieving the result.
+ */
+model ExaminationAccessLink {
+  id              String                      @id @default(uuid()) @db.VarChar(36)
+  tenantId        String                      @db.VarChar(36)
+  organisation    Organisation                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  examinationId   String                      @db.VarChar(36)
+  examination     Examination                 @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  token           String                      @unique @db.VarChar(64)
+  identifierType  String                      @default("EMAIL") @db.VarChar(40)
+  identifierLabel String?                     @db.VarChar(120)
+  status          ExaminationAccessLinkStatus @default(ACTIVE)
+  activatedAt     DateTime                    @default(now())
+  expiresAt       DateTime
+  closedAt        DateTime?
+  closedBy        String?                     @db.VarChar(36)
+  createdBy       String?                     @db.VarChar(36)
+  accessCount     Int                         @default(0)
+  lastAccessedAt  DateTime?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  @@index([tenantId, examinationId])
+  @@index([tenantId, status, expiresAt])
+  @@map("examination_access_links")
 }
 
 model Certificate {

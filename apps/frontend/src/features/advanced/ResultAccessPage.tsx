@@ -1,8 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { Download, Printer, ShieldCheck } from 'lucide-react';
-import type { PublicCandidateResultResponse, PublicResultLinkInfo } from '@examnexus/shared';
+import type {
+  PublicCandidateResultResponse,
+  PublicOrganisationOption,
+  PublicResultLinkInfo,
+} from '@examnexus/shared';
 import { ApiError, apiDownloadFile, publicGet, publicPost, saveBlobAsFile } from '../../lib/api-client';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -11,6 +15,7 @@ import { CandidateResultCard } from '../examinations/CandidatePortalPage';
 
 export function ResultAccessPage() {
   const { token = '' } = useParams<{ token: string }>();
+  const [organisationId, setOrganisationId] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [resultData, setResultData] = useState<PublicCandidateResultResponse | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -23,9 +28,23 @@ export function ResultAccessPage() {
     queryFn: ({ signal }) => publicGet<PublicResultLinkInfo>(`/public/results/links/${encodeURIComponent(token)}`, { signal }),
   });
 
+  const organisationsQuery = useQuery({
+    queryKey: ['public', 'approved-organisations'],
+    retry: false,
+    queryFn: ({ signal }) =>
+      publicGet<PublicOrganisationOption[]>('/public/organisations/approved', { signal }),
+  });
+
+  useEffect(() => {
+    if (!organisationId && linkQuery.data?.organisationId) {
+      setOrganisationId(linkQuery.data.organisationId);
+    }
+  }, [linkQuery.data, organisationId]);
+
   const lookup = useMutation({
     mutationFn: () =>
       publicPost<PublicCandidateResultResponse>(`/public/results/links/${encodeURIComponent(token)}/lookup`, {
+        organisationId,
         identifier: identifier.trim(),
       }),
     onSuccess: (response) => {
@@ -36,7 +55,7 @@ export function ResultAccessPage() {
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!identifier.trim()) return;
+    if (!identifier.trim() || !organisationId) return;
     lookup.mutate();
   };
 
@@ -50,7 +69,7 @@ export function ResultAccessPage() {
         `/public/results/links/${encodeURIComponent(token)}/download`,
         {
           method: 'POST',
-          body: { identifier: idValue },
+          body: { organisationId, identifier: idValue },
           skipAuth: true,
           defaultFileName: 'examination-result.xlsx',
         },
@@ -115,23 +134,59 @@ export function ResultAccessPage() {
         subtitle={`Enter your ${linkInfo.identifierLabel} to view or download your individual result.`}
       >
         <form onSubmit={handleSubmit} className="space-y-3">
-          <div>
-            <label htmlFor="result-identifier-input" className="mb-1.5 block text-xs font-medium text-ink">
-              {linkInfo.identifierLabel}
-            </label>
-            <div className="flex flex-wrap gap-2">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="result-organisation-select" className="mb-1.5 block text-xs font-medium text-ink">
+                Organisation
+              </label>
+              <select
+                id="result-organisation-select"
+                className="input w-full"
+                value={organisationId}
+                onChange={(event) => setOrganisationId(event.target.value)}
+                required
+              >
+                <option value="">Select an approved organisation</option>
+                {(organisationsQuery.data ?? []).map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name}
+                  </option>
+                ))}
+                {!organisationId && (
+                  <option value={linkInfo.organisationId}>{linkInfo.organisationName}</option>
+                )}
+              </select>
+              {organisationsQuery.isError && (
+                <span className="mt-1 block text-[11px] text-danger">
+                  Could not load the organisation list. The link's organisation is preselected.
+                </span>
+              )}
+            </div>
+            <div>
+              <label htmlFor="result-identifier-input" className="mb-1.5 block text-xs font-medium text-ink">
+                {linkInfo.identifierLabel}
+              </label>
               <input
                 id="result-identifier-input"
-                className="input flex-1"
+                className="input w-full"
                 placeholder={`Enter your ${linkInfo.identifierLabel}`}
                 value={identifier}
                 onChange={(event) => setIdentifier(event.target.value)}
                 required
               />
-              <Button type="submit" disabled={lookup.isPending || !identifier.trim()}>
-                {lookup.isPending ? 'Checking…' : 'View Result'}
-              </Button>
             </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" disabled={lookup.isPending || !identifier.trim() || !organisationId}>
+              {lookup.isPending ? 'Checking…' : 'View Result'}
+            </Button>
+            <button
+              type="button"
+              className="text-xs font-medium text-brand"
+              onClick={() => setOrganisationId(linkInfo.organisationId)}
+            >
+              Use link organisation
+            </button>
           </div>
           {lookup.isError && (
             <p className="rounded-lg border border-danger/20 bg-danger/[0.06] px-3 py-2 text-xs text-danger">

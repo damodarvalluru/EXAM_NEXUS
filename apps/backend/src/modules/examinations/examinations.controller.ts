@@ -6,6 +6,7 @@ import { RequirePermissions } from '../../common/decorators/require-permissions.
 import { TenantScoped } from '../../common/decorators/tenant-scoped.decorator';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { ExaminationsService } from './examinations.service';
+import { ExaminationAccessLinksService } from './examination-access-links.service';
 import {
   BulkQuestionsDto,
   CreateCandidateCredentialsDto,
@@ -24,7 +25,10 @@ import {
 @TenantScoped()
 @Controller('examinations')
 export class ExaminationsController {
-  constructor(private readonly examinations: ExaminationsService) {}
+  constructor(
+    private readonly examinations: ExaminationsService,
+    private readonly accessLinks: ExaminationAccessLinksService,
+  ) {}
 
   @Get('question-banks')
   @RequirePermissions(PERMISSIONS.ORG_QUESTION_BANK_READ)
@@ -170,6 +174,17 @@ export class ExaminationsController {
   @ApiOperation({ summary: 'Validate and publish an immutable examination version' })
   publish(@Param('id') id: string, @CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
     return this.examinations.publish(principal.tenantId!, id, principal, request);
+  }
+
+  @Post(':id/access-link')
+  @RequirePermissions(PERMISSIONS.ORG_EXAMINATIONS_MANAGE)
+  @ApiOperation({ summary: 'Regenerate the public examination access link using the organisation identifier settings' })
+  regenerateAccessLink(
+    @Param('id') id: string,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.accessLinks.regenerateLink(principal.tenantId!, id, principal, request);
   }
 
   @Post(':id/status')

@@ -17,6 +17,22 @@ import type { ExaminationSnapshot, SnapshotQuestion } from './grading';
 export const RESULT_LINK_EXPIRY_DAYS = 27;
 export const RESULT_LINK_EXPIRY_MS = RESULT_LINK_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
 
+/**
+ * Examination-access links must stay valid long enough for the scheduled window
+ * plus a grace period for late admissions. The 90-day floor keeps an immediate
+ * exam link usable even when no end date was configured.
+ */
+export const EXAMINATION_LINK_EXPIRY_DAYS = 90;
+export const EXAMINATION_LINK_EXPIRY_MS = EXAMINATION_LINK_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+export const EXAMINATION_LINK_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function computeExaminationLinkExpiry(activatedAt: Date, examEndsAt?: Date | null): Date {
+  const base = new Date(activatedAt.getTime() + EXAMINATION_LINK_EXPIRY_MS);
+  if (!examEndsAt) return base;
+  const closing = new Date(examEndsAt.getTime() + EXAMINATION_LINK_GRACE_MS);
+  return closing.getTime() > base.getTime() ? closing : base;
+}
+
 const VALID_RESULT_IDENTIFIERS = new Set<ResultAccessIdentifierType>([
   'ROLL_NUMBER',
   'STUDENT_ID',
@@ -144,6 +160,28 @@ export function resolveResultIdentifierLabel(
     ? RESULT_IDENTIFIER_LABELS[identifierType as ResultAccessIdentifierType]
     : RESULT_IDENTIFIER_LABELS.ROLL_NUMBER;
 }
+
+/** Student-login identifiers are a subset of the result identifiers. */
+export function resolveStudentIdentifierLabel(
+  identifierType: StudentLoginIdentifier | string,
+  customLabel?: string | null,
+): string {
+  return resolveResultIdentifierLabel(identifierType as ResultAccessIdentifierType, customLabel);
+}
+
+const VALID_LOGIN_IDENTIFIERS = new Set<StudentLoginIdentifier>([
+  'EMAIL',
+  'STUDENT_ID',
+  'ROLL_NUMBER',
+  'REGISTRATION_NUMBER',
+  'USERNAME',
+  'CANDIDATE_CODE',
+]);
+
+export function isStudentLoginIdentifier(value: unknown): value is StudentLoginIdentifier {
+  return typeof value === 'string' && VALID_LOGIN_IDENTIFIERS.has(value as StudentLoginIdentifier);
+}
+
 
 export interface CandidateIdentifierFields {
   candidateCode: string;

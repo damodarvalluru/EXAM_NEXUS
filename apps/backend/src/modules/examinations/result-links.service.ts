@@ -426,6 +426,7 @@ export class ResultLinksService {
     return {
       examinationId: link.examinationId,
       examinationTitle: link.examination.title,
+      organisationId: link.tenantId,
       organisationName: link.organisation.name,
       organisationSlug: link.organisation.slug,
       identifierType,
@@ -471,7 +472,11 @@ export class ResultLinksService {
     }
   }
 
-  async lookupPublicResult(token: string, rawIdentifier: string): Promise<PublicCandidateResultResponse> {
+  async lookupPublicResult(
+    token: string,
+    rawIdentifier: string,
+    organisationId?: string,
+  ): Promise<PublicCandidateResultResponse> {
     const identifier = rawIdentifier.trim();
     if (!identifier) {
       throw new BadRequestException({
@@ -481,6 +486,12 @@ export class ResultLinksService {
     }
 
     const link = await this.loadAndValidateActiveLink(token);
+    if (organisationId && organisationId.trim() !== link.tenantId) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'No published result is available for the selected organisation.',
+      });
+    }
     const identifierType = (link.identifierType || 'ROLL_NUMBER') as ResultAccessIdentifierType;
     const identifierLabel = resolveResultIdentifierLabel(identifierType, link.identifierLabel);
 
@@ -648,8 +659,9 @@ export class ResultLinksService {
   async buildSingleResultExcel(
     token: string,
     rawIdentifier: string,
+    organisationId?: string,
   ): Promise<{ buffer: Buffer; fileName: string }> {
-    const data = await this.lookupPublicResult(token, rawIdentifier);
+    const data = await this.lookupPublicResult(token, rawIdentifier, organisationId);
     return ResultLinksService.renderCandidateScorecardWorkbook(
       data.link.organisationName,
       data.candidate.name,

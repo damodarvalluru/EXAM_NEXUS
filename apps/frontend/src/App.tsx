@@ -55,6 +55,7 @@ import { QuestionBankPage } from './features/examinations/QuestionBankPage';
 import { AdvancedEvaluationPage } from './features/advanced/EvaluationPages';
 import { OrganisationResultsPage } from './features/advanced/OrganisationResultsPage';
 import { ResultAccessPage } from './features/advanced/ResultAccessPage';
+import { ExaminationAccessPage } from './features/examinations/ExaminationAccessPage';
 import { ResultApprovalPage } from './features/advanced/ResultApprovalPage';
 import { ResultSettingsPage } from './features/advanced/ResultSettingsPage';
 import { ProctoringPage } from './features/advanced/ProctoringPages';
@@ -449,6 +450,7 @@ function RoutesContent() {
         />
         <Route path="verify-certificate" element={<CertificateVerificationPage />} />
         <Route path="results/:token" element={<ResultAccessPage />} />
+        <Route path="exam-access/:token" element={<ExaminationAccessPage />} />
         <Route
           path="candidate/exams"
           element={

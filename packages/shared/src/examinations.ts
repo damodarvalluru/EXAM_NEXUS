@@ -1,5 +1,6 @@
 import type { AttemptStatus, ExamStatus, ExamType, QuestionType } from './enums';
-import type { ResultAccessIdentifierType } from './organisations';
+import type { ResultAccessIdentifierType, StudentLoginIdentifier } from './organisations';
+import type { AuthenticatedResult } from './auth';
 
 /** Views returned by the Phase 4 examination APIs. No correct answers are ever exposed to candidates. */
 export interface QuestionOptionView {
@@ -73,6 +74,7 @@ export interface ResultLinkView {
 export interface PublicResultLinkInfo {
   examinationId: string;
   examinationTitle: string;
+  organisationId: string;
   organisationName: string;
   organisationSlug: string;
   identifierType: ResultAccessIdentifierType;
@@ -81,6 +83,137 @@ export interface PublicResultLinkInfo {
   expiresAt: string;
   remainingDays: number;
 }
+
+export type ExaminationAccessLinkStatus = 'ACTIVE' | 'CLOSED' | 'EXPIRED';
+
+export interface ExaminationAccessLinkView {
+  id: string;
+  tenantId: string;
+  examinationId: string;
+  examinationTitle?: string;
+  token: string;
+  accessPath: string;
+  identifierType: StudentLoginIdentifier;
+  identifierLabel: string;
+  status: ExaminationAccessLinkStatus;
+  activatedAt: string;
+  expiresAt: string;
+  closedAt: string | null;
+  accessCount: number;
+  lastAccessedAt: string | null;
+  remainingDays: number;
+  createdAt: string;
+}
+
+/**
+ * Safe public metadata for the exam-access portal. Deliberately excludes the
+ * examination instructions and questions; those are only returned after the
+ * organisation, student identifier, password, enrolment and eligibility have
+ * all been verified.
+ */
+export interface PublicExaminationLinkInfo {
+  examinationId: string;
+  examinationTitle: string;
+  organisationId: string;
+  organisationName: string;
+  organisationSlug: string;
+  identifierType: StudentLoginIdentifier;
+  identifierLabel: string;
+  activatedAt: string;
+  expiresAt: string;
+  remainingDays: number;
+  durationMinutes: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  passwordRequired: true;
+}
+
+export interface PublicOrganisationOption {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface PublicCandidateIdentity {
+  candidateCode: string;
+  name: string;
+  matchedIdentifierLabel: string;
+  matchedIdentifierValue: string;
+}
+
+export interface PublicExamAccessReadiness {
+  examinationId: string;
+  examinationTitle: string;
+  instructions: string | null;
+  durationMinutes: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  totalMarks: number;
+  maxAttempts: number;
+  passingMarks: number | null;
+}
+
+export type PublicExaminationVerificationResponse =
+  | {
+      status: 'READY';
+      session: AuthenticatedResult;
+      exam: PublicExamAccessReadiness;
+      candidate: PublicCandidateIdentity;
+    }
+  | {
+      status: 'ENROLMENT_REQUIRED';
+      reason: 'STUDENT_NOT_FOUND' | 'NOT_ENROLLED';
+      candidate?: PublicCandidateIdentity | null;
+    };
+
+export interface PublicExamAccessVerifyInput {
+  organisationId: string;
+  identifier: string;
+  password: string;
+}
+
+export interface PublicInstantEnrolmentInput {
+  organisationId: string;
+  /** The student-entered login identifier value, retained so the candidate row is created correctly. */
+  identifier: string;
+  /** The password the student entered; it becomes their portal password when a portal account is created. */
+  password: string;
+  adminEmail: string;
+  adminPassword: string;
+  candidate: {
+    firstName: string;
+    lastName: string;
+    email?: string;
+    candidateCode?: string;
+    studentId?: string;
+    rollNumber?: string;
+    registrationNumber?: string;
+    username?: string;
+    customIdentifier?: string;
+    phone?: string;
+  };
+}
+
+export interface PublicInstantEnrolmentResult {
+  status: 'ENROLLED';
+  candidateId: string;
+  candidateCode: string;
+  portalCredentialCreated: boolean;
+}
+
+export interface PublicBulkEnrolmentInput {
+  organisationId: string;
+  adminEmail: string;
+  adminPassword: string;
+  fileName: string;
+  contentBase64: string;
+  mapping?: Record<string, string>;
+  duplicateStrategy?: 'SKIP' | 'FAIL' | 'UPDATE';
+  sendEmail?: boolean;
+  /** Optional shared portal password applied to every imported row. */
+  manualPassword?: string;
+}
+
 
 export interface PublicCandidateResultResponse {
   link: PublicResultLinkInfo;
@@ -119,6 +252,7 @@ export interface ExamView {
   questionCount: number;
   sections: ExamSectionView[];
   activeResultLink?: ResultLinkView | null;
+  activeExaminationLink?: ExaminationAccessLinkView | null;
   createdAt: string;
 }
 

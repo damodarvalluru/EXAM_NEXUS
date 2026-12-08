@@ -34,6 +34,7 @@ import {
 } from './grading';
 import { parseQuestionImportFile } from './question-import';
 import { normalizeResultDisplayConfig, normalizeStudentLoginConfig } from './result-config';
+import { ExaminationAccessLinksService } from './examination-access-links.service';
 import { ResultLinksService } from './result-links.service';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import type {
@@ -78,6 +79,7 @@ export class ExaminationsService {
     private readonly crypto: CryptoService,
     @Optional() private readonly notifications?: NotificationDispatchService,
     @Optional() private readonly resultLinks?: ResultLinksService,
+    @Optional() private readonly accessLinks?: ExaminationAccessLinksService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -655,6 +657,13 @@ export class ExaminationsService {
         principal?.userId,
         publishedAt,
       );
+      await this.accessLinks?.ensureActiveLinkForExamTx(
+        tx,
+        tenantId,
+        examId,
+        principal?.userId,
+        publishedAt,
+      );
     });
     await this.audit.record({
       actorUserId: principal?.userId,
@@ -1172,6 +1181,31 @@ export class ExaminationsService {
         activeResultLink = this.resultLinks.toView(link);
       }
     }
+
+    const accessLinkDelegate = (tx as unknown as {
+      examinationAccessLink?: {
+        findFirst?: (
+          args: unknown,
+        ) => Promise<Parameters<ExaminationAccessLinksService['toView']>[0] | null>;
+      };
+    }).examinationAccessLink;
+    let activeExaminationLink: ExamView['activeExaminationLink'] = null;
+    if (accessLinkDelegate?.findFirst && this.accessLinks) {
+      const accessLink = await accessLinkDelegate.findFirst({
+        where: {
+          tenantId: exam.tenantId,
+          examinationId: exam.id,
+          status: 'ACTIVE',
+          closedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        include: { examination: { select: { title: true } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (accessLink) {
+        activeExaminationLink = this.accessLinks.toView(accessLink);
+      }
+    }
     return {
       id: exam.id,
       title: exam.title,
@@ -1195,6 +1229,7 @@ export class ExaminationsService {
       questionCount: sections.reduce((sum, section) => sum + section.questionIds.length, 0),
       sections,
       activeResultLink,
+      activeExaminationLink,
       createdAt: exam.createdAt.toISOString(),
     };
   }

@@ -24,6 +24,7 @@ import {
   type MemberView,
   type OrganisationDetail,
   type OrganisationView,
+  type PublicOrganisationOption,
   type RegisterOrganisationResult,
   type ResultDisplayConfig,
   type ReviewDecision,
@@ -1811,8 +1812,63 @@ export class OrganisationsService {
     return { assigned };
   }
 
-  async getStudentLoginConfig(tenantId: string): Promise<StudentLoginConfig> {
-    const org = await this.prisma.withTenant(tenantId, (tx) =>
+  /**
+   * Public instant-enrolment entry point. The caller must already have verified
+   * that the requesting organisation administrator holds ORG_CANDIDATES_MANAGE;
+   * this method only resolves the organisation's current login policy and
+   * provisions the candidate portal account with the student-supplied password.
+   */
+  async provisionCandidatePortalCredentials(params: {
+    tenantId: string;
+    candidateId: string;
+    email: string;
+    username: string | null;
+    firstName: string;
+    lastName: string;
+    manualPassword: string;
+    requirePasswordChange?: boolean;
+    sendEmail?: boolean;
+    request: RequestWithContext;
+  }): Promise<CandidateImportCredential> {
+    const org = await this.prisma.withTenant(params.tenantId, (tx) =>
+      tx.organisation.findUnique({
+        where: { id: params.tenantId },
+        select: { name: true, slug: true, studentLoginConfig: true },
+      }),
+    );
+    const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
+    return this.provisionCandidatePortalAccount({
+      tenantId: params.tenantId,
+      candidateId: params.candidateId,
+      email: params.email,
+      username: params.username,
+      firstName: params.firstName,
+      lastName: params.lastName,
+      organisationName: org?.name ?? 'ExamNexus',
+      organisationSlug: org?.slug ?? '',
+      allowedIdentifiers: loginCfg.allowedIdentifiers,
+      manualPassword: params.manualPassword,
+      requirePasswordChange: params.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin,
+      sendEmail: params.sendEmail ?? true,
+      request: params.request,
+    });
+  }
+
+  /** Approved organisations exposed to the public student access portals. */
+  async listApprovedOrganisations(): Promise<PublicOrganisationOption[]> {
+    return this.prisma.withElevated(
+      (tx) =>
+        tx.organisation.findMany({
+          where: { status: 'APPROVED', deletedAt: null },
+          select: { id: true, name: true, slug: true },
+          orderBy: { name: 'asc' },
+          take: 500,
+        }),
+      { transaction: false },
+    );
+  }
+
+  async getStudentLoginConfig(tenantId: string): Promise<StudentLoginConfig> {    const org = await this.prisma.withTenant(tenantId, (tx) =>
       tx.organisation.findUniqueOrThrow({ where: { id: tenantId }, select: { studentLoginConfig: true } }),
     );
     return normalizeStudentLoginConfig(org.studentLoginConfig);
