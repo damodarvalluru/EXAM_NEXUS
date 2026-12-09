@@ -75,6 +75,23 @@ describe('tenant scoping extension', () => {
     expect(linkCount).toHaveBeenCalledWith({ where: { id: 'link-1', tenantId: 'tenant-1' } });
   });
 
+  it('scopes examination access link reads to the active tenant', async () => {
+    const query = jest.fn(async (args: any) => args);
+
+    await runInTenantScope({ tenantId: 'tenant-1', elevated: false }, async () => {
+      await allOperations({
+        model: 'ExaminationAccessLink',
+        operation: 'findFirst',
+        args: { where: { examinationId: 'exam-1', status: 'ACTIVE' } },
+        query,
+      });
+    });
+
+    expect(query).toHaveBeenCalledWith({
+      where: { examinationId: 'exam-1', status: 'ACTIVE', tenantId: 'tenant-1' },
+    });
+  });
+
   it('fails closed outside a tenant context and for platform-only models', async () => {
     const query = jest.fn(async (args: any) => args);
 

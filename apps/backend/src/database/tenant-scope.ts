@@ -35,7 +35,7 @@ const TENANT_MODELS = new Set([
   'CandidateExamination', 'ExaminationAttempt', 'CandidateAnswer', 'Submission',
   'Evaluation', 'Result', 'Certificate', 'Integration', 'IntegrationCredential',
   'IntegrationPermission', 'WebhookEndpoint', 'WebhookEvent',
-  'ExaminationSecurityEvent', 'RiskAssessment', 'ExamSession',
+  'ExaminationSecurityEvent', 'ExaminationAccessLink', 'RiskAssessment', 'ExamSession',
   'DeviceRegistration', 'Subscription', 'Payment', 'FileObject', 'ResultLink',
 ]);
 
