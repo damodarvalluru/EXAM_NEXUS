@@ -227,6 +227,7 @@ describe('Phase 2 and 3 screens', () => {
     vi.mocked(publicGet).mockResolvedValueOnce({
       examinationId: 'exam-1',
       examinationTitle: 'Midterm Physics',
+      organisationId: 'org-apex',
       organisationName: 'Apex Academy',
       organisationSlug: 'apex',
       identifierType: 'ROLL_NUMBER',
@@ -240,6 +241,7 @@ describe('Phase 2 and 3 screens', () => {
       link: {
         examinationId: 'exam-1',
         examinationTitle: 'Midterm Physics',
+        organisationId: 'org-apex',
         organisationName: 'Apex Academy',
         organisationSlug: 'apex',
         identifierType: 'ROLL_NUMBER',

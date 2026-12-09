@@ -152,7 +152,9 @@ export function ResultAccessPage() {
                     {org.name}
                   </option>
                 ))}
-                {!organisationId && (
+                {!(
+                  organisationsQuery.data ?? []
+                ).some((org) => org.id === linkInfo.organisationId) && (
                   <option value={linkInfo.organisationId}>{linkInfo.organisationName}</option>
                 )}
               </select>
