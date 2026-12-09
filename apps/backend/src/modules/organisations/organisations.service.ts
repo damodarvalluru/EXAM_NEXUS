@@ -831,78 +831,65 @@ export class OrganisationsService {
 
   async dashboard(tenantId: string) {
     return this.prisma.withTenant(tenantId, async (tx) => {
-      const organisation = await tx.organisation.findUniqueOrThrow({ where: { id: tenantId } });
-      const safe = async <T>(work: Promise<T>, fallback: T): Promise<T> => {
+      const organisation = await tx.organisation.findUnique({ where: { id: tenantId } });
+      if (!organisation) {
+        throw new NotFoundException({
+          code: ERROR_CODES.NOT_FOUND,
+          message: 'Organisation not found',
+        });
+      }
+
+      // Run sequentially: Prisma interactive transactions do not support concurrent queries on the same tx.
+      const safe = async <T>(work: () => Promise<T>, fallback: T): Promise<T> => {
         try {
-          return await work;
+          return await work();
         } catch {
           return fallback;
         }
       };
 
-      const [
-        users,
-        activeUsers,
-        candidates,
-        verifiedCandidates,
-        examinations,
-        scheduledExaminations,
-        liveExaminations,
-        completedExaminations,
-        integrations,
-        connectedIntegrations,
-        failedIntegrations,
-        attempts,
-        questionBanks,
-        questions,
-        publishedResults,
-        pendingEvaluations,
-        activeResultLinks,
-        recentExaminations,
-        roles,
-      ] = await Promise.all([
-        safe(tx.user.count({ where: { tenantId, deletedAt: null } }), 0),
-        safe(tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }), 0),
-        safe(tx.candidate.count({ where: { tenantId } }), 0),
-        safe(tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }), 0),
-        safe(tx.examination.count({ where: { tenantId } }), 0),
-        safe(tx.examination.count({ where: { tenantId, status: 'SCHEDULED' } }), 0),
-        safe(tx.examination.count({ where: { tenantId, status: 'LIVE' } }), 0),
-        safe(tx.examination.count({ where: { tenantId, status: 'COMPLETED' } }), 0),
-        safe(tx.integration.count({ where: { tenantId } }), 0),
-        safe(tx.integration.count({ where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } } }), 0),
-        safe(tx.integration.count({ where: { tenantId, status: 'FAILED' } }), 0),
-        safe(tx.examinationAttempt.count({ where: { tenantId } }), 0),
-        safe(tx.questionBank.count({ where: { tenantId } }), 0),
-        safe(tx.question.count({ where: { tenantId, isActive: true } }), 0),
-        safe(tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }), 0),
-        safe(tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }), 0),
-        safe(
-          (tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }).resultLink?.count
-            ? (tx as unknown as { resultLink: { count: (args: unknown) => Promise<number> } }).resultLink.count({
-                where: { tenantId, status: 'ACTIVE', closedAt: null, expiresAt: { gt: new Date() } },
-              })
-            : Promise.resolve(0),
-          0,
-        ),
-        safe(
+      const users = await safe(() => tx.user.count({ where: { tenantId, deletedAt: null } }), 0);
+      const activeUsers = await safe(() => tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }), 0);
+      const candidates = await safe(() => tx.candidate.count({ where: { tenantId } }), 0);
+      const verifiedCandidates = await safe(() => tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }), 0);
+      const examinations = await safe(() => tx.examination.count({ where: { tenantId } }), 0);
+      const scheduledExaminations = await safe(() => tx.examination.count({ where: { tenantId, status: 'SCHEDULED' } }), 0);
+      const liveExaminations = await safe(() => tx.examination.count({ where: { tenantId, status: 'LIVE' } }), 0);
+      const completedExaminations = await safe(() => tx.examination.count({ where: { tenantId, status: 'COMPLETED' } }), 0);
+      const integrations = await safe(() => tx.integration.count({ where: { tenantId } }), 0);
+      const connectedIntegrations = await safe(() => tx.integration.count({ where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } } }), 0);
+      const failedIntegrations = await safe(() => tx.integration.count({ where: { tenantId, status: 'FAILED' } }), 0);
+      const attempts = await safe(() => tx.examinationAttempt.count({ where: { tenantId } }), 0);
+      const questionBanks = await safe(() => tx.questionBank.count({ where: { tenantId } }), 0);
+      const questions = await safe(() => tx.question.count({ where: { tenantId, isActive: true } }), 0);
+      const publishedResults = await safe(() => tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }), 0);
+      const pendingEvaluations = await safe(() => tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }), 0);
+      const activeResultLinks = await safe(() => {
+        const delegate = (tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }).resultLink;
+        if (!delegate?.count) return Promise.resolve(0);
+        return delegate.count({
+          where: { tenantId, status: 'ACTIVE', closedAt: null, expiresAt: { gt: new Date() } },
+        });
+      }, 0);
+      const recentExaminations = await safe(
+        () =>
           tx.examination.findMany({
             where: { tenantId },
             orderBy: { createdAt: 'desc' },
             take: 5,
             select: { id: true, title: true, status: true, startsAt: true },
           }),
-          [],
-        ),
-        safe(
+        [] as Array<{ id: string; title: string; status: string; startsAt: Date | null }>,
+      );
+      const roles = await safe(
+        () =>
           tx.role.findMany({
             where: { tenantId },
             include: { _count: { select: { users: true } } },
             orderBy: { name: 'asc' },
           }),
-          [],
-        ),
-      ]);
+        [] as Array<{ name: string; _count: { users: number } }>,
+      );
       return {
         organisation: this.toOrganisationView(organisation),
         counts: {

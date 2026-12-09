@@ -89,16 +89,23 @@ export class ExaminationsService {
   async listBanks(tenantId: string): Promise<QuestionBankView[]> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const banks = await tx.questionBank.findMany({ orderBy: { createdAt: 'desc' } });
-      return Promise.all(
-        banks.map(async (bank) => ({
-          id: bank.id,
-          name: bank.name,
-          description: bank.description,
-          category: bank.category,
-          questionCount: await tx.question.count({ where: { bankId: bank.id } }),
-          createdAt: bank.createdAt.toISOString(),
-        })),
-      );
+      if (banks.length === 0) return [];
+
+      const counts = await tx.question.groupBy({
+        by: ['bankId'],
+        where: { bankId: { in: banks.map((bank) => bank.id) } },
+        _count: { _all: true },
+      });
+      const countMap = new Map(counts.map((row) => [row.bankId, row._count._all]));
+
+      return banks.map((bank) => ({
+        id: bank.id,
+        name: bank.name,
+        description: bank.description,
+        category: bank.category,
+        questionCount: countMap.get(bank.id) ?? 0,
+        createdAt: bank.createdAt.toISOString(),
+      }));
     });
   }
 
@@ -380,17 +387,21 @@ export class ExaminationsService {
         ...(query.status ? { status: query.status as Prisma.ExaminationWhereInput['status'] } : {}),
         ...(query.search ? { title: { contains: query.search } } : {}),
       };
-      const [rows, total] = await Promise.all([
-        tx.examination.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          skip: (query.page - 1) * query.pageSize,
-          take: query.pageSize,
-        }),
-        tx.examination.count({ where }),
-      ]);
+      const rows = await tx.examination.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      });
+      const total = await tx.examination.count({ where });
+
+      const items: ExamView[] = [];
+      for (const row of rows) {
+        items.push(await this.toExamView(tx, row));
+      }
+
       return {
-        items: await Promise.all(rows.map((row) => this.toExamView(tx, row))),
+        items,
         total,
         page: query.page,
         pageSize: query.pageSize,
@@ -1139,22 +1150,23 @@ export class ExaminationsService {
   ): Promise<ExamSectionView[]> {
     const sections = await tx.examinationSection.findMany({ where: { examinationId: examId }, orderBy: { position: 'asc' } });
     const sets = await tx.questionSet.findMany({ where: { tenantId, name: { startsWith: `exam:${examId}:section:` } } });
-    return Promise.all(
-      sections.map(async (section) => {
-        const set = sets.find((item) => item.name === `exam:${examId}:section:${section.id}`);
-        const items = set
-          ? await tx.questionSetItem.findMany({ where: { setId: set.id }, orderBy: { position: 'asc' } })
-          : [];
-        return {
-          id: section.id,
-          name: section.name,
-          description: section.description,
-          position: section.position,
-          marks: section.marks,
-          questionIds: items.map((item) => item.questionId),
-        };
-      }),
-    );
+
+    const result: ExamSectionView[] = [];
+    for (const section of sections) {
+      const set = sets.find((item) => item.name === `exam:${examId}:section:${section.id}`);
+      const items = set
+        ? await tx.questionSetItem.findMany({ where: { setId: set.id }, orderBy: { position: 'asc' } })
+        : [];
+      result.push({
+        id: section.id,
+        name: section.name,
+        description: section.description,
+        position: section.position,
+        marks: section.marks,
+        questionIds: items.map((item) => item.questionId),
+      });
+    }
+    return result;
   }
 
   private async toExamView(tx: Prisma.TransactionClient, exam: Examination): Promise<ExamView> {
