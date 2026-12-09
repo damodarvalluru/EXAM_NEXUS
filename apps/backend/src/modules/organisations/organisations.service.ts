@@ -1396,18 +1396,16 @@ export class OrganisationsService {
             }
           : {}),
       };
-      const [rows, total] = await Promise.all([
-        tx.candidate.findMany({
-          where,
-          include: {
-            exams: { where: { eligible: true }, select: { examinationId: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-          skip: (query.page - 1) * query.pageSize,
-          take: query.pageSize,
-        }),
-        tx.candidate.count({ where }),
-      ]);
+      const rows = await tx.candidate.findMany({
+        where,
+        include: {
+          exams: { where: { eligible: true }, select: { examinationId: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      });
+      const total = await tx.candidate.count({ where });
       const userIds = rows.map((row) => row.userId).filter((id): id is string => Boolean(id));
       const users = userIds.length
         ? await this.prisma.withElevated((elevatedTx) =>
