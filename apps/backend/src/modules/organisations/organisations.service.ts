@@ -832,6 +832,14 @@ export class OrganisationsService {
   async dashboard(tenantId: string) {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const organisation = await tx.organisation.findUniqueOrThrow({ where: { id: tenantId } });
+      const safe = async <T>(work: Promise<T>, fallback: T): Promise<T> => {
+        try {
+          return await work;
+        } catch {
+          return fallback;
+        }
+      };
+
       const [
         users,
         activeUsers,
@@ -853,38 +861,47 @@ export class OrganisationsService {
         recentExaminations,
         roles,
       ] = await Promise.all([
-        tx.user.count({ where: { tenantId, deletedAt: null } }),
-        tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }),
-        tx.candidate.count({ where: { tenantId } }),
-        tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }),
-        tx.examination.count({ where: { tenantId } }),
-        tx.examination.count({ where: { tenantId, status: 'SCHEDULED' } }),
-        tx.examination.count({ where: { tenantId, status: 'LIVE' } }),
-        tx.examination.count({ where: { tenantId, status: 'COMPLETED' } }),
-        tx.integration.count({ where: { tenantId } }),
-        tx.integration.count({ where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } } }),
-        tx.integration.count({ where: { tenantId, status: 'FAILED' } }),
-        tx.examinationAttempt.count({ where: { tenantId } }),
-        tx.questionBank.count({ where: { tenantId } }),
-        tx.question.count({ where: { tenantId, isActive: true } }),
-        tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }),
-        tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }),
-        (tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }).resultLink?.count
-          ? (tx as unknown as { resultLink: { count: (args: unknown) => Promise<number> } }).resultLink.count({
-              where: { tenantId, status: 'ACTIVE', closedAt: null, expiresAt: { gt: new Date() } },
-            })
-          : Promise.resolve(0),
-        tx.examination.findMany({
-          where: { tenantId },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-          select: { id: true, title: true, status: true, startsAt: true },
-        }),
-        tx.role.findMany({
-          where: { tenantId },
-          include: { _count: { select: { users: true } } },
-          orderBy: { name: 'asc' },
-        }),
+        safe(tx.user.count({ where: { tenantId, deletedAt: null } }), 0),
+        safe(tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }), 0),
+        safe(tx.candidate.count({ where: { tenantId } }), 0),
+        safe(tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }), 0),
+        safe(tx.examination.count({ where: { tenantId } }), 0),
+        safe(tx.examination.count({ where: { tenantId, status: 'SCHEDULED' } }), 0),
+        safe(tx.examination.count({ where: { tenantId, status: 'LIVE' } }), 0),
+        safe(tx.examination.count({ where: { tenantId, status: 'COMPLETED' } }), 0),
+        safe(tx.integration.count({ where: { tenantId } }), 0),
+        safe(tx.integration.count({ where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } } }), 0),
+        safe(tx.integration.count({ where: { tenantId, status: 'FAILED' } }), 0),
+        safe(tx.examinationAttempt.count({ where: { tenantId } }), 0),
+        safe(tx.questionBank.count({ where: { tenantId } }), 0),
+        safe(tx.question.count({ where: { tenantId, isActive: true } }), 0),
+        safe(tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }), 0),
+        safe(tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }), 0),
+        safe(
+          (tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }).resultLink?.count
+            ? (tx as unknown as { resultLink: { count: (args: unknown) => Promise<number> } }).resultLink.count({
+                where: { tenantId, status: 'ACTIVE', closedAt: null, expiresAt: { gt: new Date() } },
+              })
+            : Promise.resolve(0),
+          0,
+        ),
+        safe(
+          tx.examination.findMany({
+            where: { tenantId },
+            orderBy: { createdAt: 'desc' },
+            take: 5,
+            select: { id: true, title: true, status: true, startsAt: true },
+          }),
+          [],
+        ),
+        safe(
+          tx.role.findMany({
+            where: { tenantId },
+            include: { _count: { select: { users: true } } },
+            orderBy: { name: 'asc' },
+          }),
+          [],
+        ),
       ]);
       return {
         organisation: this.toOrganisationView(organisation),
