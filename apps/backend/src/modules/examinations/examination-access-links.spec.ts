@@ -6,6 +6,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ExaminationAccessLinksService } from './examination-access-links.service';
+import {
+  examinationLoginConfigHash,
+  legacyExaminationStudentLoginConfig,
+} from './student-login-config';
 
 const REQUEST = { ip: '127.0.0.1' } as never;
 
@@ -86,6 +90,7 @@ function makeTx(
     candidates?: Array<Record<string, unknown>>;
     assignment?: Record<string, unknown> | null;
     studentUser?: Record<string, unknown> | null;
+    credential?: Record<string, unknown> | null;
     adminUser?: Record<string, unknown> | null;
     adminRoles?: Array<Record<string, unknown>>;
     candidateConflict?: boolean;
@@ -134,7 +139,7 @@ function makeTx(
       upsert: jest.fn(async () => ({})),
     },
     examinationCandidateCredential: {
-      findUnique: jest.fn(async () => null),
+      findUnique: jest.fn(async () => config.credential ?? null),
       upsert: jest.fn(async ({ create }: { create: Record<string, unknown> }) => create),
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => data),
     },
@@ -205,23 +210,25 @@ function errorCode(error: unknown): string | undefined {
 }
 
 describe('ExaminationAccessLinksService public portal', () => {
-  it('returns the public examination details without exposing the portal password', async () => {
+  it('returns only access metadata without exposing examination details or credentials', async () => {
     const tx = makeTx();
     const { service } = makeService(tx);
 
     const info = await service.getPublicLinkInfo('token-1');
 
     expect(info).toMatchObject({
-      examinationId: 'exam-1',
-      examinationTitle: 'Midterm Physics',
       organisationId: 'tenant-1',
       organisationName: 'Apex Academy',
       identifierType: 'ROLL_NUMBER',
       identifierLabel: 'Roll Number',
-      durationMinutes: 60,
       passwordRequired: true,
     });
     expect(info).not.toHaveProperty('password');
+    expect(info).not.toHaveProperty('examinationTitle');
+    expect(info).not.toHaveProperty('instructions');
+    expect(info).not.toHaveProperty('durationMinutes');
+    expect(info).not.toHaveProperty('startsAt');
+    expect(info).not.toHaveProperty('endsAt');
   });
 
   it('rejects a link that the organisation has closed', async () => {
@@ -475,6 +482,55 @@ describe('ExaminationAccessLinksService public portal', () => {
       'candidate-password-hash',
       'AdminSetPass#123',
     );
+  });
+
+  it('keeps the exam password-change requirement until the portal password actually changed', async () => {
+    const config = legacyExaminationStudentLoginConfig('ROLL_NUMBER', null);
+    const tx = makeTx({
+      candidates: [{
+        id: 'cand-1',
+        userId: 'user-student',
+        candidateCode: 'C-1',
+        firstName: 'Jane',
+        lastName: 'Doe',
+        studentId: null,
+        rollNumber: 'ROLL-1',
+        registrationNumber: null,
+        username: null,
+        customIdentifier: null,
+        email: 'jane@example.com',
+      }],
+      assignment: { eligible: true },
+      credential: {
+        passwordHash: 'student-hash',
+        configHash: examinationLoginConfigHash(config),
+        requirePasswordChange: true,
+        passwordOverride: false,
+        updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+      studentUser: {
+        id: 'user-student',
+        status: 'ACTIVE',
+        passwordHash: 'student-hash',
+        passwordChangedAt: new Date('2026-11-30T00:00:00.000Z'),
+        mustChangePassword: false,
+        memberships: [{ tenantId: 'tenant-1', status: 'ACTIVE' }],
+        mfaMethods: [],
+      },
+    });
+    const { service } = makeService(tx);
+
+    const outcome = await service.verifyPublicAccess(
+      'token-1',
+      { organisationId: 'tenant-1', identifier: 'ROLL-1', password: 'StudentPass123!' },
+      REQUEST,
+    );
+
+    expect(outcome.result).toMatchObject({
+      status: 'READY',
+      exam: { passwordChangeRequired: true },
+    });
+    expect(tx.examinationCandidateCredential.update).not.toHaveBeenCalled();
   });
 
   it('rejects a student whose portal password is wrong', async () => {

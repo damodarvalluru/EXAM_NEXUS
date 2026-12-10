@@ -78,6 +78,6 @@ test('candidate can start an exam, autosave an answer and submit', async ({ page
     // Offline fixtures always publish a result. In live mode the receipt is the
     // durable submit proof; result publication is an organisation policy.
     await expect(page.getByRole('heading', { name: 'Result' })).toBeVisible();
-    await expect(page.getByText(`${receipt.score} / ${receipt.totalMarks} marks`, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${receipt.score} / ${receipt.totalMarks}`, { exact: true })).toBeVisible();
   }
 });

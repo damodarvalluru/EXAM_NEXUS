@@ -56,7 +56,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus('authenticated');
       return true;
     } catch (error) {
-      if (!(error instanceof ApiError) || error.code === 'UNAUTHENTICATED') {
+      if (error instanceof ApiError && (error.status === 401 || error.code === 'UNAUTHENTICATED')) {
+        setUser(null);
+        setStatus('unauthenticated');
+        setAccessToken(null);
+        return true;
+      }
+      if (!(error instanceof ApiError) && !(error instanceof TypeError)) {
         setUser(null);
         setStatus('unauthenticated');
         setAccessToken(null);

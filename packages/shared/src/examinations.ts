@@ -112,8 +112,6 @@ export interface ExaminationAccessLinkView {
  * all been verified.
  */
 export interface PublicExaminationLinkInfo {
-  examinationId: string;
-  examinationTitle: string;
   organisationId: string;
   organisationName: string;
   organisationSlug: string;
@@ -122,9 +120,6 @@ export interface PublicExaminationLinkInfo {
   activatedAt: string;
   expiresAt: string;
   remainingDays: number;
-  durationMinutes: number;
-  startsAt: string | null;
-  endsAt: string | null;
   passwordRequired: true;
 }
 

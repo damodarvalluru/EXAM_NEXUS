@@ -1547,6 +1547,7 @@ export class OrganisationsService {
         ...(query.search
           ? {
               OR: [
+                { id: { contains: query.search } },
                 { candidateCode: { contains: query.search } },
                 { studentId: { contains: query.search } },
                 { rollNumber: { contains: query.search } },
@@ -1623,6 +1624,26 @@ export class OrganisationsService {
     }
     const email = dto.email.toLowerCase().trim();
     const username = dto.username?.trim().toLowerCase() || null;
+    const shouldProvisionCredentials = Boolean(dto.generateCredentials || dto.password);
+    const org = shouldProvisionCredentials
+      ? await this.prisma.withTenant(tenantId, (tx) =>
+          tx.organisation.findUnique({
+            where: { id: tenantId },
+            select: { name: true, slug: true, studentLoginConfig: true },
+          }),
+        )
+      : null;
+    const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
+    let pendingCredentialNotification: {
+      id: string;
+      tenantId: string | null;
+      channel: string;
+      templateKey: string | null;
+      recipient: string;
+      subject: string | null;
+      body: string;
+      status: string;
+    } | null = null;
     const candidate = await this.prisma.withTenant(tenantId, async (tx) => {
       const created = await tx.candidate.create({
         data: {
@@ -1642,30 +1663,34 @@ export class OrganisationsService {
       if (dto.examinationIds?.length) {
         await this.linkCandidateToExamsTx(tx, tenantId, created.id, dto.examinationIds);
       }
-      return tx.candidate.findUniqueOrThrow({ where: { id: created.id } });
+      let registered = await tx.candidate.findUniqueOrThrow({ where: { id: created.id } });
+      if (shouldProvisionCredentials) {
+        const provisioned = await this.provisionCandidatePortalAccount({
+          tenantId,
+          candidateId: registered.id,
+          email,
+          username,
+          firstName: registered.firstName,
+          lastName: registered.lastName,
+          organisationName: org?.name ?? 'ExamNexus',
+          organisationSlug: org?.slug ?? '',
+          allowedIdentifiers: loginCfg.allowedIdentifiers,
+          manualPassword: dto.password,
+          existingUserId: registered.userId ?? undefined,
+          requirePasswordChange: loginCfg.requirePasswordChangeOnFirstLogin,
+          sendEmail: true,
+          request,
+          transaction: tx,
+          deferNotificationDispatch: true,
+        });
+        pendingCredentialNotification = provisioned.pendingNotification ?? null;
+        registered = await tx.candidate.findUniqueOrThrow({ where: { id: created.id } });
+      }
+      return registered;
     });
 
-    if (dto.generateCredentials || dto.password) {
-      const org = await this.prisma.withTenant(tenantId, (tx) =>
-        tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
-      );
-      const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
-      await this.provisionCandidatePortalAccount({
-        tenantId,
-        candidateId: candidate.id,
-        email,
-        username,
-        firstName: candidate.firstName,
-        lastName: candidate.lastName,
-        organisationName: org?.name ?? 'ExamNexus',
-        organisationSlug: org?.slug ?? '',
-        allowedIdentifiers: loginCfg.allowedIdentifiers,
-        manualPassword: dto.password,
-        existingUserId: candidate.userId ?? undefined,
-        requirePasswordChange: loginCfg.requirePasswordChangeOnFirstLogin,
-        sendEmail: true,
-        request,
-      });
+    if (pendingCredentialNotification && this.notifications) {
+      await this.notifications.dispatch(pendingCredentialNotification, request);
     }
 
 
@@ -2211,7 +2236,20 @@ export class OrganisationsService {
     requirePasswordChange: boolean;
     sendEmail: boolean;
     request: RequestWithContext;
-  }): Promise<CandidateImportCredential> {
+    transaction?: Prisma.TransactionClient;
+    deferNotificationDispatch?: boolean;
+  }): Promise<CandidateImportCredential & {
+    pendingNotification?: {
+      id: string;
+      tenantId: string | null;
+      channel: string;
+      templateKey: string | null;
+      recipient: string;
+      subject: string | null;
+      body: string;
+      status: string;
+    } | null;
+  }> {
     const plainPassword = params.manualPassword ?? '';
     if (!isStrongPassword(plainPassword)) {
       throw new BadRequestException({
@@ -2221,12 +2259,13 @@ export class OrganisationsService {
     }
     const passwordHash = await this.crypto.hashSecret(plainPassword);
     if (params.existingUserId) {
-      const existingUser = await this.prisma.withTenant(params.tenantId, (tx) =>
-        tx.user.findFirst({
+      const findExistingUser = (tx: Prisma.TransactionClient) => tx.user.findFirst({
           where: { id: params.existingUserId, email: params.email },
           select: { id: true },
-        }),
-      );
+        });
+      const existingUser = params.transaction
+        ? await findExistingUser(params.transaction)
+        : await this.prisma.withTenant(params.tenantId, findExistingUser);
       if (!existingUser) {
         throw new ConflictException({
           code: ERROR_CODES.CONFLICT,
@@ -2255,7 +2294,7 @@ export class OrganisationsService {
 
     let notificationRow: { id: string; tenantId: string | null; channel: string; templateKey: string | null; recipient: string; subject: string | null; body: string; status: string } | null = null;
 
-    await this.prisma.withTenant(params.tenantId, async (tx) => {
+    const persistAccount = async (tx: Prisma.TransactionClient) => {
       const candidateRole = await tx.role.findFirst({ where: { tenantId: params.tenantId, name: 'CANDIDATE' } });
       if (!candidateRole) {
         throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
@@ -2319,10 +2358,15 @@ export class OrganisationsService {
           },
         });
       }
-    });
+    };
+    if (params.transaction) {
+      await persistAccount(params.transaction);
+    } else {
+      await this.prisma.withTenant(params.tenantId, persistAccount);
+    }
 
     let notificationStatus = params.sendEmail ? 'QUEUED' : 'SKIPPED';
-    if (notificationRow && this.notifications) {
+    if (notificationRow && this.notifications && !params.deferNotificationDispatch) {
       const sent = await this.notifications.dispatch(notificationRow, params.request);
       notificationStatus = sent ? 'SENT' : 'FAILED';
     }
@@ -2333,6 +2377,7 @@ export class OrganisationsService {
       email: params.email,
       username: params.username,
       notificationStatus,
+      ...(params.deferNotificationDispatch ? { pendingNotification: notificationRow } : {}),
     };
   }
 

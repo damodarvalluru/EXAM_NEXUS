@@ -404,8 +404,6 @@ export class ExaminationAccessLinksService {
   private toPublicLinkInfo(link: AccessLinkWithContext): PublicExaminationLinkInfo {
     const identifierType = this.resolveIdentifierType(link);
     return {
-      examinationId: link.examinationId,
-      examinationTitle: link.examination.title,
       organisationId: link.tenantId,
       organisationName: link.organisation.name || EMPTY_ORGANISATION_NAME,
       organisationSlug: link.organisation.slug,
@@ -414,9 +412,6 @@ export class ExaminationAccessLinksService {
       activatedAt: link.activatedAt.toISOString(),
       expiresAt: link.expiresAt.toISOString(),
       remainingDays: ExaminationAccessLinksService.computeRemainingDays(link.expiresAt),
-      durationMinutes: link.examination.durationMinutes,
-      startsAt: link.examination.startsAt?.toISOString() ?? null,
-      endsAt: link.examination.endsAt?.toISOString() ?? null,
       passwordRequired: true,
     };
   }
@@ -871,6 +866,7 @@ export class ExaminationAccessLinksService {
           passwordHash,
           configHash,
           requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+          passwordOverride: false,
         },
       });
     });
@@ -880,6 +876,9 @@ export class ExaminationAccessLinksService {
       credential.requirePasswordChange &&
       !user.mustChangePassword &&
       user.passwordHash &&
+      user.passwordChangedAt &&
+      credential.updatedAt &&
+      user.passwordChangedAt > credential.updatedAt &&
       await this.crypto.verifySecret(user.passwordHash, password)
     ) {
       credential = await this.prisma.withTenant(link.tenantId, (tx) =>

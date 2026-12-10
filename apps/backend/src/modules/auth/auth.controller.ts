@@ -4,6 +4,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  HttpException,
   Param,
   Post,
   Req,
@@ -120,9 +121,16 @@ export class AuthController {
   async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     this.assertOrigin(request);
     const token = this.readRefreshCookie(request);
-    const outcome = await this.auth.refresh(token, request);
-    this.setRefreshCookie(response, outcome.refreshToken ?? '');
-    return outcome.result;
+    try {
+      const outcome = await this.auth.refresh(token, request);
+      this.setRefreshCookie(response, outcome.refreshToken ?? '');
+      return outcome.result;
+    } catch (error) {
+      if (error instanceof HttpException && (error.getStatus() === 401 || error.getStatus() === 403)) {
+        this.clearRefreshCookie(response);
+      }
+      throw error;
+    }
   }
 
   @Post('logout')
@@ -311,7 +319,10 @@ export class AuthController {
   }
 
   private clearRefreshCookie(response: Response): void {
-    response.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
+    const options: CookieOptions = { path: '/api/v1/auth' };
+    const domain = this.config.get<string>('app.cookieDomain');
+    if (domain && domain !== 'localhost') options.domain = domain;
+    response.clearCookie(REFRESH_COOKIE, options);
   }
 
   private readRefreshCookie(request: Request): string {

@@ -776,7 +776,14 @@ export class ExaminationsService {
       const credential = await tx.examinationCandidateCredential.findUnique({
         where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: examId } },
       });
-      if (!credential?.requirePasswordChange) {
+      const user = await tx.user.findUnique({
+        where: { id: principal.userId },
+        select: { mustChangePassword: true },
+      });
+      if (!user) {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate portal account not found' });
+      }
+      if (!credential || (!credential.requirePasswordChange && !user.mustChangePassword)) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'No first-login password change is pending.' });
       }
       const derivedMode = config.passwordMode === 'PREFIX_IDENTIFIER' || config.passwordMode === 'CUSTOM_PATTERN';
@@ -792,7 +799,7 @@ export class ExaminationsService {
       await tx.user.update({
         where: { id: principal.userId },
         data: {
-          ...(derivedMode ? {} : { passwordHash, passwordChangedAt: new Date() }),
+          ...(!derivedMode || user.mustChangePassword ? { passwordHash, passwordChangedAt: new Date() } : {}),
           mustChangePassword: false,
           failedLoginCount: 0,
           lockedUntil: null,
@@ -1075,6 +1082,10 @@ export class ExaminationsService {
           data: { passwordHash, passwordChangedAt: new Date(), mustChangePassword, failedLoginCount: 0, lockedUntil: null },
         }),
       );
+      await tx.examinationCandidateCredential.updateMany({
+        where: { tenantId, candidateId },
+        data: { requirePasswordChange: mustChangePassword, passwordOverride: false },
+      });
       if (dto.sendEmail !== false) {
         notificationRow = await tx.notification.create({
           data: {

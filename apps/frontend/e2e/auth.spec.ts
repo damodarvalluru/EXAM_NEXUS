@@ -23,14 +23,14 @@ test('login page renders stable controls and blocks invalid submissions', async 
   await expect(page.getByRole('link', { name: 'Verify a certificate' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByText('Enter your registered identifier')).toBeVisible();
+  await expect(page.getByText('Enter your username or email')).toBeVisible();
   await expect(page.getByText('Password must be at least 8 characters')).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
 
   await page.locator('#identifier').fill('ab');
   await page.locator('#password').fill('short');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByText('Enter your registered identifier')).toBeVisible();
+  await expect(page.getByText('Enter your username or email')).toHaveCount(0);
   await expect(page.getByText('Password must be at least 8 characters')).toBeVisible();
 });
 

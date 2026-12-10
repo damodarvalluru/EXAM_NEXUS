@@ -373,6 +373,128 @@ describe('Phases 1–4 core workflows', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 
+  it('resets examination overrides and first-login requirements with an administrator password reset', async () => {
+    const tx = {
+      organisation: {
+        findUnique: jest.fn(async () => ({ name: 'Apex Academy', slug: 'apex', studentLoginConfig: null })),
+      },
+      candidate: {
+        findUnique: jest.fn(async () => ({
+          id: 'cand-1',
+          userId: 'user-1',
+          email: 'riya@example.com',
+          firstName: 'Riya',
+          lastName: 'Sen',
+        })),
+      },
+      examinationCandidateCredential: { updateMany: jest.fn(async () => ({ count: 2 })) },
+    };
+    const userUpdate = jest.fn(async () => ({}));
+    const prisma = {
+      withTenant: jest.fn(async (_tenantId: string, work: (transaction: unknown) => Promise<unknown>) => work(tx)),
+      withElevated: jest.fn(async (work: (transaction: unknown) => Promise<unknown>) =>
+        work({ user: { update: userUpdate } })),
+    };
+    const service = new ExaminationsService(
+      prisma as never,
+      { record: jest.fn(async () => undefined) } as never,
+      { hashSecret: jest.fn(async () => 'admin-reset-hash') } as never,
+      undefined as never,
+    );
+
+    await service.resetCandidateCredentials(
+      'tenant-1',
+      'cand-1',
+      {
+        email: 'riya@example.com',
+        password: 'ResetPass#2026',
+        mustChangePassword: true,
+        sendEmail: false,
+      },
+      { userId: 'admin-1' } as never,
+      {} as never,
+    );
+
+    expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
+      data: expect.objectContaining({ passwordHash: 'admin-reset-hash', mustChangePassword: true }),
+    }));
+    expect(tx.examinationCandidateCredential.updateMany).toHaveBeenCalledWith({
+      where: { tenantId: 'tenant-1', candidateId: 'cand-1' },
+      data: { requirePasswordChange: true, passwordOverride: false },
+    });
+  });
+
+  it('updates the global password when a forced exam password change replaces a temporary credential', async () => {
+    const userUpdate = jest.fn(async () => ({}));
+    const credentialUpdate = jest.fn(async () => ({}));
+    const tx = {
+      candidate: { findFirst: jest.fn(async () => ({ id: 'cand-1', userId: 'student-1' })) },
+      candidateExamination: { findUnique: jest.fn(async () => ({ eligible: true })) },
+      examination: {
+        findUnique: jest.fn(async () => ({
+          studentLoginConfig: {
+            identifierType: 'ROLL_NUMBER',
+            identifierLabel: null,
+            passwordMode: 'PREFIX_IDENTIFIER',
+            passwordPrefix: 'student_',
+            passwordSuffix: '',
+            passwordPattern: '',
+            passwordRule: {
+              minLength: 8,
+              requireUppercase: true,
+              requireLowercase: true,
+              requireNumber: true,
+              requireSymbol: true,
+            },
+            requirePasswordChangeOnFirstLogin: true,
+          },
+        })),
+      },
+      examinationCandidateCredential: {
+        findUnique: jest.fn(async () => ({ requirePasswordChange: false })),
+        update: credentialUpdate,
+      },
+      user: {
+        findUnique: jest.fn(async () => ({ mustChangePassword: true })),
+        update: userUpdate,
+      },
+    };
+    const prisma = {
+      withTenant: jest.fn(async (_tenantId: string, work: (transaction: unknown) => Promise<unknown>) => work(tx)),
+    };
+    const service = new ExaminationsService(
+      prisma as never,
+      {} as never,
+      { hashSecret: jest.fn(async () => 'student-new-hash') } as never,
+      undefined as never,
+    );
+
+    await service.changeExamCandidatePassword(
+      'tenant-1',
+      'exam-1',
+      { userId: 'student-1', tenantId: 'tenant-1' } as never,
+      'ChangedPass#2026',
+    );
+
+    expect(userUpdate).toHaveBeenCalledWith({
+      where: { id: 'student-1' },
+      data: expect.objectContaining({
+        passwordHash: 'student-new-hash',
+        passwordChangedAt: expect.any(Date),
+        mustChangePassword: false,
+      }),
+    });
+    expect(credentialUpdate).toHaveBeenCalledWith({
+      where: { candidateId_examinationId: { candidateId: 'cand-1', examinationId: 'exam-1' } },
+      data: {
+        passwordHash: 'student-new-hash',
+        requirePasswordChange: false,
+        passwordOverride: true,
+      },
+    });
+  });
+
   it('imports bulk candidates with exam assignment & credentials via OrganisationsService', async () => {
     const csvBuf = Buffer.from(
       'candidateCode,rollNumber,firstName,lastName,email,password\nC-201,R-201,Kabir,Mehta,kabir@example.com,StrongPass#123\nC-202,R-202,Dup,User,kabir@example.com,OtherPass#456\n',

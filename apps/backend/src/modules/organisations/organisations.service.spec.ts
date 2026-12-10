@@ -315,6 +315,8 @@ describe('OrganisationsService storage adapter', () => {
           candidateId: 'candidate-1',
           existingUserId: 'student-user-1',
           manualPassword: 'StrongPass#123',
+          transaction: tenantTx,
+          deferNotificationDispatch: true,
         }));
         expect(transactionCount).toBe(2);
       });
@@ -367,6 +369,8 @@ describe('OrganisationsService storage adapter', () => {
           requirePasswordChange: true,
           sendEmail: false,
           request,
+          transaction: tx as never,
+          deferNotificationDispatch: true,
         });
 
         expect(userUpdate).toHaveBeenCalledWith({
@@ -383,6 +387,7 @@ describe('OrganisationsService storage adapter', () => {
           data: { userId: 'student-user-1' },
         });
         expect(prisma.withElevated).not.toHaveBeenCalled();
+        expect(prisma.withTenant).not.toHaveBeenCalled();
       });
     });
 
