@@ -11,6 +11,21 @@ function severityTone(severity: StudentPortalRequestView['severity']) {
   return severity === 'HIGH' ? 'danger' : 'warning';
 }
 
+function candidatesLink(item: StudentPortalRequestView): string {
+  const params = new URLSearchParams();
+  params.set('requestId', item.id);
+  if (item.candidateId) params.set('candidateId', item.candidateId);
+  if (item.examinationId) params.set('examinationId', item.examinationId);
+  if (item.rollNumber) params.set('rollNumber', item.rollNumber);
+  if (item.candidateName) params.set('name', item.candidateName);
+  if (item.studentDetails) {
+    for (const [key, value] of Object.entries(item.studentDetails)) {
+      if (typeof value === 'string' && value) params.set(key, value);
+    }
+  }
+  return `/org/candidates?${params.toString()}`;
+}
+
 export function StudentPortalRequestsPage() {
   const queryClient = useQueryClient();
   const requests = useQuery({
@@ -22,6 +37,21 @@ export function StudentPortalRequestsPage() {
   const handle = useMutation({
     mutationFn: (id: string) =>
       apiPost(`/organisations/me/student-access-requests/${encodeURIComponent(id)}/handle`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenant', 'student-access-requests'] }),
+  });
+  const enrol = useMutation({
+    mutationFn: async (item: StudentPortalRequestView) => {
+      if (!item.candidateId) {
+        throw new Error('No existing candidate record was matched. Use Open candidate form to create and enrol the student.');
+      }
+      if (item.examinationId) {
+        await apiPost(`/organisations/me/candidates/${encodeURIComponent(item.candidateId)}/exams`, {
+          examinationIds: [item.examinationId],
+        });
+      }
+      await apiPost(`/organisations/me/student-access-requests/${encodeURIComponent(item.id)}/handle`);
+      return item;
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenant', 'student-access-requests'] }),
   });
 
@@ -36,9 +66,9 @@ export function StudentPortalRequestsPage() {
         title="Student notifications"
         subtitle="Enrolment requests and examination-access issues routed to this organisation."
       />
-      {handle.isError && (
+      {(handle.isError || enrol.isError) && (
         <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
-          {handle.error instanceof Error ? handle.error.message : 'Could not update the notification.'}
+          {enrol.error instanceof Error ? enrol.error.message : handle.error instanceof Error ? handle.error.message : 'Could not update the notification.'}
         </p>
       )}
       {requests.data.length === 0 ? (
@@ -81,12 +111,17 @@ export function StudentPortalRequestsPage() {
                 )}
               </dl>
               <div className="mt-4 flex flex-wrap gap-2">
+                {item.requestType === 'ENROLMENT' && item.candidateId && item.status === 'OPEN' && (
+                  <Button disabled={enrol.isPending} onClick={() => enrol.mutate(item)}>
+                    {enrol.isPending ? 'Enrolling…' : 'Enrol Student'}
+                  </Button>
+                )}
                 {item.requestType === 'ENROLMENT' && (
                   <Link
-                    to={`/org/candidates?requestId=${encodeURIComponent(item.id)}${item.candidateId ? `&candidateId=${encodeURIComponent(item.candidateId)}` : ''}`}
-                    className="inline-flex items-center rounded-md bg-brand px-3 py-2 text-xs font-medium text-white no-underline"
+                    to={candidatesLink(item)}
+                    className="inline-flex items-center rounded-md border border-border px-3 py-2 text-xs font-medium text-ink no-underline hover:bg-surface"
                   >
-                    Enrol Student
+                    {item.candidateId ? 'Open candidate record' : 'Create candidate'}
                   </Link>
                 )}
                 {item.status === 'OPEN' && (

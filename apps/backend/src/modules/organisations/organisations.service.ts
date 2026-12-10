@@ -1043,9 +1043,14 @@ export class OrganisationsService {
             where: { tenantId, objectKey: before.logoKey!, purpose: 'profile:logo' },
           }),
         );
-        if (oldFile) {
+        try {
           await storage.delete(tenantId, before.logoKey);
-          oldObjectDeleted = true;
+        } catch (deleteError) {
+          const missing = deleteError instanceof NotFoundException;
+          if (!missing) throw deleteError;
+        }
+        oldObjectDeleted = true;
+        if (oldFile) {
           await this.prisma.withTenant(tenantId, (tx) =>
             tx.fileObject.delete({ where: { id: oldFile.id } }),
           );
@@ -1057,7 +1062,11 @@ export class OrganisationsService {
           await tx.organisation.update({ where: { id: tenantId }, data: { logoKey: before.logoKey } });
           await tx.fileObject.deleteMany({ where: { tenantId, objectKey } });
         });
-        await storage.delete(tenantId, objectKey);
+        try {
+          await storage.delete(tenantId, objectKey);
+        } catch {
+          // best effort rollback
+        }
       }
       throw error;
     }
@@ -1096,9 +1105,14 @@ export class OrganisationsService {
     );
     let oldObjectDeleted = false;
     try {
-      if (oldFile) {
+      try {
         await this.storage.delete(tenantId, before.logoKey);
-        oldObjectDeleted = true;
+      } catch (deleteError) {
+        const missing = deleteError instanceof NotFoundException;
+        if (!missing) throw deleteError;
+      }
+      oldObjectDeleted = true;
+      if (oldFile) {
         await this.prisma.withTenant(tenantId, (tx) =>
           tx.fileObject.delete({ where: { id: oldFile.id } }),
         );

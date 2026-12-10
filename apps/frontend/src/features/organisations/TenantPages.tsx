@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   DEFAULT_STUDENT_LOGIN_CONFIG,
   PASSWORD_REQUIREMENTS,
@@ -680,6 +680,7 @@ export function TenantRolesPage() {
 
 export function TenantCandidatesPage() {
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [candidate, setCandidate] = useState({
@@ -714,6 +715,45 @@ export function TenantCandidatesPage() {
   const [credentialPassword, setCredentialPassword] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const requestId = searchParams.get('requestId');
+    const candidateId = searchParams.get('candidateId');
+    const rollNumber = searchParams.get('rollNumber');
+    const name = searchParams.get('name') ?? '';
+    const email = searchParams.get('email') ?? '';
+    const studentId = searchParams.get('studentId') ?? '';
+    const registrationNumber = searchParams.get('registrationNumber') ?? '';
+    const username = searchParams.get('username') ?? '';
+    const candidateCode = searchParams.get('candidateCode') ?? '';
+    const customIdentifier = searchParams.get('customIdentifier') ?? '';
+    const examId = searchParams.get('examinationId');
+    if (!requestId && !candidateId && !rollNumber && !name) return;
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    const firstName = parts.shift() ?? '';
+    const lastName = parts.join(' ');
+    setNotice(
+      requestId
+        ? `Student request ${requestId} loaded.${candidateId ? ' Matching candidate was found.' : ' No matching candidate record was found; create the student record and issue portal credentials.'}`
+        : null,
+    );
+    if (candidateId || rollNumber || candidateCode || email) {
+      setSearch(candidateId ?? rollNumber ?? candidateCode ?? email);
+    }
+    setCandidate((current) => ({
+      ...current,
+      firstName: current.firstName || firstName,
+      lastName: current.lastName || lastName,
+      email: current.email || email,
+      rollNumber: current.rollNumber || rollNumber || '',
+      studentId: current.studentId || studentId,
+      registrationNumber: current.registrationNumber || registrationNumber,
+      username: current.username || username,
+      candidateCode: current.candidateCode || candidateCode,
+      customIdentifier: current.customIdentifier || customIdentifier,
+      examinationIds: examId && !current.examinationIds.includes(examId) ? [...current.examinationIds, examId] : current.examinationIds,
+    }));
+  }, [searchParams]);
 
   const candidates = useQuery({
     queryKey: ['tenant', 'candidates', page, search],

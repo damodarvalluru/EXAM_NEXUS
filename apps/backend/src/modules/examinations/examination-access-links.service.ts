@@ -611,8 +611,14 @@ export class ExaminationAccessLinksService {
         identifierType,
         firstName,
         lastName,
-        email: input.candidate.email?.trim().toLowerCase() || null,
-        candidateCode: input.candidate.candidateCode?.trim() || null,
+        email:
+          identifierType === 'EMAIL'
+            ? identifier.toLowerCase()
+            : input.candidate.email?.trim().toLowerCase() || null,
+        candidateCode:
+          identifierType === 'CANDIDATE_CODE'
+            ? identifier
+            : input.candidate.candidateCode?.trim() || null,
         studentId:
           identifierType === 'STUDENT_ID'
             ? identifier
@@ -630,8 +636,9 @@ export class ExaminationAccessLinksService {
             ? identifier.toLowerCase()
             : input.candidate.username?.trim().toLowerCase() || null,
         customIdentifier:
-          input.candidate.customIdentifier?.trim() ||
-          (identifierType === 'CANDIDATE_CODE' ? identifier : null),
+          identifierType === 'CUSTOM_IDENTIFIER'
+            ? identifier
+            : input.candidate.customIdentifier?.trim() || null,
         phone: input.candidate.phone?.trim() || null,
       };
       const row = await this.prisma.withTenant(link.tenantId, (tx) =>
@@ -1186,6 +1193,12 @@ export class ExaminationAccessLinksService {
 
       let portalCredentialCreated = false;
       if (!existing.userId) {
+        if (!isStrongPassword(password)) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'Choose a password of at least 12 characters with upper, lower and numeric characters.',
+          });
+        }
         await this.provisionPortalAccount(link, existing, password, request);
         portalCredentialCreated = true;
       }
