@@ -170,3 +170,14 @@ export function passwordMatchesRule(password: string, rule: ExaminationStudentLo
     && (!rule.requireNumber || /\d/.test(password))
     && (!rule.requireSymbol || /[^A-Za-z0-9]/.test(password));
 }
+
+export function preferredExaminationPasswordHash(
+  config: ExaminationStudentLoginConfig,
+  credential: { passwordHash: string | null; passwordOverride: boolean },
+  candidatePasswordHash: string | null,
+): string | null {
+  const derivedMode =
+    config.passwordMode === 'PREFIX_IDENTIFIER' || config.passwordMode === 'CUSTOM_PATTERN';
+  if (derivedMode && credential.passwordOverride) return credential.passwordHash;
+  return candidatePasswordHash ?? credential.passwordHash;
+}

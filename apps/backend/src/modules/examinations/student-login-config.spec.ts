@@ -1,6 +1,7 @@
 import {
   deriveExaminationPassword,
   normalizeExaminationStudentLoginConfig,
+  preferredExaminationPasswordHash,
   passwordMatchesRule,
 } from './student-login-config';
 
@@ -58,5 +59,24 @@ describe('examination student login configuration', () => {
     });
     expect(passwordMatchesRule('SecurePass#123', config.passwordRule)).toBe(true);
     expect(passwordMatchesRule('weakpass', config.passwordRule)).toBe(false);
+  });
+
+  it('prefers an individually assigned candidate password over the exam default unless the candidate replaced it', () => {
+    const config = normalizeExaminationStudentLoginConfig(baseConfig);
+    expect(preferredExaminationPasswordHash(
+      config,
+      { passwordHash: 'derived-exam-hash', passwordOverride: false },
+      'candidate-password-hash',
+    )).toBe('candidate-password-hash');
+    expect(preferredExaminationPasswordHash(
+      config,
+      { passwordHash: 'derived-exam-hash', passwordOverride: false },
+      null,
+    )).toBe('derived-exam-hash');
+    expect(preferredExaminationPasswordHash(
+      config,
+      { passwordHash: 'student-changed-exam-hash', passwordOverride: true },
+      'candidate-password-hash',
+    )).toBe('student-changed-exam-hash');
   });
 });

@@ -6,6 +6,7 @@ import type {
   UserView,
 } from '@examnexus/shared';
 import {
+  ApiError,
   apiGet,
   apiPost,
   getAccessToken,
@@ -48,21 +49,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
 
-  const refreshUser = useCallback(async () => {
+  const loadCurrentUser = useCallback(async (): Promise<boolean> => {
     try {
       const current = await apiGet<UserView>('/auth/me');
       setUser(current);
       setStatus('authenticated');
-    } catch {
-      setUser(null);
-      setStatus('unauthenticated');
-      setAccessToken(null);
+      return true;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code === 'UNAUTHENTICATED') {
+        setUser(null);
+        setStatus('unauthenticated');
+        setAccessToken(null);
+        return true;
+      }
+      setStatus((current) => current === 'authenticated' ? current : 'loading');
+      return false;
     }
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    await loadCurrentUser();
+  }, [loadCurrentUser]);
+
   useEffect(() => {
-    void refreshUser();
-  }, [refreshUser]);
+    let active = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryCount = 0;
+
+    const restore = async () => {
+      const complete = await loadCurrentUser();
+      if (!active || complete) return;
+      const delay = Math.min(30_000, 1_000 * 2 ** retryCount);
+      retryCount += 1;
+      retryTimer = setTimeout(() => void restore(), delay);
+    };
+
+    const retryWhenOnline = () => {
+      if (retryTimer) clearTimeout(retryTimer);
+      retryCount = 0;
+      void restore();
+    };
+
+    void restore();
+    window.addEventListener('online', retryWhenOnline);
+    return () => {
+      active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+      window.removeEventListener('online', retryWhenOnline);
+    };
+  }, [loadCurrentUser]);
 
   useEffect(
     () =>

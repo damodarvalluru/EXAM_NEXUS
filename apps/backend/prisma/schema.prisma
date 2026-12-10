@@ -854,6 +854,7 @@ model ExaminationCandidateCredential {
   candidate              Candidate   @relation(fields: [candidateId], references: [id], onDelete: Cascade)
   passwordHash           String?     @db.Text
   requirePasswordChange  Boolean     @default(false)
+  passwordOverride       Boolean     @default(false)
   configHash             String      @db.VarChar(128)
   createdAt              DateTime    @default(now())
   updatedAt              DateTime    @updatedAt

@@ -783,7 +783,11 @@ export class ExaminationsService {
       const passwordHash = await this.crypto.hashSecret(password);
       await tx.examinationCandidateCredential.update({
         where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: examId } },
-        data: { passwordHash: derivedMode ? passwordHash : null, requirePasswordChange: false },
+        data: {
+          passwordHash: derivedMode ? passwordHash : null,
+          requirePasswordChange: false,
+          passwordOverride: derivedMode,
+        },
       });
       await tx.user.update({
         where: { id: principal.userId },
@@ -1187,11 +1191,13 @@ export class ExaminationsService {
           passwordHash,
           configHash,
           requirePasswordChange: config.requirePasswordChangeOnFirstLogin,
+          passwordOverride: false,
         },
         update: {
           passwordHash,
           configHash,
           requirePasswordChange: config.requirePasswordChangeOnFirstLogin,
+          passwordOverride: false,
         },
       });
     }

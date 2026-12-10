@@ -1642,7 +1642,7 @@ export class OrganisationsService {
       if (dto.examinationIds?.length) {
         await this.linkCandidateToExamsTx(tx, tenantId, created.id, dto.examinationIds);
       }
-      return created;
+      return tx.candidate.findUniqueOrThrow({ where: { id: created.id } });
     });
 
     if (dto.generateCredentials || dto.password) {
@@ -1661,11 +1661,13 @@ export class OrganisationsService {
         organisationSlug: org?.slug ?? '',
         allowedIdentifiers: loginCfg.allowedIdentifiers,
         manualPassword: dto.password,
+        existingUserId: candidate.userId ?? undefined,
         requirePasswordChange: loginCfg.requirePasswordChangeOnFirstLogin,
         sendEmail: true,
         request,
       });
     }
+
 
     await this.audit.record({
       actorUserId: principal?.userId,
@@ -2181,11 +2183,13 @@ export class OrganisationsService {
           passwordHash,
           configHash: examinationLoginConfigHash(loginConfig),
           requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+          passwordOverride: false,
         },
         update: {
           passwordHash,
           configHash: examinationLoginConfigHash(loginConfig),
           requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+          passwordOverride: false,
         },
       });
     }
@@ -2203,11 +2207,12 @@ export class OrganisationsService {
     organisationSlug: string;
     allowedIdentifiers: string[];
     manualPassword?: string;
+    existingUserId?: string;
     requirePasswordChange: boolean;
     sendEmail: boolean;
     request: RequestWithContext;
   }): Promise<CandidateImportCredential> {
-    const plainPassword = params.manualPassword?.trim() ?? '';
+    const plainPassword = params.manualPassword ?? '';
     if (!isStrongPassword(plainPassword)) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
@@ -2215,22 +2220,37 @@ export class OrganisationsService {
       });
     }
     const passwordHash = await this.crypto.hashSecret(plainPassword);
-    const emailConflict = await this.prisma.withElevated((tx) =>
-      tx.user.findFirst({
-        where: {
-          OR: [
-            { email: params.email },
-            ...(params.username ? [{ username: params.username }] : []),
-          ],
-        },
-        select: { id: true },
-      }),
-    );
-    if (emailConflict) {
-      throw new ConflictException({
-        code: ERROR_CODES.CONFLICT,
-        message: `Email or username already in use for portal access (${params.email})`,
-      });
+    if (params.existingUserId) {
+      const existingUser = await this.prisma.withTenant(params.tenantId, (tx) =>
+        tx.user.findFirst({
+          where: { id: params.existingUserId, email: params.email },
+          select: { id: true },
+        }),
+      );
+      if (!existingUser) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'The candidate portal account no longer matches the registered candidate.',
+        });
+      }
+    } else {
+      const emailConflict = await this.prisma.withElevated((tx) =>
+        tx.user.findFirst({
+          where: {
+            OR: [
+              { email: params.email },
+              ...(params.username ? [{ username: params.username }] : []),
+            ],
+          },
+          select: { id: true },
+        }),
+      );
+      if (emailConflict) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: `Email or username already in use for portal access (${params.email})`,
+        });
+      }
     }
 
     let notificationRow: { id: string; tenantId: string | null; channel: string; templateKey: string | null; recipient: string; subject: string | null; body: string; status: string } | null = null;
@@ -2240,35 +2260,48 @@ export class OrganisationsService {
       if (!candidateRole) {
         throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
       }
-      const user = await tx.user.create({
-        data: {
-          tenantId: params.tenantId,
-          email: params.email,
-          username: params.username,
-          passwordHash,
-          status: 'ACTIVE',
-          emailVerifiedAt: new Date(),
-          mustChangePassword: params.requirePasswordChange,
-        },
-      });
-      await tx.userProfile.create({
-        data: {
-          tenantId: params.tenantId,
-          userId: user.id,
-          firstName: params.firstName,
-          lastName: params.lastName,
-        },
-      });
-      await tx.organisationMembership.create({
-        data: {
-          tenantId: params.tenantId,
-          userId: user.id,
-          isPrimary: true,
-          status: 'ACTIVE',
-          joinedAt: new Date(),
-        },
-      });
-      await tx.userRole.create({ data: { tenantId: params.tenantId, userId: user.id, roleId: candidateRole.id } });
+      const user = params.existingUserId
+        ? await tx.user.update({
+            where: { id: params.existingUserId },
+            data: {
+              username: params.username,
+              passwordHash,
+              status: 'ACTIVE',
+              emailVerifiedAt: new Date(),
+              mustChangePassword: params.requirePasswordChange,
+            },
+          })
+        : await tx.user.create({
+            data: {
+              tenantId: params.tenantId,
+              email: params.email,
+              username: params.username,
+              passwordHash,
+              status: 'ACTIVE',
+              emailVerifiedAt: new Date(),
+              mustChangePassword: params.requirePasswordChange,
+            },
+          });
+      if (!params.existingUserId) {
+        await tx.userProfile.create({
+          data: {
+            tenantId: params.tenantId,
+            userId: user.id,
+            firstName: params.firstName,
+            lastName: params.lastName,
+          },
+        });
+        await tx.organisationMembership.create({
+          data: {
+            tenantId: params.tenantId,
+            userId: user.id,
+            isPrimary: true,
+            status: 'ACTIVE',
+            joinedAt: new Date(),
+          },
+        });
+        await tx.userRole.create({ data: { tenantId: params.tenantId, userId: user.id, roleId: candidateRole.id } });
+      }
       await tx.candidate.update({ where: { id: params.candidateId }, data: { userId: user.id } });
 
       if (params.sendEmail) {

@@ -221,6 +221,171 @@ describe('OrganisationsService storage adapter', () => {
       root = await mkdtemp(join(tmpdir(), 'examnexus-profile-image-'));
     });
 
+    describe('OrganisationsService candidate registration credentials', () => {
+      it('reuses the portal account linked by selected examinations when registering a candidate', async () => {
+        const candidateRow = {
+          id: 'candidate-1',
+          userId: 'student-user-1',
+          tenantId: TENANT,
+          candidateCode: 'C-100',
+          studentId: null,
+          rollNumber: 'R-100',
+          registrationNumber: null,
+          username: 'student100',
+          customIdentifier: null,
+          firstName: 'Student',
+          lastName: 'One',
+          email: 'student@example.invalid',
+          phone: null,
+          status: 'ACTIVE',
+          verifiedAt: null,
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        };
+        const candidateDelegate = {
+          create: jest.fn(async () => ({ ...candidateRow, userId: null })),
+          findUniqueOrThrow: jest.fn(async () => candidateRow),
+        };
+        const tenantTx = {
+          candidate: candidateDelegate,
+          organisation: {
+            findUnique: jest.fn(async () => ({
+              name: 'Test Organisation',
+              slug: 'test-org',
+              studentLoginConfig: null,
+            })),
+          },
+        };
+        let transactionCount = 0;
+        const prisma = {
+          withTenant: jest.fn(async (_tenantId: string, work: (transaction: unknown) => Promise<unknown>) => {
+            transactionCount += 1;
+            return work(tenantTx);
+          }),
+        };
+        const service = new OrganisationsService(
+          prisma as never,
+          {} as never,
+          {} as never,
+          { record: jest.fn(async () => undefined) } as never,
+          {} as never,
+          {} as never,
+        );
+        const provision = jest.fn(async () => ({}));
+        const listCandidates = jest.fn(async () => ({
+          items: [{
+            id: candidateRow.id,
+            candidateCode: candidateRow.candidateCode,
+            studentId: null,
+            rollNumber: candidateRow.rollNumber,
+            registrationNumber: null,
+            username: candidateRow.username,
+            firstName: candidateRow.firstName,
+            lastName: candidateRow.lastName,
+            email: candidateRow.email,
+            phone: null,
+            status: 'ACTIVE',
+            portalEnabled: true,
+            portalEmail: candidateRow.email,
+            mustChangePassword: true,
+            assignedExamIds: ['exam-1'],
+            verifiedAt: null,
+            createdAt: candidateRow.createdAt.toISOString(),
+          }],
+          total: 1,
+        }));
+        Object.assign(service, {
+          linkCandidateToExamsTx: jest.fn(async () => 1),
+          provisionCandidatePortalAccount: provision,
+          listCandidates,
+        });
+
+        await service.createCandidate(TENANT, {
+          candidateCode: 'C-100',
+          firstName: 'Student',
+          lastName: 'One',
+          email: 'student@example.invalid',
+          username: 'student100',
+          examinationIds: ['exam-1'],
+          generateCredentials: true,
+          password: 'StrongPass#123',
+        } as never, principal, request);
+
+        expect(candidateDelegate.findUniqueOrThrow).toHaveBeenCalledWith({ where: { id: 'candidate-1' } });
+        expect(provision).toHaveBeenCalledWith(expect.objectContaining({
+          candidateId: 'candidate-1',
+          existingUserId: 'student-user-1',
+          manualPassword: 'StrongPass#123',
+        }));
+        expect(transactionCount).toBe(2);
+      });
+
+      it('updates the portal account created during exam assignment instead of creating a duplicate', async () => {
+        const userUpdate = jest.fn(async () => ({ id: 'student-user-1' }));
+        const userCreate = jest.fn();
+        const candidateUpdate = jest.fn(async () => ({}));
+        const tx = {
+          user: {
+            findFirst: jest.fn(async () => ({ id: 'student-user-1' })),
+            update: userUpdate,
+            create: userCreate,
+          },
+          role: { findFirst: jest.fn(async () => ({ id: 'candidate-role' })) },
+          candidate: { update: candidateUpdate },
+        };
+        const prisma = {
+          withTenant: jest.fn(async (_tenantId: string, work: (transaction: unknown) => Promise<unknown>) =>
+            work(tx)),
+          withElevated: jest.fn(async () => {
+            throw new Error('Existing candidate account must not trigger duplicate-account lookup');
+          }),
+        };
+        const crypto = { hashSecret: jest.fn(async () => 'candidate-password-hash') };
+        const service = new OrganisationsService(
+          prisma as never,
+          {} as never,
+          crypto as never,
+          {} as never,
+          {} as never,
+          {} as never,
+        );
+        const provision = (service as unknown as {
+          provisionCandidatePortalAccount: (params: Record<string, unknown>) => Promise<unknown>;
+        }).provisionCandidatePortalAccount;
+
+        await provision.call(service, {
+          tenantId: TENANT,
+          candidateId: 'candidate-1',
+          email: 'student@example.invalid',
+          username: 'student1',
+          firstName: 'Student',
+          lastName: 'One',
+          organisationName: 'Test Organisation',
+          organisationSlug: 'test-org',
+          allowedIdentifiers: ['EMAIL', 'ROLL_NUMBER'],
+          manualPassword: 'StrongPass#123',
+          existingUserId: 'student-user-1',
+          requirePasswordChange: true,
+          sendEmail: false,
+          request,
+        });
+
+        expect(userUpdate).toHaveBeenCalledWith({
+          where: { id: 'student-user-1' },
+          data: expect.objectContaining({
+            username: 'student1',
+            passwordHash: 'candidate-password-hash',
+            mustChangePassword: true,
+          }),
+        });
+        expect(userCreate).not.toHaveBeenCalled();
+        expect(candidateUpdate).toHaveBeenCalledWith({
+          where: { id: 'candidate-1' },
+          data: { userId: 'student-user-1' },
+        });
+        expect(prisma.withElevated).not.toHaveBeenCalled();
+      });
+    });
+
     afterEach(async () => {
       await rm(root, { recursive: true, force: true });
     });

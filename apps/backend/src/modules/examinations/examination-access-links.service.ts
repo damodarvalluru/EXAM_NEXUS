@@ -52,6 +52,7 @@ import {
   examinationLoginConfigHash,
   legacyExaminationStudentLoginConfig,
   normalizeExaminationStudentLoginConfig,
+  preferredExaminationPasswordHash,
   passwordMatchesRule,
 } from './student-login-config';
 
@@ -887,11 +888,12 @@ export class ExaminationAccessLinksService {
           data: {
             passwordHash: derivedMode ? user.passwordHash : null,
             requirePasswordChange: false,
+            passwordOverride: derivedMode,
           },
         }),
       );
     }
-    const expectedHash = derivedMode ? credential.passwordHash : user.passwordHash;
+    const expectedHash = preferredExaminationPasswordHash(loginConfig, credential, user.passwordHash);
     const passwordValid = expectedHash ? await this.crypto.verifySecret(expectedHash, password) : false;
     const customRuleValid =
       loginConfig.passwordMode !== 'CUSTOM_RULE' || passwordMatchesRule(password, loginConfig.passwordRule);

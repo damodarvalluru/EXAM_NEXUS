@@ -612,6 +612,12 @@ export function ExaminationManagementPage() {
               subtitle="Both the identifier and password mechanism are required before publication. Passwords are hashed per student."
             >
               <div className="space-y-4">
+                <p className="text-xs text-muted">
+                  An individually assigned candidate password takes priority when present. Prefix/pattern
+                  passwords are defaults only for candidates without an individual password; first-login
+                  changes replace that examination's default. Existing-password modes require a candidate
+                  portal password.
+                </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="space-y-1 text-xs text-muted">
                     Default student identifier

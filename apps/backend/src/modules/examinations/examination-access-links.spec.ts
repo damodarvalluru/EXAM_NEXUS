@@ -171,7 +171,10 @@ function makeService(tx: ReturnType<typeof makeTx>) {
   };
   const mocks = {
     audit: { record: jest.fn(async () => undefined) },
-    crypto: { verifySecret: jest.fn(async () => true) },
+    crypto: {
+      verifySecret: jest.fn(async () => true),
+      hashSecret: jest.fn(async () => 'derived-exam-hash'),
+    },
     rateLimit: { consume: jest.fn(async () => undefined) },
     auth: { userView: jest.fn(async () => ({ id: 'user-student' })) },
     sessions: {
@@ -386,6 +389,7 @@ describe('ExaminationAccessLinksService public portal', () => {
         mfaMethods: [],
       },
     });
+
     const { service, sessions, tokens, auth } = makeService(tx);
 
     const outcome = await service.verifyPublicAccess(
@@ -410,6 +414,67 @@ describe('ExaminationAccessLinksService public portal', () => {
       where: { id: 'link-1' },
       data: { accessCount: { increment: 1 }, lastAccessedAt: expect.any(Date) },
     });
+  });
+
+  it('uses the individually assigned candidate password before a derived exam default', async () => {
+    const defaultLink = makeLink();
+    const tx = makeTx({
+      link: makeLink({
+        examination: {
+          ...defaultLink.examination,
+          studentLoginConfig: {
+            identifierType: 'ROLL_NUMBER',
+            identifierLabel: null,
+            passwordMode: 'PREFIX_IDENTIFIER',
+            passwordPrefix: 'exam_',
+            passwordSuffix: '',
+            passwordPattern: '',
+            passwordRule: {
+              minLength: 8,
+              requireUppercase: true,
+              requireLowercase: true,
+              requireNumber: true,
+              requireSymbol: true,
+            },
+            requirePasswordChangeOnFirstLogin: false,
+          },
+        },
+      }),
+      candidates: [{
+        id: 'cand-1',
+        userId: 'user-student',
+        candidateCode: 'C-1',
+        firstName: 'Jane',
+        lastName: 'Doe',
+        studentId: null,
+        rollNumber: 'ROLL-1',
+        registrationNumber: null,
+        username: null,
+        customIdentifier: null,
+        email: 'jane@example.com',
+      }],
+      assignment: { eligible: true },
+      studentUser: {
+        id: 'user-student',
+        status: 'ACTIVE',
+        passwordHash: 'candidate-password-hash',
+        mustChangePassword: false,
+        memberships: [{ tenantId: 'tenant-1', status: 'ACTIVE' }],
+        mfaMethods: [],
+      },
+    });
+    const { service, crypto } = makeService(tx);
+
+    await service.verifyPublicAccess(
+      'token-1',
+      { organisationId: 'tenant-1', identifier: 'ROLL-1', password: 'AdminSetPass#123' },
+      REQUEST,
+    );
+
+    expect(crypto.verifySecret).toHaveBeenCalledWith(
+      'candidate-password-hash',
+      'AdminSetPass#123',
+    );
   });
 
   it('rejects a student whose portal password is wrong', async () => {

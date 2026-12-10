@@ -163,8 +163,9 @@ async function performRequest<T>(method: string, path: string, options: BodyOpti
 async function refreshSession(): Promise<boolean> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
+    let response: Response;
     try {
-      const response = await fetch(`${API_BASE}/auth/refresh`, {
+      response = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
         // Send the current token so a step-up claim can be carried forward.
@@ -174,20 +175,46 @@ async function refreshSession(): Promise<boolean> {
           ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         },
       });
-      const body = (await response.json()) as ApiResponse<AuthenticatedResult>;
-      if (!response.ok || !body.success) {
+    } catch {
+      throw new ApiError(
+        'The authentication service is temporarily unavailable. Your session has not been cleared.',
+        503,
+        'BACKEND_UNAVAILABLE',
+      );
+    }
+
+    let body: ApiResponse<AuthenticatedResult>;
+    try {
+      body = await readBody<AuthenticatedResult>(response);
+    } catch (error) {
+      if (response.status >= 500) {
+        throw error;
+      }
+      if (response.status === 401) {
         setAccessToken(null);
         return false;
       }
-      setAccessToken(body.data.accessToken);
-      return true;
-    } catch {
-      setAccessToken(null);
-      return false;
-    } finally {
-      refreshInFlight = null;
+      throw error;
     }
-  })();
+
+    if (!response.ok || !body.success) {
+      if (
+        response.status === 401 ||
+        (!body.success && body.error.code === 'UNAUTHENTICATED')
+      ) {
+        setAccessToken(null);
+        return false;
+      }
+      throw failureFrom(response, body);
+    }
+    if (!body.data?.accessToken) {
+      throw new ApiError('The authentication service returned an invalid session.', 502, 'INVALID_RESPONSE');
+    }
+    setAccessToken(body.data.accessToken);
+    return true;
+  })().finally(() => {
+      refreshInFlight = null;
+  });
   return refreshInFlight;
 }
 

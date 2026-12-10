@@ -968,6 +968,10 @@ export function TenantCandidatesPage() {
                 onChange={(event) => setCandidate({ ...candidate, password: event.target.value })}
               />
               <p className="text-[11px] text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+              <p className="text-[11px] text-muted">
+                This individual password is used for candidate portal and examination login. Where an exam
+                uses a prefix or pattern default, this password takes priority.
+              </p>
             </div>
           )}
           <Button className="mt-3" disabled={create.isPending || !candidate.candidateCode || !candidate.email || (candidate.generateCredentials && !isStrongPassword(candidate.password))} onClick={() => create.mutate()}>
