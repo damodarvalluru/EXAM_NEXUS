@@ -29,6 +29,7 @@ import {
   UpdateUserStatusDto,
 } from './dto/organisation.dto';
 import { PaginationDto } from '../../common/dto/pagination.dto';
+import { ProfileImageUploadDto } from '../../common/dto/profile-image.dto';
 
 @ApiTags('organisations')
 @Controller('organisations')
@@ -108,6 +109,39 @@ export class OrganisationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.organisations.updateProfile(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_PROFILE_MANAGE)
+  @Post('me/logo')
+  @ApiOperation({ summary: 'Upload or replace the organisation profile image (max 2 MB)' })
+  uploadLogo(
+    @Body() dto: ProfileImageUploadDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.uploadLogo(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_PROFILE_MANAGE)
+  @Delete('me/logo')
+  @ApiOperation({ summary: 'Remove the organisation profile image' })
+  deleteLogo(
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.deleteLogo(principal.tenantId!, principal, request);
+  }
+
+  @Public()
+  @Get(':id/logo')
+  @ApiOperation({ summary: 'Read an organisation profile image' })
+  async readLogo(@Param('id') id: string, @Res() response: Response): Promise<void> {
+    const image = await this.organisations.readLogo(id);
+    response.setHeader('Content-Type', image.mimeType);
+    response.setHeader('Cache-Control', 'public, max-age=300');
+    response.end(image.bytes);
   }
 
   @TenantScoped()

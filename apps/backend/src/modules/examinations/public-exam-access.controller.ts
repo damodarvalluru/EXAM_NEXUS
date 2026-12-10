@@ -15,6 +15,10 @@ import { Public } from '../../common/decorators/public.decorator';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { REFRESH_TOKEN_TTL_SECONDS } from '../auth/session.service';
 import { CandidateImportDto } from '../organisations/dto/organisation.dto';
+import type {
+  StudentEnrolmentRequestInput,
+  StudentIssueNotificationInput,
+} from '@examnexus/shared';
 import { ExaminationAccessLinksService } from './examination-access-links.service';
 
 const REFRESH_COOKIE = 'ex_refresh';
@@ -119,6 +123,44 @@ export class PublicBulkEnrolmentDto extends CandidateImportDto {
   adminPassword!: string;
 }
 
+export class PublicStudentEnrolmentRequestDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(36)
+  organisationId!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(320)
+  identifier!: string;
+
+  @ValidateNested()
+  @Type(() => PublicCandidateDetailsDto)
+  candidate!: PublicCandidateDetailsDto;
+}
+
+export class PublicStudentIssueNotificationDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(36)
+  organisationId!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(241)
+  name!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  rollNumber!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  query!: string;
+}
+
 /**
  * Public examination-access portal. All endpoints are unauthenticated and
  * strictly validate the active access link, the selected approved organisation,
@@ -203,6 +245,37 @@ export class PublicExamAccessController {
       },
       request,
     );
+  }
+
+  @Post(':token/enrolment-requests')
+  @ApiOperation({ summary: 'Send student details to this examination organisation for enrolment' })
+  requestEnrolment(
+    @Param('token') token: string,
+    @Body() dto: PublicStudentEnrolmentRequestDto,
+    @Req() request: RequestWithContext,
+  ) {
+    const input: StudentEnrolmentRequestInput = {
+      organisationId: dto.organisationId,
+      identifier: dto.identifier,
+      candidate: dto.candidate,
+    };
+    return this.accessLinks.createStudentEnrolmentRequest(token, input, request);
+  }
+
+  @Post(':token/notifications')
+  @ApiOperation({ summary: 'Notify this examination organisation about a student access issue' })
+  notifyOrganisation(
+    @Param('token') token: string,
+    @Body() dto: PublicStudentIssueNotificationDto,
+    @Req() request: RequestWithContext,
+  ) {
+    const input: StudentIssueNotificationInput = {
+      organisationId: dto.organisationId,
+      name: dto.name,
+      rollNumber: dto.rollNumber,
+      query: dto.query,
+    };
+    return this.accessLinks.createStudentIssueNotification(token, input, request);
   }
 
   private setRefreshCookie(response: Response, refreshToken: string): void {

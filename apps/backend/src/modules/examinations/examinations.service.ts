@@ -15,6 +15,7 @@ import {
   type EligibilityView,
   type ExamSectionView,
   type ExamView,
+  type ExaminationStudentLoginConfig,
   type Principal,
   type QuestionBankItemView,
   type QuestionBankView,
@@ -36,6 +37,12 @@ import { parseQuestionImportFile } from './question-import';
 import { normalizeResultDisplayConfig, normalizeStudentLoginConfig } from './result-config';
 import { ExaminationAccessLinksService } from './examination-access-links.service';
 import { ResultLinksService } from './result-links.service';
+import {
+  deriveExaminationPassword,
+  examinationLoginConfigHash,
+  normalizeExaminationStudentLoginConfig,
+  passwordMatchesRule,
+} from './student-login-config';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import type {
   BulkQuestionsDto,
@@ -49,6 +56,7 @@ import type {
   QuestionImportPreviewDto,
   UpdateExamStatusDto,
   UpdateExaminationDto,
+  UpdateExaminationStudentLoginConfigDto,
   UpdateQuestionDto,
 } from './dto/examination.dto';
 
@@ -548,6 +556,8 @@ export class ExaminationsService {
       if (exam.status !== 'DRAFT') {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Only draft examinations can be published' });
       }
+      const loginConfig = normalizeExaminationStudentLoginConfig(exam.studentLoginConfig);
+      await this.synchronizeExamCredentialsTx(tx, tenantId, examId, loginConfig);
       const sections = await this.readSections(tx, tenantId, examId);
       const questionIds = sections.flatMap((section) => section.questionIds);
       if (!questionIds.length) {
@@ -687,6 +697,107 @@ export class ExaminationsService {
     return this.detail(tenantId, examId);
   }
 
+  async updateStudentLoginConfig(
+    tenantId: string,
+    examId: string,
+    dto: UpdateExaminationStudentLoginConfigDto,
+    principal: Principal,
+    request: RequestWithContext,
+  ): Promise<ExamView> {
+    const config = normalizeExaminationStudentLoginConfig(dto);
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      const exam = await tx.examination.findUnique({ where: { id: examId } });
+      if (!exam) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Examination not found' });
+      const startedAttempts = await tx.examinationAttempt.count({
+        where: { tenantId, examinationId: examId, startedAt: { not: null } },
+      });
+      if (startedAttempts > 0) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'Student login configuration cannot be changed after an examination attempt has started.',
+        });
+      }
+      await tx.examination.update({
+        where: { id: examId },
+        data: { studentLoginConfig: config as unknown as Prisma.InputJsonValue },
+      });
+      if (exam.publishedAt) await this.synchronizeExamCredentialsTx(tx, tenantId, examId, config);
+      await tx.examinationAccessLink.updateMany({
+        where: { tenantId, examinationId: examId, status: 'ACTIVE', closedAt: null },
+        data: { identifierType: config.identifierType, identifierLabel: config.identifierLabel },
+      });
+    });
+    await this.audit.record({
+      actorUserId: principal.userId,
+      tenantId,
+      action: 'examination.student_login_config_updated',
+      resourceType: 'examination',
+      resourceId: examId,
+      newValues: { identifierType: config.identifierType, passwordMode: config.passwordMode },
+      request,
+    });
+    return this.detail(tenantId, examId);
+  }
+
+  async changeExamCandidatePassword(
+    tenantId: string,
+    examId: string,
+    principal: Principal,
+    password: string,
+  ): Promise<{ success: true }> {
+    if (!isStrongPassword(password)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Password does not satisfy security requirements.',
+      });
+    }
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      const candidate = await tx.candidate.findFirst({
+        where: { tenantId, userId: principal.userId },
+      });
+      if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
+      const assignment = await tx.candidateExamination.findUnique({
+        where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: examId } },
+      });
+      if (!assignment?.eligible) {
+        throw new ConflictException({ code: ERROR_CODES.FORBIDDEN, message: 'You are not eligible for this examination.' });
+      }
+      const exam = await tx.examination.findUnique({ where: { id: examId } });
+      if (!exam?.studentLoginConfig) {
+        throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Examination password configuration is unavailable.' });
+      }
+      const config = normalizeExaminationStudentLoginConfig(exam.studentLoginConfig);
+      if (config.passwordMode === 'CUSTOM_RULE' && !passwordMatchesRule(password, config.passwordRule)) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Password does not meet the examination’s configured password rule.',
+        });
+      }
+      const credential = await tx.examinationCandidateCredential.findUnique({
+        where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: examId } },
+      });
+      if (!credential?.requirePasswordChange) {
+        throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'No first-login password change is pending.' });
+      }
+      const derivedMode = config.passwordMode === 'PREFIX_IDENTIFIER' || config.passwordMode === 'CUSTOM_PATTERN';
+      const passwordHash = await this.crypto.hashSecret(password);
+      await tx.examinationCandidateCredential.update({
+        where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: examId } },
+        data: { passwordHash: derivedMode ? passwordHash : null, requirePasswordChange: false },
+      });
+      await tx.user.update({
+        where: { id: principal.userId },
+        data: {
+          ...(derivedMode ? {} : { passwordHash, passwordChangedAt: new Date() }),
+          mustChangePassword: false,
+          failedLoginCount: 0,
+          lockedUntil: null,
+        },
+      });
+    });
+    return { success: true };
+  }
+
   async updateStatus(
     tenantId: string,
     examId: string,
@@ -735,6 +846,9 @@ export class ExaminationsService {
       if (!exam.publishedAt) {
         throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Publish the examination first' });
       }
+      const loginConfig = exam.studentLoginConfig
+        ? normalizeExaminationStudentLoginConfig(exam.studentLoginConfig)
+        : null;
       const ids = [...new Set(dto.candidateIds)];
       const candidates = await tx.candidate.findMany({ where: { id: { in: ids } }, select: { id: true } });
       if (candidates.length !== ids.length) {
@@ -758,6 +872,7 @@ export class ExaminationsService {
           update: { eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
         });
       }
+      if (loginConfig) await this.synchronizeExamCredentialsTx(tx, tenantId, examId, loginConfig, ids);
     });
     await this.audit.record({
       actorUserId: principal?.userId,
@@ -829,12 +944,11 @@ export class ExaminationsService {
       tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
     );
     const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
-    const shouldGenerate = dto.autoGeneratePassword ?? (!dto.password || loginCfg.passwordMode === 'AUTO_GENERATE');
-    const plainPassword = dto.password?.trim() || (shouldGenerate ? this.crypto.generateTemporaryPassword(12) : '');
+    const plainPassword = dto.password?.trim() ?? '';
     if (!plainPassword || !isStrongPassword(plainPassword)) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'A strong password is required (or enable automatic temporary password generation)',
+        message: 'Enter a unique, strong password for this candidate. Temporary password generation is disabled.',
       });
     }
     const mustChangePassword = dto.mustChangePassword ?? loginCfg.requirePasswordChangeOnFirstLogin;
@@ -890,7 +1004,7 @@ export class ExaminationsService {
             templateKey: 'candidate.credentials.email',
             recipient: email,
             subject: `${org?.name ?? 'ExamNexus'} — Candidate Portal Credentials`,
-            body: `Hello ${candidate.firstName} ${candidate.lastName},\n\nYour candidate portal access for ${org?.name ?? 'ExamNexus'}${org?.slug ? ` (${org.slug})` : ''} has been enabled.\nEmail: ${email}\nAllowed identifiers: ${loginCfg.allowedIdentifiers.join(', ')}\nTemporary password: ${plainPassword}\n\nYou will be asked to change this temporary password on first login.`,
+            body: `Hello ${candidate.firstName} ${candidate.lastName},\n\nYour candidate portal access for ${org?.name ?? 'ExamNexus'}${org?.slug ? ` (${org.slug})` : ''} has been enabled.\nEmail: ${email}\nAllowed identifiers: ${loginCfg.allowedIdentifiers.join(', ')}\nPlease use the password provided to you by your organisation administrator.`,
           },
         });
       }
@@ -916,7 +1030,6 @@ export class ExaminationsService {
       email,
       username: username ?? null,
       enabled: true,
-      temporaryPassword: plainPassword,
       mustChangePassword,
       emailNotificationStatus,
     };
@@ -933,12 +1046,11 @@ export class ExaminationsService {
       tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
     );
     const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
-    const shouldGenerate = dto.autoGeneratePassword ?? (!dto.password || loginCfg.passwordMode === 'AUTO_GENERATE');
-    const plainPassword = dto.password?.trim() || (shouldGenerate ? this.crypto.generateTemporaryPassword(12) : '');
+    const plainPassword = dto.password?.trim() ?? '';
     if (!plainPassword || !isStrongPassword(plainPassword)) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'A strong password is required (or enable automatic temporary password generation)',
+        message: 'Enter a unique, strong password for this candidate. Temporary password generation is disabled.',
       });
     }
     const mustChangePassword = dto.mustChangePassword ?? true;
@@ -969,7 +1081,7 @@ export class ExaminationsService {
             templateKey: 'candidate.credentials.reset.email',
             recipient: targetEmail,
             subject: `${org?.name ?? 'ExamNexus'} — Temporary Password Reset`,
-            body: `Hello ${candidate.firstName} ${candidate.lastName},\n\nA new temporary password has been issued for your ${org?.name ?? 'ExamNexus'} candidate portal account.\nEmail: ${targetEmail}\nTemporary password: ${plainPassword}\n\nPlease sign in and set a new permanent password.`,
+            body: `Hello ${candidate.firstName} ${candidate.lastName},\n\nYour ${org?.name ?? 'ExamNexus'} candidate portal password has been updated.\nEmail: ${targetEmail}\nPlease use the new password provided by your organisation administrator.`,
           },
         });
       }
@@ -995,10 +1107,94 @@ export class ExaminationsService {
       candidateId,
       email: targetEmail,
       enabled: true,
-      temporaryPassword: plainPassword,
       mustChangePassword,
       emailNotificationStatus,
     };
+  }
+
+  private async synchronizeExamCredentialsTx(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    examId: string,
+    config: ExaminationStudentLoginConfig,
+    candidateIds?: string[],
+  ): Promise<void> {
+    const assignments = await tx.candidateExamination.findMany({
+      where: {
+        tenantId,
+        examinationId: examId,
+        eligible: true,
+        ...(candidateIds ? { candidateId: { in: candidateIds } } : {}),
+      },
+      include: { candidate: true },
+    });
+    const configHash = examinationLoginConfigHash(config);
+    for (const assignment of assignments) {
+      const candidate = assignment.candidate;
+      let user = candidate.userId ? await tx.user.findUnique({ where: { id: candidate.userId } }) : null;
+      const derivedMode = config.passwordMode === 'PREFIX_IDENTIFIER' || config.passwordMode === 'CUSTOM_PATTERN';
+
+      if (!user && derivedMode) {
+        const conflictingUser = await tx.user.findUnique({ where: { email: candidate.email } });
+        if (conflictingUser) {
+          throw new ConflictException({
+            code: ERROR_CODES.CONFLICT,
+            message: `Candidate ${candidate.candidateCode} has an email already attached to another portal account.`,
+          });
+        }
+        const candidateRole = await tx.role.findFirst({ where: { tenantId, name: 'CANDIDATE' } });
+        if (!candidateRole) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
+        user = await tx.user.create({
+          data: {
+            tenantId,
+            email: candidate.email,
+            passwordHash: null,
+            status: 'ACTIVE',
+            emailVerifiedAt: new Date(),
+          },
+        });
+        await tx.userProfile.create({
+          data: { tenantId, userId: user.id, firstName: candidate.firstName, lastName: candidate.lastName },
+        });
+        await tx.organisationMembership.create({
+          data: { tenantId, userId: user.id, isPrimary: true, status: 'ACTIVE', joinedAt: new Date() },
+        });
+        await tx.userRole.create({ data: { tenantId, userId: user.id, roleId: candidateRole.id } });
+        await tx.candidate.update({ where: { id: candidate.id }, data: { userId: user.id } });
+      }
+
+      if (!user || user.status !== 'ACTIVE') {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `Candidate ${candidate.candidateCode} needs an active portal account before this examination can be published.`,
+        });
+      }
+      if (!derivedMode && !user.passwordHash) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: `Candidate ${candidate.candidateCode} needs an individually configured portal password before this examination can be published.`,
+        });
+      }
+      const passwordHash = derivedMode
+        ? await this.crypto.hashSecret(deriveExaminationPassword(candidate, config))
+        : null;
+      await tx.examinationCandidateCredential.upsert({
+        where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: examId } },
+        create: {
+          tenantId,
+          candidateId: candidate.id,
+          examinationId: examId,
+          passwordHash,
+          configHash,
+          requirePasswordChange: config.requirePasswordChangeOnFirstLogin,
+        },
+        update: {
+          passwordHash,
+          configHash,
+          requirePasswordChange: config.requirePasswordChangeOnFirstLogin,
+        },
+      });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1238,6 +1434,9 @@ export class ExaminationsService {
       randomiseOptions: exam.randomiseOptions,
       version: exam.version,
       publishedAt: exam.publishedAt?.toISOString() ?? null,
+      studentLoginConfig: exam.studentLoginConfig
+        ? normalizeExaminationStudentLoginConfig(exam.studentLoginConfig)
+        : null,
       questionCount: sections.reduce((sum, section) => sum + section.questionIds.length, 0),
       sections,
       activeResultLink,

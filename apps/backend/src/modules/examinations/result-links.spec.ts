@@ -37,6 +37,18 @@ describe('Result links (27-day expiry), public identifier lookup & Excel export'
       version: 1,
       publishedAt: null as Date | null,
       resultDisplayConfig: null,
+      studentLoginConfig: {
+        identifierType: 'ROLL_NUMBER',
+        identifierLabel: null,
+        passwordMode: 'EXISTING',
+        passwordRule: {
+          minLength: 8,
+          requireUppercase: true,
+          requireLowercase: true,
+          requireNumber: true,
+          requireSymbol: true,
+        },
+      },
       createdAt: new Date(),
     };
 
@@ -97,6 +109,7 @@ describe('Result links (27-day expiry), public identifier lookup & Excel export'
           resultDisplayConfig: { resultIdentifierType: 'ROLL_NUMBER' },
         })),
       },
+      candidateExamination: { findMany: jest.fn(async () => []) },
       resultLink: {
         findFirst: jest.fn(async () => {
           const last = createdLinks[createdLinks.length - 1];

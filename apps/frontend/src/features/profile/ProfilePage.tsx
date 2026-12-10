@@ -5,13 +5,25 @@ import { PASSWORD_REQUIREMENTS, PIN_MAX_LENGTH, isValidPin, isStrongPassword } f
 import { KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
-import { apiGet, apiPost } from '../../lib/api-client';
+import { apiDelete, apiGet, apiPost, apiUrl } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ErrorBanner, LoadingRows, PageHeader } from '../../components/ui/DataState';
 
 const STEP_UP_WINDOW_MS = 10 * 60 * 1000;
+
+function imageToBase64(file: File): Promise<{ mimeType: string; contentBase64: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const value = String(reader.result);
+      resolve({ mimeType: file.type, contentBase64: value.slice(value.indexOf(',') + 1) });
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
 
 export function ProfilePage() {
   const { user, stepUp, refreshUser, logout } = useAuth();
@@ -26,6 +38,7 @@ export function ProfilePage() {
   const [newPin, setNewPin] = useState('');
   const [passwordInput, setPasswordInput] = useState({ currentPassword: '', newPassword: '' });
   const [phoneCode, setPhoneCode] = useState('');
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,6 +112,31 @@ export function ProfilePage() {
     onSuccess: async () => { setNewPin(''); setMessage('Super Admin PIN rotated.'); await invalidateAll(); },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'PIN rotation failed'),
   });
+  const uploadAvatar = useMutation({
+    mutationFn: async () => {
+      if (!avatarFile) throw new Error('Choose a profile image first');
+      if (avatarFile.size > 2 * 1024 * 1024) throw new Error('Profile images must be 2 MB or smaller');
+      return apiPost<UserView>('/auth/me/avatar', await imageToBase64(avatarFile));
+    },
+    onSuccess: async (updated) => {
+      setAvatarFile(null);
+      queryClient.setQueryData(['profile', 'me'], updated);
+      await refreshUser();
+      setError(null);
+      setMessage('Profile image updated.');
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Profile image upload failed'),
+  });
+  const removeAvatar = useMutation({
+    mutationFn: () => apiDelete<UserView>('/auth/me/avatar'),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(['profile', 'me'], updated);
+      await refreshUser();
+      setError(null);
+      setMessage('Profile image removed.');
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Could not remove profile image'),
+  });
 
   const stepUpValid = stepUpAt !== null && Date.now() - stepUpAt < STEP_UP_WINDOW_MS;
   const profile = me.data ?? user;
@@ -114,6 +152,34 @@ export function ProfilePage() {
       {me.isLoading || !profile ? <LoadingRows count={4} /> : (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card title="Account">
+            <div className="mb-4 flex items-center gap-3">
+              {profile.profile?.avatarKey ? (
+                <img
+                  className="h-16 w-16 rounded-full border border-line object-cover"
+                  src={`${apiUrl(`/auth/users/${encodeURIComponent(profile.id)}/avatar`)}?v=${encodeURIComponent(profile.profile.avatarKey)}`}
+                  alt="Your profile"
+                />
+              ) : <div className="grid h-16 w-16 place-items-center rounded-full border border-line text-xs text-muted">No image</div>}
+              <div className="space-y-2">
+                <input
+                  aria-label="Profile image"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(event) => setAvatarFile(event.target.files?.[0] ?? null)}
+                />
+                <div className="flex gap-2">
+                  <Button variant="secondary" disabled={!avatarFile || uploadAvatar.isPending} onClick={() => uploadAvatar.mutate()}>
+                    {uploadAvatar.isPending ? 'Uploading…' : profile.profile?.avatarKey ? 'Replace image' : 'Upload image'}
+                  </Button>
+                  {profile.profile?.avatarKey && (
+                    <Button variant="ghost" disabled={removeAvatar.isPending} onClick={() => removeAvatar.mutate()}>
+                      Remove image
+                    </Button>
+                  )}
+                </div>
+                <p className="text-xs text-muted">JPEG, PNG, or WebP; maximum 2 MB.</p>
+              </div>
+            </div>
             <dl className="space-y-2 text-sm">
               <div><dt className="text-xs text-muted">Email</dt><dd>{profile.email ?? '—'}</dd></div>
               <div><dt className="text-xs text-muted">Global role</dt><dd>{profile.globalRole ?? '—'}</dd></div>

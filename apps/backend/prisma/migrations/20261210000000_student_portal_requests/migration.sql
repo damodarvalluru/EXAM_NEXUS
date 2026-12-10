@@ -1,0 +1,25 @@
+CREATE TABLE `student_portal_requests` (
+  `id` VARCHAR(36) NOT NULL,
+  `tenantId` VARCHAR(36) NOT NULL,
+  `examinationId` VARCHAR(36) NULL,
+  `examinationTitle` VARCHAR(300) NOT NULL,
+  `candidateId` VARCHAR(36) NULL,
+  `requestType` VARCHAR(40) NOT NULL,
+  `severity` VARCHAR(20) NOT NULL,
+  `candidateName` VARCHAR(241) NOT NULL,
+  `rollNumber` VARCHAR(80) NULL,
+  `studentDetails` JSON NULL,
+  `query` TEXT NULL,
+  `status` VARCHAR(40) NOT NULL DEFAULT 'OPEN',
+  `handledAt` DATETIME(3) NULL,
+  `handledBy` VARCHAR(36) NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+
+  INDEX `student_portal_requests_tenantId_status_createdAt_idx`(`tenantId`, `status`, `createdAt`),
+  INDEX `student_portal_requests_examinationId_idx`(`examinationId`),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `student_portal_requests_tenantId_fkey` FOREIGN KEY (`tenantId`) REFERENCES `organisations`(`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `student_portal_requests_examinationId_fkey` FOREIGN KEY (`examinationId`) REFERENCES `examinations`(`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+  CONSTRAINT `student_portal_requests_candidateId_fkey` FOREIGN KEY (`candidateId`) REFERENCES `candidates`(`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

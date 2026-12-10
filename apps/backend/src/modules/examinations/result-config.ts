@@ -50,6 +50,7 @@ const VALID_IDENTIFIERS = new Set<StudentLoginIdentifier>([
   'REGISTRATION_NUMBER',
   'USERNAME',
   'CANDIDATE_CODE',
+  'CUSTOM_IDENTIFIER',
 ]);
 
 export function normalizeStudentLoginConfig(raw: unknown): StudentLoginConfig {
@@ -72,10 +73,7 @@ export function normalizeStudentLoginConfig(raw: unknown): StudentLoginConfig {
   if (!allowedIdentifiers.includes(primaryIdentifier)) {
     allowedIdentifiers.unshift(primaryIdentifier);
   }
-  const passwordMode =
-    obj.passwordMode === 'MANUAL' || obj.passwordMode === 'AUTO_GENERATE'
-      ? obj.passwordMode
-      : DEFAULT_STUDENT_LOGIN_CONFIG.passwordMode;
+  const passwordMode = 'MANUAL';
   const requirePasswordChangeOnFirstLogin =
     typeof obj.requirePasswordChangeOnFirstLogin === 'boolean'
       ? obj.requirePasswordChangeOnFirstLogin
@@ -166,6 +164,8 @@ export function resolveStudentIdentifierLabel(
   identifierType: StudentLoginIdentifier | string,
   customLabel?: string | null,
 ): string {
+  if (identifierType === 'CUSTOM_IDENTIFIER' && customLabel?.trim()) return customLabel.trim();
+  if (identifierType === 'CUSTOM_IDENTIFIER') return 'Custom Identifier';
   return resolveResultIdentifierLabel(identifierType as ResultAccessIdentifierType, customLabel);
 }
 
@@ -176,6 +176,7 @@ const VALID_LOGIN_IDENTIFIERS = new Set<StudentLoginIdentifier>([
   'REGISTRATION_NUMBER',
   'USERNAME',
   'CANDIDATE_CODE',
+  'CUSTOM_IDENTIFIER',
 ]);
 
 export function isStudentLoginIdentifier(value: unknown): value is StudentLoginIdentifier {
@@ -210,6 +211,8 @@ export function extractCandidateIdentifierValue(
       return candidate.email ?? null;
     case 'USERNAME':
       return candidate.username ?? null;
+    case 'CUSTOM_IDENTIFIER':
+      return candidate.customIdentifier ?? null;
     case 'OTHER':
       return candidate.customIdentifier ?? candidate.candidateCode ?? null;
     default:

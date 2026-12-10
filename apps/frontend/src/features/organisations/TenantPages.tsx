@@ -20,7 +20,7 @@ import {
 } from '@examnexus/shared';
 import { FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CountryCode } from 'libphonenumber-js';
-import { apiDelete, apiGet, apiPatch, apiPost } from '../../lib/api-client';
+import { apiDelete, apiGet, apiPatch, apiPost, apiUrl } from '../../lib/api-client';
 import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile, splitPhoneNumber } from '../../lib/phone';
 import { hasPermission } from '../../components/auth/PermissionGate';
 import { useAuth } from '../auth/AuthProvider';
@@ -43,6 +43,7 @@ const IDENTIFIER_OPTIONS: Array<{ value: StudentLoginIdentifier; label: string }
   { value: 'REGISTRATION_NUMBER', label: 'Registration Number' },
   { value: 'USERNAME', label: 'Username' },
   { value: 'CANDIDATE_CODE', label: 'Candidate Code' },
+  { value: 'CUSTOM_IDENTIFIER', label: 'Organisation-defined identifier' },
 ];
 
 const IMPORT_TARGET_FIELDS: Array<{ key: string; label: string }> = [
@@ -130,6 +131,7 @@ export function TenantDashboardPage() {
     { label: 'Examinations', to: '/org/examinations', perm: PERMISSIONS.ORG_EXAMINATIONS_MANAGE, desc: 'Create, attach questions, publish & schedule tests' },
     { label: 'Question Bank', to: '/org/question-bank', perm: PERMISSIONS.ORG_QUESTION_BANK_READ, desc: 'Manage & import Word/Excel question banks' },
     { label: 'Candidates', to: '/org/candidates', perm: PERMISSIONS.ORG_CANDIDATES_READ, desc: 'Register, bulk import & issue portal credentials' },
+    { label: 'Student Notifications', to: '/org/notifications', perm: PERMISSIONS.ORG_DASHBOARD_READ, desc: 'Review enrolment requests and student access issues' },
     { label: 'Live Monitoring', to: '/org/live-monitoring', perm: PERMISSIONS.ORG_LIVE_MONITORING, desc: 'Track live attempts & server clocks' },
     { label: 'Evaluation Queue', to: '/org/evaluation/advanced', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE], desc: 'Review subjective answers & scores' },
     { label: 'Result Approval', to: '/org/results/approval', perm: PERMISSIONS.ORG_EVALUATION_MANAGE, desc: 'Approve, rank & publish results' },
@@ -143,7 +145,17 @@ export function TenantDashboardPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title={organisation.name} subtitle={`${organisation.slug} · ${organisation.status}`} />
+      <PageHeader
+        title={organisation.name}
+        subtitle={`${organisation.slug} · ${organisation.status}`}
+        action={organisation.logoKey ? (
+          <img
+            className="h-12 w-12 rounded-xl border border-line object-cover"
+            src={`${apiUrl(`/organisations/${encodeURIComponent(organisation.id)}/logo`)}?v=${encodeURIComponent(organisation.logoKey)}`}
+            alt={`${organisation.name} profile`}
+          />
+        ) : undefined}
+      />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {metrics.map(([label, value]) => (
           <Card key={label}>
@@ -213,6 +225,7 @@ export function TenantProfilePage() {
   const [loginConfig, setLoginConfig] = useState<StudentLoginConfig>(DEFAULT_STUDENT_LOGIN_CONFIG);
   const [documentType, setDocumentType] = useState('ADDITIONAL');
   const [file, setFile] = useState<File | null>(null);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -275,6 +288,32 @@ export function TenantProfilePage() {
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Upload failed'),
   });
 
+  const uploadLogo = useMutation({
+    mutationFn: async () => {
+      if (!logoFile) throw new Error('Choose a profile image first');
+      if (logoFile.size > 2 * 1024 * 1024) throw new Error('Profile images must be 2 MB or smaller');
+      const { mimeType, contentBase64 } = await fileToBase64(logoFile);
+      return apiPost<OrganisationView>('/organisations/me/logo', { mimeType, contentBase64 });
+    },
+    onSuccess: async () => {
+      setLogoFile(null);
+      setError(null);
+      setMessage('Organisation profile image updated.');
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'profile'] });
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Profile image upload failed'),
+  });
+
+  const removeLogo = useMutation({
+    mutationFn: () => apiDelete<OrganisationView>('/organisations/me/logo'),
+    onSuccess: async () => {
+      setError(null);
+      setMessage('Organisation profile image removed.');
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'profile'] });
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Could not remove profile image'),
+  });
+
   if (query.isError) return <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />;
   if (query.isLoading || !query.data) return <LoadingRows count={4} />;
   const organisation = query.data;
@@ -288,6 +327,34 @@ export function TenantProfilePage() {
       {message && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-xs text-success">{message}</p>}
       {error && <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">{error}</p>}
       <Card title="Details" subtitle={`Organisation slug for student sign-in: ${organisation.slug}`}>
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          {organisation.logoKey ? (
+            <img
+              className="h-16 w-16 rounded-xl border border-line object-cover"
+              src={`${apiUrl(`/organisations/${encodeURIComponent(organisation.id)}/logo`)}?v=${encodeURIComponent(organisation.logoKey)}`}
+              alt={`${organisation.name} profile`}
+            />
+          ) : <div className="grid h-16 w-16 place-items-center rounded-xl border border-line text-xs text-muted">No image</div>}
+          <div className="space-y-2">
+            <input
+              aria-label="Organisation profile image"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)}
+            />
+            <div className="flex gap-2">
+              <Button variant="secondary" disabled={!logoFile || uploadLogo.isPending} onClick={() => uploadLogo.mutate()}>
+                {uploadLogo.isPending ? 'Uploading…' : organisation.logoKey ? 'Replace image' : 'Upload image'}
+              </Button>
+              {organisation.logoKey && (
+                <Button variant="ghost" disabled={removeLogo.isPending} onClick={() => removeLogo.mutate()}>
+                  Remove image
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-muted">JPEG, PNG, or WebP; maximum 2 MB.</p>
+          </div>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <input className="input" placeholder="Organisation name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
           <input className="input" value={organisation.officialEmail} disabled />
@@ -333,16 +400,9 @@ export function TenantProfilePage() {
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-xs text-muted">Default password provisioning mode
-              <select
-                className="input w-full"
-                value={loginConfig.passwordMode}
-                onChange={(event) => setLoginConfig({ ...loginConfig, passwordMode: event.target.value as StudentLoginConfig['passwordMode'] })}
-              >
-                <option value="AUTO_GENERATE">Auto-generate secure temporary password</option>
-                <option value="MANUAL">Admin-configured password</option>
-              </select>
-            </label>
+            <p className="self-end text-xs text-muted">
+              Examination passwords are configured per exam before publishing. Temporary passwords are never generated.
+            </p>
           </div>
           <div>
             <p className="mb-2 text-xs font-medium text-muted">Allowed login identifiers</p>
@@ -376,7 +436,7 @@ export function TenantProfilePage() {
               checked={loginConfig.requirePasswordChangeOnFirstLogin}
               onChange={(event) => setLoginConfig({ ...loginConfig, requirePasswordChangeOnFirstLogin: event.target.checked })}
             />
-            Require students to change temporary passwords on first login
+            Require students to change configured passwords on first login
           </label>
           <Button disabled={saveLoginConfig.isPending} onClick={() => saveLoginConfig.mutate()}>
             {saveLoginConfig.isPending ? 'Saving…' : 'Save student login settings'}
@@ -634,7 +694,8 @@ export function TenantCandidatesPage() {
     email: '',
     phone: '',
     examinationIds: [] as string[],
-    generateCredentials: true,
+    generateCredentials: false,
+    password: '',
   });
   const [phoneCountry, setPhoneCountry] = useState<CountryCode>(() => detectCountry());
   const [importFile, setImportFile] = useState<{ fileName: string; contentBase64: string } | null>(null);
@@ -643,14 +704,14 @@ export function TenantCandidatesPage() {
   const [importOptions, setImportOptions] = useState({
     duplicateStrategy: 'SKIP' as 'SKIP' | 'FAIL' | 'UPDATE',
     examinationIds: [] as string[],
-    generateCredentials: true,
-    passwordMode: 'AUTO_GENERATE' as 'AUTO_GENERATE' | 'MANUAL',
-    manualPassword: '',
+    generateCredentials: false,
     requirePasswordChange: true,
     sendEmail: true,
   });
   const [importResult, setImportResult] = useState<CandidateImportResult | null>(null);
   const [issuedCredential, setIssuedCredential] = useState<CandidateCredentialsResult | null>(null);
+  const [credentialCandidate, setCredentialCandidate] = useState<CandidateView | null>(null);
+  const [credentialPassword, setCredentialPassword] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -692,6 +753,7 @@ export function TenantCandidatesPage() {
         phone: normalisedPhone,
         examinationIds: candidate.examinationIds.length ? candidate.examinationIds : undefined,
         generateCredentials: candidate.generateCredentials,
+        ...(candidate.generateCredentials ? { password: candidate.password } : {}),
       });
     },
     onSuccess: async () => {
@@ -709,7 +771,8 @@ export function TenantCandidatesPage() {
         email: '',
         phone: '',
         examinationIds: [],
-        generateCredentials: true,
+        generateCredentials: false,
+        password: '',
       });
       await queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] });
     },
@@ -722,7 +785,7 @@ export function TenantCandidatesPage() {
   });
 
   const issueCredentials = useMutation({
-    mutationFn: (item: CandidateView) =>
+    mutationFn: ({ item, password }: { item: CandidateView; password: string }) =>
       apiPost<CandidateCredentialsResult>(
         item.portalEnabled
           ? `/examinations/candidates/${item.id}/credentials/reset`
@@ -730,7 +793,7 @@ export function TenantCandidatesPage() {
         {
           email: item.portalEmail ?? item.email,
           username: item.username ?? undefined,
-          autoGeneratePassword: true,
+          password,
           mustChangePassword: true,
           sendEmail: true,
         },
@@ -738,7 +801,9 @@ export function TenantCandidatesPage() {
     onSuccess: async (result) => {
       setError(null);
       setIssuedCredential(result);
-      setNotice(`Temporary password issued for ${result.email} (${result.emailNotificationStatus ?? 'QUEUED'}).`);
+      setCredentialPassword('');
+      setCredentialCandidate(null);
+      setNotice(`Password updated for ${result.email}. It was not included in the notification.`);
       await queryClient.invalidateQueries({ queryKey: ['tenant', 'candidates'] });
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Credential generation failed'),
@@ -771,10 +836,6 @@ export function TenantCandidatesPage() {
         duplicateStrategy: importOptions.duplicateStrategy,
         examinationIds: importOptions.examinationIds,
         generateCredentials: importOptions.generateCredentials,
-        passwordMode: importOptions.passwordMode,
-        ...(importOptions.passwordMode === 'MANUAL' && importOptions.manualPassword
-          ? { manualPassword: importOptions.manualPassword }
-          : {}),
         requirePasswordChange: importOptions.requirePasswordChange,
         sendEmail: importOptions.sendEmail,
       }),
@@ -796,17 +857,6 @@ export function TenantCandidatesPage() {
     );
   };
 
-  const downloadGeneratedCredentials = () => {
-    if (!importResult?.credentials.length) return;
-    const rows = [
-      ['candidateCode', 'email', 'username', 'temporaryPassword', 'notificationStatus'].join(','),
-      ...importResult.credentials.map((c) =>
-        [c.candidateCode, c.email, c.username ?? '', c.temporaryPassword ?? '', c.notificationStatus ?? ''].join(','),
-      ),
-    ];
-    downloadTextFile('candidate-portal-credentials.csv', rows.join('\n'));
-  };
-
   return (
     <div className="space-y-5">
       <PageHeader title="Candidates" subtitle="Register candidates, bulk import Excel/CSV sheets, assign exams, and issue portal credentials." />
@@ -814,12 +864,9 @@ export function TenantCandidatesPage() {
       {error && <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">{error}</p>}
 
       {issuedCredential && (
-        <Card title="Issued temporary credentials">
+        <Card title="Portal account updated">
           <div className="space-y-1 text-xs">
             <p>Email: <code className="font-mono">{issuedCredential.email}</code></p>
-            {issuedCredential.temporaryPassword && (
-              <p>Temporary password: <code className="font-mono font-semibold">{issuedCredential.temporaryPassword}</code></p>
-            )}
             <p className="text-muted">Notification status: {issuedCredential.emailNotificationStatus ?? 'QUEUED'} · First-login password change: {issuedCredential.mustChangePassword ? 'Required' : 'Optional'}</p>
           </div>
         </Card>
@@ -869,9 +916,21 @@ export function TenantCandidatesPage() {
               checked={candidate.generateCredentials}
               onChange={(e) => setCandidate({ ...candidate, generateCredentials: e.target.checked })}
             />
-            Generate temporary portal password and queue email notification
+            Create a portal account with a unique password
           </label>
-          <Button className="mt-3" disabled={create.isPending || !candidate.candidateCode || !candidate.email} onClick={() => create.mutate()}>
+          {candidate.generateCredentials && (
+            <div className="mt-3 space-y-1">
+              <input
+                className="input w-full"
+                type="password"
+                placeholder="Unique candidate password"
+                value={candidate.password}
+                onChange={(event) => setCandidate({ ...candidate, password: event.target.value })}
+              />
+              <p className="text-[11px] text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+            </div>
+          )}
+          <Button className="mt-3" disabled={create.isPending || !candidate.candidateCode || !candidate.email || (candidate.generateCredentials && !isStrongPassword(candidate.password))} onClick={() => create.mutate()}>
             Register candidate
           </Button>
         </Card>
@@ -954,36 +1013,9 @@ export function TenantCandidatesPage() {
                   </label>
                   {importOptions.generateCredentials && (
                     <div className="space-y-2 pl-5">
-                      <div className="flex flex-wrap gap-3">
-                        <label className="flex items-center gap-1">
-                          <input
-                            type="radio"
-                            checked={importOptions.passwordMode === 'AUTO_GENERATE'}
-                            onChange={() => setImportOptions({ ...importOptions, passwordMode: 'AUTO_GENERATE' })}
-                          />
-                          Auto-generate unique temporary password
-                        </label>
-                        <label className="flex items-center gap-1">
-                          <input
-                            type="radio"
-                            checked={importOptions.passwordMode === 'MANUAL'}
-                            onChange={() => setImportOptions({ ...importOptions, passwordMode: 'MANUAL' })}
-                          />
-                          Use default manual password
-                        </label>
-                      </div>
-                      {importOptions.passwordMode === 'MANUAL' && (
-                        <div>
-                          <input
-                            className="input w-full py-1 text-xs"
-                            type="password"
-                            placeholder="Default temporary password"
-                            value={importOptions.manualPassword}
-                            onChange={(e) => setImportOptions({ ...importOptions, manualPassword: e.target.value })}
-                          />
-                          <p className="mt-1 text-[11px] text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
-                        </div>
-                      )}
+                      <p className="text-[11px] text-muted">
+                        Map a unique Password column for each candidate. Shared or generated passwords are not allowed.
+                      </p>
                       <label className="flex items-center gap-2">
                         <input
                           type="checkbox"
@@ -1007,10 +1039,7 @@ export function TenantCandidatesPage() {
                 <Button
                   disabled={
                     importMutation.isPending ||
-                    (importOptions.generateCredentials &&
-                      importOptions.passwordMode === 'MANUAL' &&
-                      Boolean(importOptions.manualPassword) &&
-                      !isStrongPassword(importOptions.manualPassword))
+                    (importOptions.generateCredentials && !mapping.password)
                   }
                   onClick={() => importMutation.mutate()}
                 >
@@ -1032,17 +1061,9 @@ export function TenantCandidatesPage() {
                   </div>
                 )}
                 {importResult.credentials.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium">Generated credentials ({importResult.credentials.length})</span>
-                      <Button variant="secondary" onClick={downloadGeneratedCredentials}>Download credentials CSV</Button>
-                    </div>
-                    <div className="max-h-28 overflow-y-auto rounded border border-line bg-surface p-2 font-mono text-[11px]">
-                      {importResult.credentials.slice(0, 10).map((cred) => (
-                        <p key={cred.candidateId}>{cred.candidateCode} · {cred.email} · {cred.temporaryPassword}</p>
-                      ))}
-                    </div>
-                  </div>
+                  <p className="text-muted">
+                    Portal accounts updated for {importResult.credentials.length} candidate(s). Passwords are not included in exports or emails.
+                  </p>
                 )}
               </div>
             )}
@@ -1051,6 +1072,31 @@ export function TenantCandidatesPage() {
       </div>
 
       <Card>
+        {credentialCandidate && (
+          <div className="mb-4 max-w-xl rounded-lg border border-line bg-surface-2/40 p-3">
+            <p className="mb-2 text-sm font-medium">
+              Set an individual password for {credentialCandidate.firstName} {credentialCandidate.lastName}
+            </p>
+            <input
+              className="input w-full"
+              type="password"
+              autoComplete="new-password"
+              placeholder="Unique candidate password"
+              value={credentialPassword}
+              onChange={(event) => setCredentialPassword(event.target.value)}
+            />
+            <p className="mt-1 text-[11px] text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+            <div className="mt-2 flex gap-2">
+              <Button
+                disabled={issueCredentials.isPending || !isStrongPassword(credentialPassword)}
+                onClick={() => issueCredentials.mutate({ item: credentialCandidate, password: credentialPassword })}
+              >
+                Save password
+              </Button>
+              <Button variant="ghost" onClick={() => setCredentialCandidate(null)}>Cancel</Button>
+            </div>
+          </div>
+        )}
         <input className="input mb-4 max-w-xs" placeholder="Search candidates" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
         {candidates.isLoading || !candidates.data ? <LoadingRows /> : candidates.data.items.length === 0 ? <EmptyState message="No candidates found." /> : (
           <div className="overflow-x-auto">
@@ -1084,10 +1130,13 @@ export function TenantCandidatesPage() {
                     <td className="py-2 text-xs">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge tone={item.portalEnabled ? 'success' : 'neutral'}>
-                          {item.portalEnabled ? (item.mustChangePassword ? 'Temp PWD' : 'Active') : 'Disabled'}
+                          {item.portalEnabled ? (item.mustChangePassword ? 'Change required' : 'Active') : 'Disabled'}
                         </Badge>
-                        <Button variant="ghost" disabled={issueCredentials.isPending} onClick={() => issueCredentials.mutate(item)}>
-                          {item.portalEnabled ? 'Reset PWD' : 'Enable'}
+                        <Button variant="ghost" disabled={issueCredentials.isPending} onClick={() => {
+                          setCredentialCandidate(item);
+                          setCredentialPassword('');
+                        }}>
+                          {item.portalEnabled ? 'Set password' : 'Enable'}
                         </Button>
                       </div>
                     </td>

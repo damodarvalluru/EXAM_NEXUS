@@ -6,7 +6,8 @@ export type StudentLoginIdentifier =
   | 'ROLL_NUMBER'
   | 'REGISTRATION_NUMBER'
   | 'USERNAME'
-  | 'CANDIDATE_CODE';
+  | 'CANDIDATE_CODE'
+  | 'CUSTOM_IDENTIFIER';
 
 export type StudentPasswordMode = 'AUTO_GENERATE' | 'MANUAL';
 
@@ -60,7 +61,7 @@ export interface ResultDisplayConfig {
 export const DEFAULT_STUDENT_LOGIN_CONFIG: StudentLoginConfig = {
   primaryIdentifier: 'EMAIL',
   allowedIdentifiers: ['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE'],
-  passwordMode: 'AUTO_GENERATE',
+  passwordMode: 'MANUAL',
   requirePasswordChangeOnFirstLogin: true,
 };
 
@@ -255,7 +256,6 @@ export interface CandidateImportCredential {
   candidateCode: string;
   email: string;
   username?: string | null;
-  temporaryPassword?: string;
   notificationStatus?: string;
 }
 

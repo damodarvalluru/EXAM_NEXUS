@@ -5,11 +5,12 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { Request } from 'express';
 import { Prisma } from '@prisma/client';
 import {
@@ -30,6 +31,9 @@ import { AuditService } from '../../common/services/audit.service';
 import { AuthEventService } from '../../common/services/auth-event.service';
 import { RateLimitService } from '../../common/services/rate-limit.service';
 import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
+import { getStorageAdapter } from '../../common/storage/storage.factory';
+import { decodeProfileImage, profileImageMimeType } from '../../common/storage/profile-image';
+import type { ProfileImageUploadDto } from '../../common/dto/profile-image.dto';
 import { mobileNumberMatches, normaliseMobileNumber } from '../../common/utils/phone';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { SessionService } from './session.service';
@@ -1268,6 +1272,77 @@ export class AuthService {
     return this.userViewFromUser(user);
   }
 
+  async uploadAvatar(userId: string, dto: ProfileImageUploadDto): Promise<UserView> {
+    const image = decodeProfileImage(dto.contentBase64, dto.mimeType);
+    const objectKey = `avatar_${randomUUID()}.${image.extension}`;
+    const storage = getStorageAdapter(this.config);
+    await storage.put(userId, objectKey, image.bytes);
+
+    let previousKey: string | null = null;
+    try {
+      await this.prisma.withElevated(async (tx) => {
+        const profile = await tx.userProfile.findUnique({
+          where: { userId },
+          select: { avatarKey: true },
+        });
+        previousKey = profile?.avatarKey ?? null;
+        await tx.userProfile.upsert({
+          where: { userId },
+          create: { userId, avatarKey: objectKey },
+          update: { avatarKey: objectKey },
+        });
+      });
+    } catch (error) {
+      await storage.delete(userId, objectKey);
+      throw error;
+    }
+
+    if (previousKey && previousKey !== objectKey) {
+      try {
+        await storage.delete(userId, previousKey);
+      } catch (error) {
+        await this.prisma.withElevated((tx) =>
+          tx.userProfile.update({ where: { userId }, data: { avatarKey: previousKey } }),
+        );
+        await storage.delete(userId, objectKey);
+        throw error;
+      }
+    }
+    return this.userView(userId);
+  }
+
+  async deleteAvatar(userId: string): Promise<UserView> {
+    const storage = getStorageAdapter(this.config);
+    const profile = await this.prisma.withElevated((tx) =>
+      tx.userProfile.findUnique({ where: { userId }, select: { avatarKey: true } }),
+    );
+    if (!profile?.avatarKey) return this.userView(userId);
+
+    await this.prisma.withElevated((tx) =>
+      tx.userProfile.update({ where: { userId }, data: { avatarKey: null } }),
+    );
+    try {
+      await storage.delete(userId, profile.avatarKey);
+    } catch (error) {
+      await this.prisma.withElevated((tx) =>
+        tx.userProfile.update({ where: { userId }, data: { avatarKey: profile.avatarKey } }),
+      );
+      throw error;
+    }
+    return this.userView(userId);
+  }
+
+  async readAvatar(userId: string): Promise<{ bytes: Buffer; mimeType: string }> {
+    const profile = await this.prisma.withElevated((tx) =>
+      tx.userProfile.findUnique({ where: { userId }, select: { avatarKey: true } }),
+    );
+    if (!profile?.avatarKey) {
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Profile image not found' });
+    }
+    const bytes = await getStorageAdapter(this.config).get(userId, profile.avatarKey);
+    return { bytes, mimeType: profileImageMimeType(profile.avatarKey) };
+  }
+
   /**
    * Builds the public view from an already-loaded user. Login paths reuse the
    * row they just fetched instead of issuing a second heavy `findUserById` on a
@@ -1301,7 +1376,11 @@ export class AuthService {
       mfaEnabled: user.mfaMethods.some((method) => method.enabled),
       mustChangePassword: Boolean((user as { mustChangePassword?: boolean }).mustChangePassword),
       profile: user.profile
-        ? { firstName: user.profile.firstName, lastName: user.profile.lastName }
+        ? {
+            firstName: user.profile.firstName,
+            lastName: user.profile.lastName,
+            avatarKey: user.profile.avatarKey,
+          }
         : null,
     };
   }

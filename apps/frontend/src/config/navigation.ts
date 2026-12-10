@@ -74,6 +74,7 @@ export const TENANT_NAV_ITEMS: NavItem[] = [
   { slug: 'tenant-users', label: 'Organisation Users', phase: 3, icon: Users, path: '/org/users', tenant: true },
   { slug: 'tenant-roles', label: 'Organisation Roles', phase: 3, icon: Shield, path: '/org/roles', tenant: true },
   { slug: 'tenant-candidates', label: 'Candidates', phase: 3, icon: UserCheck, path: '/org/candidates', tenant: true },
+  { slug: 'tenant-notifications', label: 'Student Notifications', phase: 3, icon: Bell, path: '/org/notifications', tenant: true },
   { slug: 'candidate-portal', label: 'My Examinations', phase: 4, icon: GraduationCap, path: '/candidate/exams', tenant: true, candidateOnly: true },
   { slug: 'tenant-integrations', label: 'Application Integrations', phase: 5, icon: Plug, path: '/org/integrations', tenant: true },
   { slug: 'tenant-api-management', label: 'API Management', phase: 5, icon: Key, path: '/org/api-management', tenant: true },

@@ -11,6 +11,7 @@ import { ExaminationsService } from './examinations.service';
 import { PublicExamAccessController } from './public-exam-access.controller';
 import { PublicResultsController } from './public-results.controller';
 import { ResultLinksService } from './result-links.service';
+import { StudentPortalRequestsController } from './student-portal-requests.controller';
 
 /** Phase 4: question banks, exam engine, attempts, submissions, candidate portal and live delivery. */
 @Module({
@@ -20,6 +21,7 @@ import { ResultLinksService } from './result-links.service';
     CandidateController,
     PublicResultsController,
     PublicExamAccessController,
+    StudentPortalRequestsController,
   ],
   providers: [
     ExaminationsService,

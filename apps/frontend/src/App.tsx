@@ -56,6 +56,8 @@ import { AdvancedEvaluationPage } from './features/advanced/EvaluationPages';
 import { OrganisationResultsPage } from './features/advanced/OrganisationResultsPage';
 import { ResultAccessPage } from './features/advanced/ResultAccessPage';
 import { ExaminationAccessPage } from './features/examinations/ExaminationAccessPage';
+import { StudentHelpCentrePage } from './features/examinations/StudentHelpCentrePage';
+import { StudentPortalRequestsPage } from './features/organisations/StudentPortalRequestsPage';
 import { ResultApprovalPage } from './features/advanced/ResultApprovalPage';
 import { ResultSettingsPage } from './features/advanced/ResultSettingsPage';
 import { ProctoringPage } from './features/advanced/ProctoringPages';
@@ -341,6 +343,14 @@ function RoutesContent() {
           }
         />
         <Route
+          path="org/notifications"
+          element={
+            <Protected permission={PERMISSIONS.ORG_DASHBOARD_READ}>
+              <StudentPortalRequestsPage />
+            </Protected>
+          }
+        />
+        <Route
           path="org/examinations"
           element={
             <Protected permission={PERMISSIONS.ORG_EXAMINATIONS_MANAGE}>
@@ -451,6 +461,7 @@ function RoutesContent() {
         <Route path="verify-certificate" element={<CertificateVerificationPage />} />
         <Route path="results/:token" element={<ResultAccessPage />} />
         <Route path="exam-access/:token" element={<ExaminationAccessPage />} />
+        <Route path="student-help" element={<StudentHelpCentrePage />} />
         <Route
           path="candidate/exams"
           element={

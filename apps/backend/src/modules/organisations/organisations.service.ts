@@ -10,7 +10,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { Prisma } from '@prisma/client';
+import { Prisma, type Organisation } from '@prisma/client';
 import {
   ERROR_CODES,
   PERMISSIONS,
@@ -40,6 +40,8 @@ import { RateLimitService } from '../../common/services/rate-limit.service';
 import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
 import { getStorageAdapter } from '../../common/storage/storage.factory';
 import { STORAGE_ADAPTER, type StorageAdapter } from '../../common/storage/storage.types';
+import { decodeProfileImage, profileImageMimeType } from '../../common/storage/profile-image';
+import type { ProfileImageUploadDto } from '../../common/dto/profile-image.dto';
 import { AuthService } from '../auth/auth.service';
 import { e164PhoneOnly, normaliseMobileNumber } from '../../common/utils/phone';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
@@ -73,6 +75,11 @@ import {
   normalizeResultDisplayConfig,
   normalizeStudentLoginConfig,
 } from '../examinations/result-config';
+import {
+  deriveExaminationPassword,
+  examinationLoginConfigHash,
+  normalizeExaminationStudentLoginConfig,
+} from '../examinations/student-login-config';
 
 const STATUS_BY_DECISION: Record<ReviewDecision, string> = {
   APPROVE: 'APPROVED',
@@ -990,6 +997,149 @@ export class OrganisationsService {
     return this.toOrganisationView(updated);
   }
 
+  async uploadLogo(
+    tenantId: string,
+    dto: ProfileImageUploadDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<OrganisationView> {
+    const image = decodeProfileImage(dto.contentBase64, dto.mimeType);
+    const before = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUniqueOrThrow({ where: { id: tenantId } }),
+    );
+    const objectKey = `logo_${randomUUID()}.${image.extension}`;
+    const storage = this.storage;
+    await storage.put(tenantId, objectKey, image.bytes);
+
+    let updated: Organisation;
+    try {
+      updated = await this.prisma.withTenant(tenantId, async (tx) => {
+        await tx.fileObject.create({
+          data: {
+            tenantId,
+            objectKey,
+            bucket: storage.bucket,
+            mimeType: image.mimeType,
+            sizeBytes: BigInt(image.bytes.byteLength),
+            purpose: 'profile:logo',
+            uploadedBy: principal?.userId ?? null,
+          },
+        });
+        return tx.organisation.update({
+          where: { id: tenantId },
+          data: { logoKey: objectKey },
+        });
+      });
+    } catch (error) {
+      await storage.delete(tenantId, objectKey);
+      throw error;
+    }
+
+    let oldObjectDeleted = false;
+    try {
+      if (before.logoKey && before.logoKey !== objectKey) {
+        const oldFile = await this.prisma.withElevated((tx) =>
+          tx.fileObject.findFirst({
+            where: { tenantId, objectKey: before.logoKey!, purpose: 'profile:logo' },
+          }),
+        );
+        if (oldFile) {
+          await storage.delete(tenantId, before.logoKey);
+          oldObjectDeleted = true;
+          await this.prisma.withTenant(tenantId, (tx) =>
+            tx.fileObject.delete({ where: { id: oldFile.id } }),
+          );
+        }
+      }
+    } catch (error) {
+      if (!oldObjectDeleted) {
+        await this.prisma.withTenant(tenantId, async (tx) => {
+          await tx.organisation.update({ where: { id: tenantId }, data: { logoKey: before.logoKey } });
+          await tx.fileObject.deleteMany({ where: { tenantId, objectKey } });
+        });
+        await storage.delete(tenantId, objectKey);
+      }
+      throw error;
+    }
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'organisation.profile.logo.update',
+      resourceType: 'file_object',
+      resourceId: objectKey,
+      previousValues: { logoKey: before.logoKey },
+      newValues: { logoKey: objectKey, mimeType: image.mimeType, sizeBytes: image.bytes.byteLength },
+      request,
+    });
+    return this.toOrganisationView(updated);
+  }
+
+  async deleteLogo(
+    tenantId: string,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<OrganisationView> {
+    const before = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUniqueOrThrow({ where: { id: tenantId } }),
+    );
+    if (!before.logoKey) return this.toOrganisationView(before);
+
+    const oldFile = await this.prisma.withElevated((tx) =>
+      tx.fileObject.findFirst({
+        where: { tenantId, objectKey: before.logoKey!, purpose: 'profile:logo' },
+      }),
+    );
+    const updated = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.update({ where: { id: tenantId }, data: { logoKey: null } }),
+    );
+    let oldObjectDeleted = false;
+    try {
+      if (oldFile) {
+        await this.storage.delete(tenantId, before.logoKey);
+        oldObjectDeleted = true;
+        await this.prisma.withTenant(tenantId, (tx) =>
+          tx.fileObject.delete({ where: { id: oldFile.id } }),
+        );
+      }
+    } catch (error) {
+      if (!oldObjectDeleted) {
+        await this.prisma.withTenant(tenantId, (tx) =>
+          tx.organisation.update({ where: { id: tenantId }, data: { logoKey: before.logoKey } }),
+        );
+      }
+      throw error;
+    }
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'organisation.profile.logo.delete',
+      resourceType: 'organisation',
+      resourceId: tenantId,
+      previousValues: { logoKey: before.logoKey },
+      newValues: { logoKey: null },
+      request,
+    });
+    return this.toOrganisationView(updated);
+  }
+
+  async readLogo(tenantId: string): Promise<{ bytes: Buffer; mimeType: string }> {
+    const organisation = await this.prisma.withElevated((tx) =>
+      tx.organisation.findUnique({
+        where: { id: tenantId },
+        select: { logoKey: true },
+      }),
+    );
+    if (!organisation?.logoKey) {
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Organisation logo not found' });
+    }
+    const bytes = await this.storage.get(tenantId, organisation.logoKey);
+    return { bytes, mimeType: profileImageMimeType(organisation.logoKey) };
+  }
+
   async listMembers(
     tenantId: string,
     query: { page: number; pageSize: number; search?: string },
@@ -1451,6 +1601,12 @@ export class OrganisationsService {
     principal: RequestWithContext['principal'],
     request: RequestWithContext,
   ): Promise<CandidateView> {
+    if (dto.generateCredentials && !dto.password) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Enter a unique candidate password to enable portal access. Temporary passwords are not generated.',
+      });
+    }
     const email = dto.email.toLowerCase().trim();
     const username = dto.username?.trim().toLowerCase() || null;
     const candidate = await this.prisma.withTenant(tenantId, async (tx) => {
@@ -1587,13 +1743,12 @@ export class OrganisationsService {
       tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
     );
     const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
-    const passwordMode = dto.passwordMode ?? loginCfg.passwordMode;
     const requirePasswordChange = dto.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin;
 
-    if (dto.generateCredentials && passwordMode === 'MANUAL' && dto.manualPassword && !isStrongPassword(dto.manualPassword)) {
+    if (dto.generateCredentials && dto.manualPassword) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Manual default password does not meet password strength requirements',
+        message: 'A shared password is not permitted. Supply a unique password in each candidate row.',
       });
     }
 
@@ -1680,7 +1835,7 @@ export class OrganisationsService {
               organisationName: org?.name ?? 'ExamNexus',
               organisationSlug: org?.slug ?? '',
               allowedIdentifiers: loginCfg.allowedIdentifiers,
-              manualPassword: record.password ?? (passwordMode === 'MANUAL' ? dto.manualPassword : undefined),
+              manualPassword: record.password ?? undefined,
               requirePasswordChange,
               sendEmail: dto.sendEmail ?? true,
               request,
@@ -1737,7 +1892,7 @@ export class OrganisationsService {
               organisationName: org?.name ?? 'ExamNexus',
               organisationSlug: org?.slug ?? '',
               allowedIdentifiers: loginCfg.allowedIdentifiers,
-              manualPassword: record.password ?? (passwordMode === 'MANUAL' ? dto.manualPassword : undefined),
+              manualPassword: record.password ?? undefined,
               requirePasswordChange,
               sendEmail: dto.sendEmail ?? true,
               request,
@@ -1945,7 +2100,7 @@ export class OrganisationsService {
     if (!uniqueIds.length) return 0;
     const exams = await tx.examination.findMany({
       where: { id: { in: uniqueIds }, tenantId },
-      select: { id: true, startsAt: true, endsAt: true, publishedAt: true },
+      select: { id: true, startsAt: true, endsAt: true, publishedAt: true, studentLoginConfig: true },
     });
     if (exams.length !== uniqueIds.length) {
       throw new BadRequestException({
@@ -1968,6 +2123,57 @@ export class OrganisationsService {
         create: { tenantId, candidateId, examinationId: exam.id, eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
         update: { eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
       });
+      if (!exam.studentLoginConfig) continue;
+      const loginConfig = normalizeExaminationStudentLoginConfig(exam.studentLoginConfig);
+      if (loginConfig.passwordMode !== 'PREFIX_IDENTIFIER' && loginConfig.passwordMode !== 'CUSTOM_PATTERN') continue;
+      const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
+      if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
+      let user = candidate.userId ? await tx.user.findUnique({ where: { id: candidate.userId } }) : null;
+      if (!user) {
+        const conflictingUser = await tx.user.findUnique({ where: { email: candidate.email } });
+        if (conflictingUser) {
+          throw new ConflictException({
+            code: ERROR_CODES.CONFLICT,
+            message: `Candidate ${candidate.candidateCode} has an email already attached to another portal account.`,
+          });
+        }
+        const candidateRole = await tx.role.findFirst({ where: { tenantId, name: 'CANDIDATE' } });
+        if (!candidateRole) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
+        user = await tx.user.create({
+          data: {
+            tenantId,
+            email: candidate.email,
+            passwordHash: null,
+            status: 'ACTIVE',
+            emailVerifiedAt: new Date(),
+          },
+        });
+        await tx.userProfile.create({
+          data: { tenantId, userId: user.id, firstName: candidate.firstName, lastName: candidate.lastName },
+        });
+        await tx.organisationMembership.create({
+          data: { tenantId, userId: user.id, isPrimary: true, status: 'ACTIVE', joinedAt: new Date() },
+        });
+        await tx.userRole.create({ data: { tenantId, userId: user.id, roleId: candidateRole.id } });
+        await tx.candidate.update({ where: { id: candidate.id }, data: { userId: user.id } });
+      }
+      const passwordHash = await this.crypto.hashSecret(deriveExaminationPassword(candidate, loginConfig));
+      await tx.examinationCandidateCredential.upsert({
+        where: { candidateId_examinationId: { candidateId, examinationId: exam.id } },
+        create: {
+          tenantId,
+          candidateId,
+          examinationId: exam.id,
+          passwordHash,
+          configHash: examinationLoginConfigHash(loginConfig),
+          requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+        },
+        update: {
+          passwordHash,
+          configHash: examinationLoginConfigHash(loginConfig),
+          requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+        },
+      });
     }
     return exams.length;
   }
@@ -1987,11 +2193,11 @@ export class OrganisationsService {
     sendEmail: boolean;
     request: RequestWithContext;
   }): Promise<CandidateImportCredential> {
-    const plainPassword = params.manualPassword?.trim() || this.crypto.generateTemporaryPassword(12);
+    const plainPassword = params.manualPassword?.trim() ?? '';
     if (!isStrongPassword(plainPassword)) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Password does not satisfy security requirements',
+        message: 'A unique, strong password is required for this candidate. Temporary password generation is disabled.',
       });
     }
     const passwordHash = await this.crypto.hashSecret(plainPassword);
@@ -2062,7 +2268,7 @@ export class OrganisationsService {
             templateKey: 'candidate.credentials.email',
             recipient: params.email,
             subject: `${params.organisationName} — Candidate Portal Access`,
-            body: `Hello ${params.firstName} ${params.lastName},\n\nYour ExamNexus candidate portal account for ${params.organisationName}${params.organisationSlug ? ` (${params.organisationSlug})` : ''} is active.\nLogin email: ${params.email}${params.username ? `\nUsername: ${params.username}` : ''}\nAllowed identifiers: ${identifierHint}\nTemporary password: ${plainPassword}\n\nPlease sign in and change your password on first login.`,
+            body: `Hello ${params.firstName} ${params.lastName},\n\nYour ExamNexus candidate portal account for ${params.organisationName}${params.organisationSlug ? ` (${params.organisationSlug})` : ''} is active.\nLogin email: ${params.email}${params.username ? `\nUsername: ${params.username}` : ''}\nAllowed identifiers: ${identifierHint}\nPlease use the password provided to you by your organisation administrator.`,
           },
         });
       }
@@ -2079,7 +2285,6 @@ export class OrganisationsService {
       candidateCode: '',
       email: params.email,
       username: params.username,
-      temporaryPassword: plainPassword,
       notificationStatus,
     };
   }

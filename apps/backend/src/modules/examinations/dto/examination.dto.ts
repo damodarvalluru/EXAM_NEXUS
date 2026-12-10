@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBase64,
   IsBoolean,
+  IsIn,
   IsEnum,
   IsInt,
   IsNumber,
@@ -358,6 +359,68 @@ export class EligibilityDto {
   @IsOptional()
   @IsBoolean()
   replace?: boolean;
+}
+
+export class ExaminationPasswordRuleDto {
+  @IsInt()
+  @Min(8)
+  @Max(128)
+  minLength!: number;
+
+  @IsBoolean()
+  requireUppercase!: boolean;
+
+  @IsBoolean()
+  requireLowercase!: boolean;
+
+  @IsBoolean()
+  requireNumber!: boolean;
+
+  @IsBoolean()
+  requireSymbol!: boolean;
+}
+
+export class UpdateExaminationStudentLoginConfigDto {
+  @IsString()
+  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE', 'CUSTOM_IDENTIFIER'])
+  identifierType!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  identifierLabel?: string;
+
+  @IsString()
+  @IsIn(['EXISTING', 'PREFIX_IDENTIFIER', 'CUSTOM_PATTERN', 'CUSTOM_RULE'])
+  passwordMode!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  passwordPrefix?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  passwordSuffix?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  passwordPattern?: string;
+
+  @ValidateNested()
+  @Type(() => ExaminationPasswordRuleDto)
+  passwordRule!: ExaminationPasswordRuleDto;
+
+  @IsBoolean()
+  requirePasswordChangeOnFirstLogin!: boolean;
+}
+
+export class ChangeExaminationStudentPasswordDto {
+  @IsStrongPassword()
+  @MaxLength(200)
+  password!: string;
 }
 
 export class CreateCandidateCredentialsDto {

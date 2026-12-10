@@ -9,6 +9,7 @@ import { ExaminationsService } from './examinations.service';
 import { ExaminationAccessLinksService } from './examination-access-links.service';
 import {
   BulkQuestionsDto,
+  ChangeExaminationStudentPasswordDto,
   CreateCandidateCredentialsDto,
   CreateExaminationDto,
   CreateQuestionBankDto,
@@ -18,6 +19,7 @@ import {
   QuestionImportPreviewDto,
   UpdateExamStatusDto,
   UpdateExaminationDto,
+  UpdateExaminationStudentLoginConfigDto,
   UpdateQuestionDto,
 } from './dto/examination.dto';
 
@@ -167,6 +169,28 @@ export class ExaminationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.examinations.update(principal.tenantId!, id, dto, principal, request);
+  }
+
+  @Patch(':id/student-login-config')
+  @RequirePermissions(PERMISSIONS.ORG_EXAMINATIONS_MANAGE)
+  @ApiOperation({ summary: 'Save the required examination student identifier and password configuration' })
+  updateStudentLoginConfig(
+    @Param('id') id: string,
+    @Body() dto: UpdateExaminationStudentLoginConfigDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.examinations.updateStudentLoginConfig(principal.tenantId!, id, dto, principal, request);
+  }
+
+  @Post(':id/student-password')
+  @ApiOperation({ summary: 'Set a candidate examination password after verified first access' })
+  changeStudentPassword(
+    @Param('id') id: string,
+    @Body() dto: ChangeExaminationStudentPasswordDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.examinations.changeExamCandidatePassword(principal.tenantId!, id, principal, dto.password);
   }
 
   @Post(':id/publish')

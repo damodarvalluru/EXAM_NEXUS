@@ -25,6 +25,9 @@ import {
   type PublicExaminationVerificationResponse,
   type PublicInstantEnrolmentInput,
   type PublicInstantEnrolmentResult,
+  type StudentEnrolmentRequestInput,
+  type StudentIssueNotificationInput,
+  type StudentPortalRequestView,
   type StudentLoginIdentifier,
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
@@ -44,6 +47,13 @@ import {
   normalizeStudentLoginConfig,
   resolveStudentIdentifierLabel,
 } from './result-config';
+import {
+  deriveExaminationPassword,
+  examinationLoginConfigHash,
+  legacyExaminationStudentLoginConfig,
+  normalizeExaminationStudentLoginConfig,
+  passwordMatchesRule,
+} from './student-login-config';
 
 type AccessLinkWithExam = ExaminationAccessLink & {
   examination?: { title: string } | null;
@@ -75,6 +85,7 @@ type AccessLinkWithContext = Prisma.ExaminationAccessLinkGetPayload<{
         publishedAt: true;
         status: true;
         resultDisplayConfig: true;
+        studentLoginConfig: true;
       };
     };
   };
@@ -178,11 +189,16 @@ export class ExaminationAccessLinksService {
       }),
       tx.examination.findUnique({
         where: { id: examinationId },
-        select: { title: true, endsAt: true },
+        select: { title: true, endsAt: true, studentLoginConfig: true },
       }),
     ]);
-    const config = normalizeStudentLoginConfig(org?.studentLoginConfig);
-    const identifierType = config.primaryIdentifier;
+    const savedConfig = exam?.studentLoginConfig && typeof exam.studentLoginConfig === 'object' && !Array.isArray(exam.studentLoginConfig)
+      ? exam.studentLoginConfig as Record<string, unknown>
+      : null;
+    const orgConfig = normalizeStudentLoginConfig(org?.studentLoginConfig);
+    const identifierType = savedConfig && isStudentLoginIdentifier(savedConfig.identifierType)
+      ? savedConfig.identifierType
+      : orgConfig.primaryIdentifier;
     const expiresAt = computeExaminationLinkExpiry(activatedAt, exam?.endsAt ?? null);
 
     const created = await tx.examinationAccessLink.create({
@@ -191,7 +207,9 @@ export class ExaminationAccessLinksService {
         examinationId,
         token: randomBytes(24).toString('base64url'),
         identifierType,
-        identifierLabel: resolveStudentIdentifierLabel(identifierType, null),
+        identifierLabel: typeof savedConfig?.identifierLabel === 'string'
+          ? savedConfig.identifierLabel
+          : resolveStudentIdentifierLabel(identifierType, null),
         status: 'ACTIVE',
         activatedAt,
         expiresAt,
@@ -231,7 +249,12 @@ export class ExaminationAccessLinksService {
         select: { studentLoginConfig: true },
       });
       const config = normalizeStudentLoginConfig(org?.studentLoginConfig);
-      const identifierType = config.primaryIdentifier;
+      const savedConfig = exam.studentLoginConfig && typeof exam.studentLoginConfig === 'object' && !Array.isArray(exam.studentLoginConfig)
+        ? exam.studentLoginConfig as Record<string, unknown>
+        : null;
+      const identifierType = savedConfig && isStudentLoginIdentifier(savedConfig.identifierType)
+        ? savedConfig.identifierType
+        : config.primaryIdentifier;
 
       return tx.examinationAccessLink.create({
         data: {
@@ -239,7 +262,9 @@ export class ExaminationAccessLinksService {
           examinationId,
           token: randomBytes(24).toString('base64url'),
           identifierType,
-          identifierLabel: resolveStudentIdentifierLabel(identifierType, null),
+          identifierLabel: typeof savedConfig?.identifierLabel === 'string'
+            ? savedConfig.identifierLabel
+            : resolveStudentIdentifierLabel(identifierType, null),
           status: 'ACTIVE',
           activatedAt: now,
           expiresAt: computeExaminationLinkExpiry(now, exam.endsAt),
@@ -316,6 +341,7 @@ export class ExaminationAccessLinksService {
               publishedAt: true,
               status: true,
               resultDisplayConfig: true,
+              studentLoginConfig: true,
             },
           },
         },
@@ -428,6 +454,8 @@ export class ExaminationAccessLinksService {
         return { tenantId, email: lower };
       case 'USERNAME':
         return { tenantId, username: lower };
+      case 'CUSTOM_IDENTIFIER':
+        return { tenantId, customIdentifier: value };
       default:
         return { tenantId, email: lower };
     }
@@ -460,17 +488,21 @@ export class ExaminationAccessLinksService {
     },
     identifierType: StudentLoginIdentifier,
     identifier: string,
+    customLabel?: unknown,
   ): PublicCandidateIdentity {
     return {
       candidateCode: candidate.candidateCode,
       name: `${candidate.firstName} ${candidate.lastName}`.trim() || candidate.candidateCode,
-      matchedIdentifierLabel: resolveStudentIdentifierLabel(identifierType, null),
+      matchedIdentifierLabel: resolveStudentIdentifierLabel(
+        identifierType,
+        typeof customLabel === 'string' ? customLabel : null,
+      ),
       matchedIdentifierValue:
         extractCandidateIdentifierValue(candidate, identifierType) ?? identifier.trim(),
     };
   }
 
-  private toReadiness(link: AccessLinkWithContext): PublicExamAccessReadiness {
+  private toReadiness(link: AccessLinkWithContext, passwordChangeRequired: boolean): PublicExamAccessReadiness {
     return {
       examinationId: link.examinationId,
       examinationTitle: link.examination.title,
@@ -481,6 +513,7 @@ export class ExaminationAccessLinksService {
       totalMarks: link.examination.totalMarks,
       maxAttempts: link.examination.maxAttempts,
       passingMarks: link.examination.passingMarks,
+      passwordChangeRequired,
     };
   }
 
@@ -526,14 +559,238 @@ export class ExaminationAccessLinksService {
         result: { status: 'ENROLMENT_REQUIRED', reason: 'STUDENT_NOT_FOUND', candidate: null },
       };
     }
-    const identity = this.toCandidateIdentity(candidate, identifierType, identifier);
+    const identity = this.toCandidateIdentity(
+      candidate,
+      identifierType,
+      identifier,
+      link.examination.studentLoginConfig,
+    );
 
     if (!candidate.userId) {
       return {
-        result: { status: 'ENROLMENT_REQUIRED', reason: 'NOT_ENROLLED', candidate: identity },
+        result: { status: 'ENROLMENT_REQUIRED', reason: 'NOT_ENROLLED' },
+      };
+    }
+    return this.completePublicVerification(
+      link,
+      candidate,
+      identifierType,
+      identity,
+      password,
+      request,
+    );
+  }
+
+    async createStudentEnrolmentRequest(
+      token: string,
+      input: StudentEnrolmentRequestInput,
+      request: RequestWithContext,
+    ): Promise<{ id: string; status: 'OPEN' }> {
+      const identifier = input.identifier.trim();
+      const firstName = input.candidate.firstName.trim();
+      const lastName = input.candidate.lastName.trim();
+      if (!identifier || !firstName || !lastName) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Your identifier, first name, and last name are required.',
+        });
+      }
+
+      await this.rateLimit.consume(
+        'exam-access-enrolment-request',
+        `${request.ip ?? 'unknown'}:${token.slice(0, 16)}`,
+        5,
+        900,
+      );
+      const link = await this.loadAndValidateActiveLink(token);
+      this.assertSelectedOrganisation(link, input.organisationId);
+      const identifierType = this.resolveIdentifierType(link);
+      const existingCandidate = await this.findCandidate(link.tenantId, identifierType, identifier);
+      const candidateDetails = {
+        identifier,
+        identifierType,
+        firstName,
+        lastName,
+        email: input.candidate.email?.trim().toLowerCase() || null,
+        candidateCode: input.candidate.candidateCode?.trim() || null,
+        studentId:
+          identifierType === 'STUDENT_ID'
+            ? identifier
+            : input.candidate.studentId?.trim() || null,
+        rollNumber:
+          identifierType === 'ROLL_NUMBER'
+            ? identifier
+            : input.candidate.rollNumber?.trim() || null,
+        registrationNumber:
+          identifierType === 'REGISTRATION_NUMBER'
+            ? identifier
+            : input.candidate.registrationNumber?.trim() || null,
+        username:
+          identifierType === 'USERNAME'
+            ? identifier.toLowerCase()
+            : input.candidate.username?.trim().toLowerCase() || null,
+        customIdentifier:
+          input.candidate.customIdentifier?.trim() ||
+          (identifierType === 'CANDIDATE_CODE' ? identifier : null),
+        phone: input.candidate.phone?.trim() || null,
+      };
+      const row = await this.prisma.withTenant(link.tenantId, (tx) =>
+        tx.studentPortalRequest.create({
+          data: {
+            tenantId: link.tenantId,
+            examinationId: link.examinationId,
+            examinationTitle: link.examination.title,
+            candidateId: existingCandidate?.id ?? null,
+            requestType: 'ENROLMENT',
+            severity: 'MODERATE',
+            candidateName: `${firstName} ${lastName}`.trim(),
+            rollNumber: candidateDetails.rollNumber,
+            studentDetails: candidateDetails as Prisma.InputJsonValue,
+          },
+          select: { id: true },
+        }),
+      );
+      await this.audit.record({
+        tenantId: link.tenantId,
+        action: 'student_portal.enrolment_requested',
+        resourceType: 'student_portal_request',
+        resourceId: row.id,
+        newValues: {
+          examinationId: link.examinationId,
+          candidateId: existingCandidate?.id ?? null,
+        },
+        request,
+      });
+      return { id: row.id, status: 'OPEN' };
+    }
+
+    async createStudentIssueNotification(
+      token: string,
+      input: StudentIssueNotificationInput,
+      request: RequestWithContext,
+    ): Promise<{ id: string; status: 'OPEN' }> {
+      const candidateName = input.name.trim();
+      const rollNumber = input.rollNumber.trim();
+      const query = input.query.trim();
+      if (!candidateName || !rollNumber || !query) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Your name, Roll Number, and query are required.',
+        });
+      }
+
+      await this.rateLimit.consume(
+        'exam-access-student-notification',
+        `${request.ip ?? 'unknown'}:${token.slice(0, 16)}`,
+        5,
+        900,
+      );
+      const link = await this.loadAndValidateActiveLink(token);
+      this.assertSelectedOrganisation(link, input.organisationId);
+      const candidate = await this.findCandidate(link.tenantId, 'ROLL_NUMBER', rollNumber);
+      const row = await this.prisma.withTenant(link.tenantId, (tx) =>
+        tx.studentPortalRequest.create({
+          data: {
+            tenantId: link.tenantId,
+            examinationId: link.examinationId,
+            examinationTitle: link.examination.title,
+            candidateId: candidate?.id ?? null,
+            requestType: 'ISSUE',
+            severity: 'HIGH',
+            candidateName,
+            rollNumber,
+            query,
+          },
+          select: { id: true },
+        }),
+      );
+      await this.audit.record({
+        tenantId: link.tenantId,
+        action: 'student_portal.issue_reported',
+        resourceType: 'student_portal_request',
+        resourceId: row.id,
+        newValues: { examinationId: link.examinationId, candidateId: candidate?.id ?? null },
+        request,
+      });
+      return { id: row.id, status: 'OPEN' };
+    }
+
+    async listStudentPortalRequests(tenantId: string): Promise<StudentPortalRequestView[]> {
+      return this.prisma.withTenant(tenantId, async (tx) => {
+        const rows = await tx.studentPortalRequest.findMany({
+          orderBy: [{ status: 'desc' }, { createdAt: 'desc' }],
+        });
+        return rows.map((row) => ({
+          id: row.id,
+          requestType: row.requestType as StudentPortalRequestView['requestType'],
+          severity: row.severity as StudentPortalRequestView['severity'],
+          examinationId: row.examinationId,
+          examinationTitle: row.examinationTitle,
+          candidateId: row.candidateId,
+          candidateName: row.candidateName,
+          rollNumber: row.rollNumber,
+          studentDetails:
+            row.studentDetails && typeof row.studentDetails === 'object' && !Array.isArray(row.studentDetails)
+              ? Object.fromEntries(
+                  Object.entries(row.studentDetails).filter(
+                    ([, value]) => typeof value === 'string',
+                  ),
+                ) as Record<string, string>
+              : null,
+          query: row.query,
+          status: row.status as StudentPortalRequestView['status'],
+          handledAt: row.handledAt?.toISOString() ?? null,
+          createdAt: row.createdAt.toISOString(),
+        }));
+      });
+    }
+
+    async handleStudentPortalRequest(
+      tenantId: string,
+      requestId: string,
+      principal: Principal,
+      request: RequestWithContext,
+    ): Promise<{ id: string; status: 'HANDLED'; handledAt: string }> {
+      const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.studentPortalRequest.findUnique({ where: { id: requestId } });
+        if (!existing) {
+          throw new NotFoundException({
+            code: ERROR_CODES.NOT_FOUND,
+            message: 'Student notification not found',
+          });
+        }
+        if (existing.status === 'HANDLED' && existing.handledAt) {
+          return existing;
+        }
+        return tx.studentPortalRequest.update({
+          where: { id: requestId },
+          data: { status: 'HANDLED', handledAt: new Date(), handledBy: principal.userId },
+        });
+      });
+      await this.audit.record({
+        actorUserId: principal.userId,
+        actorEmail: principal.email,
+        tenantId,
+        action: 'student_portal.request_handled',
+        resourceType: 'student_portal_request',
+        resourceId: requestId,
+        request,
+      });
+      return {
+        id: updated.id,
+        status: 'HANDLED',
+        handledAt: updated.handledAt!.toISOString(),
       };
     }
 
+  private async completePublicVerification(
+    link: AccessLinkWithContext,
+    candidate: Prisma.CandidateGetPayload<Record<string, never>>,
+    identifierType: StudentLoginIdentifier,
+    identity: PublicCandidateIdentity,
+    password: string,
+    request: RequestWithContext,
+  ): Promise<VerificationOutcome> {
     const assignment = await this.prisma.withTenant(link.tenantId, (tx) =>
       tx.candidateExamination.findUnique({
         where: {
@@ -546,7 +803,7 @@ export class ExaminationAccessLinksService {
     );
     if (!assignment || !assignment.eligible) {
       return {
-        result: { status: 'ENROLMENT_REQUIRED', reason: 'NOT_ENROLLED', candidate: identity },
+        result: { status: 'ENROLMENT_REQUIRED', reason: 'NOT_ENROLLED' },
       };
     }
 
@@ -556,7 +813,7 @@ export class ExaminationAccessLinksService {
         include: { memberships: true, mfaMethods: true },
       }),
     );
-    if (!user || user.status !== 'ACTIVE' || !user.passwordHash) {
+    if (!user || user.status !== 'ACTIVE') {
       throw new ForbiddenException({
         code: ERROR_CODES.FORBIDDEN,
         message: 'The student portal account is not active. Contact your organisation.',
@@ -578,8 +835,60 @@ export class ExaminationAccessLinksService {
       });
     }
 
-    const passwordValid = await this.crypto.verifySecret(user.passwordHash, password);
-    if (!passwordValid) {
+    const loginConfig = link.examination.studentLoginConfig
+      ? normalizeExaminationStudentLoginConfig(link.examination.studentLoginConfig)
+      : legacyExaminationStudentLoginConfig(identifierType, link.identifierLabel);
+    const configHash = examinationLoginConfigHash(loginConfig);
+    let credential = await this.prisma.withTenant(link.tenantId, async (tx) => {
+      const current = await tx.examinationCandidateCredential.findUnique({
+        where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: link.examinationId } },
+      });
+      if (current?.configHash === configHash) return current;
+      const derivedMode =
+        loginConfig.passwordMode === 'PREFIX_IDENTIFIER' || loginConfig.passwordMode === 'CUSTOM_PATTERN';
+      const passwordHash = derivedMode
+        ? await this.crypto.hashSecret(deriveExaminationPassword(candidate, loginConfig))
+        : null;
+      return tx.examinationCandidateCredential.upsert({
+        where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: link.examinationId } },
+        create: {
+          tenantId: link.tenantId,
+          candidateId: candidate.id,
+          examinationId: link.examinationId,
+          passwordHash,
+          configHash,
+          requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+        },
+        update: {
+          passwordHash,
+          configHash,
+          requirePasswordChange: loginConfig.requirePasswordChangeOnFirstLogin,
+        },
+      });
+    });
+    const derivedMode =
+      loginConfig.passwordMode === 'PREFIX_IDENTIFIER' || loginConfig.passwordMode === 'CUSTOM_PATTERN';
+    if (
+      credential.requirePasswordChange &&
+      !user.mustChangePassword &&
+      user.passwordHash &&
+      await this.crypto.verifySecret(user.passwordHash, password)
+    ) {
+      credential = await this.prisma.withTenant(link.tenantId, (tx) =>
+        tx.examinationCandidateCredential.update({
+          where: { candidateId_examinationId: { candidateId: candidate.id, examinationId: link.examinationId } },
+          data: {
+            passwordHash: derivedMode ? user.passwordHash : null,
+            requirePasswordChange: false,
+          },
+        }),
+      );
+    }
+    const expectedHash = derivedMode ? credential.passwordHash : user.passwordHash;
+    const passwordValid = expectedHash ? await this.crypto.verifySecret(expectedHash, password) : false;
+    const customRuleValid =
+      loginConfig.passwordMode !== 'CUSTOM_RULE' || passwordMatchesRule(password, loginConfig.passwordRule);
+    if (!passwordValid || !customRuleValid) {
       throw new UnauthorizedException({
         code: ERROR_CODES.UNAUTHENTICATED,
         message: 'Invalid student identifier or password',
@@ -615,7 +924,7 @@ export class ExaminationAccessLinksService {
       result: {
         status: 'READY',
         session: authenticated,
-        exam: this.toReadiness(link),
+        exam: this.toReadiness(link, credential.requirePasswordChange || user.mustChangePassword),
         candidate: identity,
       },
       refreshToken: session.token,
@@ -802,7 +1111,10 @@ export class ExaminationAccessLinksService {
       firstName,
       lastName,
       phone: details.phone?.trim() || null,
-      customIdentifier: details.customIdentifier?.trim() || null,
+      customIdentifier:
+        identifierType === 'CUSTOM_IDENTIFIER'
+          ? value
+          : details.customIdentifier?.trim() || null,
     };
   }
 

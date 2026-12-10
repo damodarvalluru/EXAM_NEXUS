@@ -6,6 +6,7 @@ import { NAV_ITEMS, TENANT_NAV_ITEMS, type NavItem } from '../config/navigation'
 import { useAuth } from '../features/auth/AuthProvider';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { apiUrl } from '../lib/api-client';
 
 /** Nav visibility mirrors the route permission gates in App.tsx. */
 const NAV_PERMISSIONS: Record<string, readonly string[]> = {
@@ -165,6 +166,13 @@ export function AppShell() {
           </button>
           {status === 'authenticated' && user ? (
             <div className="flex items-center gap-2">
+              {user.profile?.avatarKey && (
+                <img
+                  className="h-8 w-8 rounded-full border border-line object-cover"
+                  src={`${apiUrl(`/auth/users/${encodeURIComponent(user.id)}/avatar`)}?v=${encodeURIComponent(user.profile.avatarKey)}`}
+                  alt=""
+                />
+              )}
               <div className="hidden text-right sm:block">
                 <p className="text-xs font-medium">{user.email}</p>
                 <p className="text-[10px] text-muted">{user.globalRole ?? 'Organisation user'}</p>

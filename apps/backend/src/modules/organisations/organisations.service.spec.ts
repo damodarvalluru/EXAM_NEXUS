@@ -9,9 +9,48 @@ import { OrganisationsService } from './organisations.service';
 const TENANT = 'tenant-1';
 
 function buildService(root: string, overrides: Record<string, unknown> = {}) {
+  let profileLogoFile: { id: string; objectKey: string; purpose: string } | null = null;
   const fileObject = {
-    findFirst: jest.fn(async () => ({ mimeType: 'application/pdf' })),
-    create: jest.fn(async (args: unknown) => args),
+    findFirst: jest.fn(async (args: { where?: { purpose?: string } }) =>
+      args.where?.purpose === 'profile:logo'
+        ? profileLogoFile
+        : ({ mimeType: 'application/pdf' })),
+    create: jest.fn(async ({ data }: { data: { objectKey: string; purpose: string } }) => {
+      if (data.purpose === 'profile:logo') {
+        profileLogoFile = { id: 'profile-logo-1', ...data };
+      }
+      return data;
+    }),
+    delete: jest.fn(async () => { profileLogoFile = null; return {}; }),
+    deleteMany: jest.fn(async () => { profileLogoFile = null; return { count: 1 }; }),
+  };
+  const organisationRow = {
+    id: TENANT,
+    name: 'Test Organisation',
+    legalName: null,
+    slug: 'test-org',
+    registrationNumber: null,
+    officialEmail: 'admin@example.invalid',
+    contactPhone: null,
+    website: null,
+    logoKey: null as string | null,
+    primaryColour: null,
+    address: null,
+    totalStudents: null,
+    status: 'APPROVED',
+    verificationSubmittedAt: null,
+    approvedAt: null,
+    suspendedAt: null,
+    suspendedUntil: null,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  };
+  const organisation = {
+    findUniqueOrThrow: jest.fn(async () => ({ ...organisationRow })),
+    findUnique: jest.fn(async () => ({ logoKey: organisationRow.logoKey })),
+    update: jest.fn(async ({ data }: { data: { logoKey?: string | null } }) => {
+      Object.assign(organisationRow, data);
+      return { ...organisationRow };
+    }),
   };
   const user = {
     findMany: jest.fn(async () => [{ email: 'member@example.invalid', username: 'member' }]),
@@ -20,6 +59,7 @@ function buildService(root: string, overrides: Record<string, unknown> = {}) {
   };
   const tx = {
     fileObject,
+    organisation,
     user,
     organisationMembership: { findFirst: jest.fn(async () => ({ id: 'membership-1' })) },
     organisationVerification: {
@@ -53,7 +93,21 @@ function buildService(root: string, overrides: Record<string, unknown> = {}) {
     storage,
   );
   Object.assign(service, overrides);
-  return { service, prisma, redis, crypto, config, rateLimit, fileObject, user, tx, storage, put, get };
+  return {
+    service,
+    prisma,
+    redis,
+    crypto,
+    config,
+    rateLimit,
+    fileObject,
+    organisation,
+    user,
+    tx,
+    storage,
+    put,
+    get,
+  };
 }
 
 const request = {} as never;
@@ -158,6 +212,47 @@ describe('OrganisationsService storage adapter', () => {
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'examnexus-docs-'));
+  });
+
+  describe('OrganisationsService profile image lifecycle', () => {
+    let root: string;
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'examnexus-profile-image-'));
+    });
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    it('stores, reads, and removes the managed organisation logo', async () => {
+      const { service, storage, fileObject } = buildService(root);
+      const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      const result = await service.uploadLogo(TENANT, {
+        mimeType: 'image/png',
+        contentBase64: bytes.toString('base64'),
+      }, principal, request);
+
+      expect(result.logoKey).toMatch(/^logo_[\da-f-]+\.png$/i);
+      expect((await service.readLogo(TENANT)).bytes).toEqual(bytes);
+      expect(fileObject.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ purpose: 'profile:logo', mimeType: 'image/png' }),
+      }));
+
+      const removed = await service.deleteLogo(TENANT, principal, request);
+      expect(removed.logoKey).toBeNull();
+      await expect(storage.get(TENANT, result.logoKey!)).rejects.toThrow();
+      expect(fileObject.delete).toHaveBeenCalledWith({ where: { id: 'profile-logo-1' } });
+    });
+
+    it('rejects invalid image content before writing any object', async () => {
+      const { service, put } = buildService(root);
+      await expect(service.uploadLogo(TENANT, {
+        mimeType: 'image/png',
+        contentBase64: Buffer.from('not an image').toString('base64'),
+      }, principal, request)).rejects.toBeInstanceOf(BadRequestException);
+      expect(put).not.toHaveBeenCalled();
+    });
   });
 
   afterEach(async () => {

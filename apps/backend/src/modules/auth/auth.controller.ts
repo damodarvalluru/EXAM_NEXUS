@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   Param,
@@ -17,6 +18,7 @@ import { CurrentPrincipal } from '../../common/decorators/current-principal.deco
 import type { Principal } from '@examnexus/shared';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { AuthService } from './auth.service';
+import { ProfileImageUploadDto } from '../../common/dto/profile-image.dto';
 import { SessionService, REFRESH_TOKEN_TTL_SECONDS } from './session.service';
 import {
   AdminLoginDto,
@@ -139,6 +141,31 @@ export class AuthController {
   @ApiOperation({ summary: 'Current authenticated user' })
   async me(@CurrentPrincipal() principal: Principal) {
     return this.auth.userView(principal.userId);
+  }
+
+  @Post('me/avatar')
+  @ApiOperation({ summary: 'Upload or replace the current user profile image (max 2 MB)' })
+  uploadAvatar(
+    @Body() dto: ProfileImageUploadDto,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.auth.uploadAvatar(principal.userId, dto);
+  }
+
+  @Delete('me/avatar')
+  @ApiOperation({ summary: 'Remove the current user profile image' })
+  deleteAvatar(@CurrentPrincipal() principal: Principal) {
+    return this.auth.deleteAvatar(principal.userId);
+  }
+
+  @Public()
+  @Get('users/:id/avatar')
+  @ApiOperation({ summary: 'Read a public profile image' })
+  async readAvatar(@Param('id') id: string, @Res() response: Response): Promise<void> {
+    const image = await this.auth.readAvatar(id);
+    response.setHeader('Content-Type', image.mimeType);
+    response.setHeader('Cache-Control', 'public, max-age=300');
+    response.end(image.bytes);
   }
 
   @Get('sessions')

@@ -259,7 +259,7 @@ describe('Phases 1–4 core workflows', () => {
     expect((upsertCalls[0] as { create: { windowEndAt: unknown } }).create.windowEndAt).toBeNull();
   });
 
-  it('provisions temporary credentials, emails candidate, and enforces allowed student login identifiers', async () => {
+  it('requires an individual password, never returns it, and enforces allowed student login identifiers', async () => {
     const createdNotifications: Array<Record<string, unknown>> = [];
     const tx = {
       organisation: {
@@ -302,19 +302,26 @@ describe('Phases 1–4 core workflows', () => {
     const audit = { record: jest.fn(async () => undefined) };
     const examService = new ExaminationsService(prisma as never, audit as never, crypto, notifications as never);
 
-    const cred = await examService.createCandidateCredentials(
+    await expect(examService.createCandidateCredentials(
       't-1',
       'cand-1',
       { email: 'riya@example.com', autoGeneratePassword: true },
       { userId: 'admin-1' } as never,
       {} as never,
+    )).rejects.toThrow('Temporary password generation is disabled');
+    const plainPassword = 'StrongCandidate#2026';
+    const cred = await examService.createCandidateCredentials(
+      't-1',
+      'cand-1',
+      { email: 'riya@example.com', password: plainPassword },
+      { userId: 'admin-1' } as never,
+      {} as never,
     );
     expect(cred.enabled).toBe(true);
     expect(cred.mustChangePassword).toBe(true);
-    expect(cred.temporaryPassword).toBeTruthy();
-    expect(isStrongPassword(cred.temporaryPassword!)).toBe(true);
+    expect(cred).not.toHaveProperty('temporaryPassword');
     expect(cred.emailNotificationStatus).toBe('SENT');
-    expect(createdNotifications[0]?.body).toContain(cred.temporaryPassword);
+    expect(createdNotifications[0]?.body).not.toContain(plainPassword);
     expect(notifications.dispatch).toHaveBeenCalledTimes(1);
 
     // Verify login identifier policy enforcement in AuthService
@@ -368,7 +375,7 @@ describe('Phases 1–4 core workflows', () => {
 
   it('imports bulk candidates with exam assignment & credentials via OrganisationsService', async () => {
     const csvBuf = Buffer.from(
-      'candidateCode,rollNumber,firstName,lastName,email\nC-201,R-201,Kabir,Mehta,kabir@example.com\nC-202,R-202,Dup,User,kabir@example.com\n',
+      'candidateCode,rollNumber,firstName,lastName,email,password\nC-201,R-201,Kabir,Mehta,kabir@example.com,StrongPass#123\nC-202,R-202,Dup,User,kabir@example.com,OtherPass#456\n',
     );
     const tx = {
       organisation: { findUnique: jest.fn(async () => ({ name: 'Demo Org', slug: 'demo', studentLoginConfig: null })) },

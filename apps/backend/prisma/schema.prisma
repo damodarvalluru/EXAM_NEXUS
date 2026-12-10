@@ -271,6 +271,7 @@ model Organisation {
   subscriptions       Subscription[]
   payments            Payment[]
   notifications       Notification[]
+  studentAccessRequests StudentPortalRequest[]
   fileObjects         FileObject[]
   deviceRegistrations DeviceRegistration[]
   supportTickets      SupportTicket[]
@@ -603,6 +604,7 @@ model Examination {
   createdBy          String?      @db.VarChar(36)
   creator            User?        @relation("ExamCreatedBy", fields: [createdBy], references: [id])
   publishedAt        DateTime?
+  studentLoginConfig Json?
   archivedAt         DateTime?
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
@@ -611,10 +613,12 @@ model Examination {
   sections       ExaminationSection[]
   candidateExams CandidateExamination[]
   attempts       ExaminationAttempt[]
+  candidateCredentials ExaminationCandidateCredential[]
   results        Result[]
   securityPolicy ExaminationSecurityPolicy?
   resultLinks    ResultLink[]
   accessLinks    ExaminationAccessLink[]
+  studentAccessRequests StudentPortalRequest[]
 
   @@index([tenantId, status, startsAt])
   @@index([tenantId, createdAt])
@@ -805,10 +809,12 @@ model Candidate {
   updatedAt     DateTime     @updatedAt
 
   exams         CandidateExamination[]
+  examinationCredentials ExaminationCandidateCredential[]
   attempts      ExaminationAttempt[]
   results       Result[]
   devices       DeviceRegistration[]
   notifications Notification[]
+  studentAccessRequests StudentPortalRequest[]
 
   @@unique([tenantId, candidateCode])
   @@unique([tenantId, email])
@@ -837,6 +843,24 @@ model CandidateExamination {
   @@unique([candidateId, examinationId])
   @@index([tenantId, eligible])
   @@map("candidate_examinations")
+}
+
+model ExaminationCandidateCredential {
+  id                     String      @id @default(uuid()) @db.VarChar(36)
+  tenantId               String      @db.VarChar(36)
+  examinationId          String      @db.VarChar(36)
+  candidateId            String      @db.VarChar(36)
+  examination            Examination @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  candidate              Candidate   @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  passwordHash           String?     @db.Text
+  requirePasswordChange  Boolean     @default(false)
+  configHash             String      @db.VarChar(128)
+  createdAt              DateTime    @default(now())
+  updatedAt              DateTime    @updatedAt
+
+  @@unique([candidateId, examinationId])
+  @@index([tenantId, examinationId])
+  @@map("examination_candidate_credentials")
 }
 
 model ExaminationAttempt {
@@ -1387,6 +1411,32 @@ model Notification {
   @@index([tenantId, createdAt])
   @@index([userId, readAt])
   @@map("notifications")
+}
+
+model StudentPortalRequest {
+  id              String       @id @default(uuid()) @db.VarChar(36)
+  tenantId        String       @db.VarChar(36)
+  organisation    Organisation @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  examinationId   String?      @db.VarChar(36)
+  examination     Examination? @relation(fields: [examinationId], references: [id], onDelete: SetNull)
+  examinationTitle String      @db.VarChar(300)
+  candidateId     String?      @db.VarChar(36)
+  candidate       Candidate?   @relation(fields: [candidateId], references: [id], onDelete: SetNull)
+  requestType     String       @db.VarChar(40)
+  severity        String       @db.VarChar(20)
+  candidateName   String       @db.VarChar(241)
+  rollNumber      String?      @db.VarChar(80)
+  studentDetails  Json?
+  query           String?      @db.Text
+  status          String       @default("OPEN") @db.VarChar(40)
+  handledAt       DateTime?
+  handledBy       String?      @db.VarChar(36)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([tenantId, status, createdAt])
+  @@index([examinationId])
+  @@map("student_portal_requests")
 }
 
 // ---------------------------------------------------------------------------

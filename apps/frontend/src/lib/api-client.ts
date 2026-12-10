@@ -18,6 +18,10 @@ const API_ORIGIN =
       : 'http://localhost:3000';
 const API_BASE = `${API_ORIGIN}/api/v1`;
 
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 let accessToken: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 const listeners = new Set<() => void>();

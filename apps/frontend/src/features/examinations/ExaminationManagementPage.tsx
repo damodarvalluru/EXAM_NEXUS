@@ -11,6 +11,7 @@ import {
   type CandidateView,
   type EligibilityView,
   type ExamView,
+  type ExaminationStudentLoginConfig,
   type ExaminationAccessLinkView,
   type QuestionBankItemView,
   type QuestionBankView,
@@ -23,6 +24,22 @@ import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, statusTone } from '../../components/ui/DataState';
 
 const EXAM_TYPES = Object.values(ExamType);
+const DEFAULT_EXAM_LOGIN_CONFIG: ExaminationStudentLoginConfig = {
+  identifierType: 'ROLL_NUMBER',
+  identifierLabel: null,
+  passwordMode: 'EXISTING',
+  passwordPrefix: '',
+  passwordSuffix: '',
+  passwordPattern: '{ROLL_NUMBER}',
+  passwordRule: {
+    minLength: 8,
+    requireUppercase: true,
+    requireLowercase: true,
+    requireNumber: true,
+    requireSymbol: true,
+  },
+  requirePasswordChangeOnFirstLogin: true,
+};
 
 const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ['SCHEDULED', 'CANCELLED', 'ARCHIVED'],
@@ -166,12 +183,13 @@ export function ExaminationManagementPage() {
     questionIds: [] as string[],
   });
   const [selectedExamId, setSelectedExamId] = useState('');
+  const [loginConfigExamId, setLoginConfigExamId] = useState<string | null>(null);
+  const [loginConfigDraft, setLoginConfigDraft] = useState<ExaminationStudentLoginConfig>(DEFAULT_EXAM_LOGIN_CONFIG);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
   const [credentials, setCredentials] = useState({
     candidateId: '',
     email: '',
     password: '',
-    autoGeneratePassword: true,
     mustChangePassword: true,
     sendEmail: true,
   });
@@ -264,6 +282,15 @@ export function ExaminationManagementPage() {
     },
   });
 
+  const saveLoginConfig = useMutation({
+    mutationFn: () =>
+      apiPatch<ExamView>(`/examinations/${loginConfigExamId}/student-login-config`, loginConfigDraft),
+    onSuccess: async (updated) => {
+      setNotice(`Student login configuration saved for "${updated.title}".`);
+      await refreshExams();
+    },
+  });
+
   const publishExam = useMutation({
     mutationFn: (id: string) => apiPost<ExamView>(`/examinations/${id}/publish`),
     onSuccess: async (publishedExam) => {
@@ -319,8 +346,7 @@ export function ExaminationManagementPage() {
         : `/examinations/candidates/${credentials.candidateId}/credentials`;
       return apiPost<CandidateCredentialsResult>(path, {
         email: credentials.email,
-        autoGeneratePassword: credentials.autoGeneratePassword,
-        ...(credentials.autoGeneratePassword ? {} : { password: credentials.password }),
+        password: credentials.password,
         mustChangePassword: credentials.mustChangePassword,
         sendEmail: credentials.sendEmail,
       });
@@ -357,6 +383,7 @@ export function ExaminationManagementPage() {
     regenerateAccessLink.error ??
     setStatus.error ??
     saveEligibility.error ??
+    saveLoginConfig.error ??
     createCredentials.error;
 
   const selectedCandidate = (candidates.data?.items ?? []).find((c) => c.id === credentials.candidateId);
@@ -579,6 +606,130 @@ export function ExaminationManagementPage() {
             </Card>
           )}
 
+          {loginConfigExamId && (
+            <Card
+              title={`Student login configuration — ${items.find((exam) => exam.id === loginConfigExamId)?.title ?? ''}`}
+              subtitle="Both the identifier and password mechanism are required before publication. Passwords are hashed per student."
+            >
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="space-y-1 text-xs text-muted">
+                    Default student identifier
+                    <select
+                      className="input w-full"
+                      value={loginConfigDraft.identifierType}
+                      onChange={(event) => setLoginConfigDraft({
+                        ...loginConfigDraft,
+                        identifierType: event.target.value as ExaminationStudentLoginConfig['identifierType'],
+                      })}
+                    >
+                      <option value="ROLL_NUMBER">Roll Number</option>
+                      <option value="STUDENT_ID">Student ID</option>
+                      <option value="REGISTRATION_NUMBER">Registration Number</option>
+                      <option value="CANDIDATE_CODE">Candidate Code</option>
+                      <option value="USERNAME">Username</option>
+                      <option value="EMAIL">Email address</option>
+                      <option value="CUSTOM_IDENTIFIER">Custom identifier</option>
+                    </select>
+                  </label>
+                  {loginConfigDraft.identifierType === 'CUSTOM_IDENTIFIER' && (
+                    <label className="space-y-1 text-xs text-muted">
+                      Custom identifier field name
+                      <input
+                        className="input w-full"
+                        maxLength={120}
+                        value={loginConfigDraft.identifierLabel ?? ''}
+                        onChange={(event) => setLoginConfigDraft({ ...loginConfigDraft, identifierLabel: event.target.value })}
+                      />
+                    </label>
+                  )}
+                  <label className="space-y-1 text-xs text-muted">
+                    Student password mechanism
+                    <select
+                      className="input w-full"
+                      value={loginConfigDraft.passwordMode}
+                      onChange={(event) => setLoginConfigDraft({
+                        ...loginConfigDraft,
+                        passwordMode: event.target.value as ExaminationStudentLoginConfig['passwordMode'],
+                      })}
+                    >
+                      <option value="EXISTING">Student's individual portal password</option>
+                      <option value="PREFIX_IDENTIFIER">Prefix/suffix + unique identifier</option>
+                      <option value="CUSTOM_PATTERN">Custom pattern with identifier token</option>
+                      <option value="CUSTOM_RULE">Existing individual password with custom rules</option>
+                    </select>
+                  </label>
+                </div>
+                {loginConfigDraft.passwordMode === 'PREFIX_IDENTIFIER' && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="space-y-1 text-xs text-muted">
+                      Password prefix
+                      <input className="input w-full" maxLength={64} value={loginConfigDraft.passwordPrefix} onChange={(event) => setLoginConfigDraft({ ...loginConfigDraft, passwordPrefix: event.target.value })} />
+                    </label>
+                    <label className="space-y-1 text-xs text-muted">
+                      Password suffix
+                      <input className="input w-full" maxLength={64} value={loginConfigDraft.passwordSuffix} onChange={(event) => setLoginConfigDraft({ ...loginConfigDraft, passwordSuffix: event.target.value })} />
+                    </label>
+                    <p className="text-xs text-muted sm:col-span-2">Each student receives a unique password derived from their selected identifier; each stored password is hashed.</p>
+                  </div>
+                )}
+                {loginConfigDraft.passwordMode === 'CUSTOM_PATTERN' && (
+                  <label className="block space-y-1 text-xs text-muted">
+                    Password pattern
+                    <input className="input w-full" maxLength={200} value={loginConfigDraft.passwordPattern} onChange={(event) => setLoginConfigDraft({ ...loginConfigDraft, passwordPattern: event.target.value })} />
+                    <span className="block text-[11px]">Use tokens such as {'{ROLL_NUMBER}'}, {'{STUDENT_ID}'}, {'{REGISTRATION_NUMBER}'}, {'{CANDIDATE_CODE}'}, {'{USERNAME}'}, {'{EMAIL}'}, or {'{CUSTOM_IDENTIFIER}'}.</span>
+                  </label>
+                )}
+                {loginConfigDraft.passwordMode === 'CUSTOM_RULE' && (
+                  <div className="space-y-2 rounded-lg border border-line p-3">
+                    <label className="flex items-center gap-2 text-xs">
+                      Minimum password length
+                      <input className="input w-20" type="number" min={8} max={128} value={loginConfigDraft.passwordRule.minLength} onChange={(event) => setLoginConfigDraft({
+                        ...loginConfigDraft,
+                        passwordRule: { ...loginConfigDraft.passwordRule, minLength: Number(event.target.value) },
+                      })} />
+                    </label>
+                    {([
+                      ['requireUppercase', 'Require uppercase letter'],
+                      ['requireLowercase', 'Require lowercase letter'],
+                      ['requireNumber', 'Require number'],
+                      ['requireSymbol', 'Require symbol'],
+                    ] as const).map(([field, label]) => (
+                      <label key={field} className="mr-4 inline-flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={loginConfigDraft.passwordRule[field]}
+                          onChange={(event) => setLoginConfigDraft({
+                            ...loginConfigDraft,
+                            passwordRule: { ...loginConfigDraft.passwordRule, [field]: event.target.checked },
+                          })}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <label className="flex items-center gap-2 text-xs text-muted">
+                  <input
+                    type="checkbox"
+                    checked={loginConfigDraft.requirePasswordChangeOnFirstLogin}
+                    onChange={(event) => setLoginConfigDraft({
+                      ...loginConfigDraft,
+                      requirePasswordChangeOnFirstLogin: event.target.checked,
+                    })}
+                  />
+                  Require students to change the configured password on first login
+                </label>
+                <div className="flex gap-2">
+                  <Button disabled={saveLoginConfig.isPending} onClick={() => saveLoginConfig.mutate()}>
+                    Save login configuration
+                  </Button>
+                  <Button variant="ghost" onClick={() => setLoginConfigExamId(null)}>Close</Button>
+                </div>
+              </div>
+            </Card>
+          )}
+
           <Card title="Examinations">
             {items.length === 0 ? <EmptyState message="No examinations yet. Create a draft above." /> : (
               <div className="overflow-x-auto">
@@ -658,9 +809,21 @@ export function ExaminationManagementPage() {
                                 </Button>
                               )}
                               <Button
+                                variant="ghost"
+                                onClick={() => {
+                                  setLoginConfigExamId(exam.id);
+                                  setLoginConfigDraft(exam.studentLoginConfig ?? {
+                                    ...DEFAULT_EXAM_LOGIN_CONFIG,
+                                    passwordRule: { ...DEFAULT_EXAM_LOGIN_CONFIG.passwordRule },
+                                  });
+                                }}
+                              >
+                                {exam.studentLoginConfig ? 'Edit login' : 'Configure login'}
+                              </Button>
+                              <Button
                                 variant="secondary"
-                                disabled={publishExam.isPending || exam.status !== ExamStatus.DRAFT || exam.questionCount === 0}
-                                title={exam.questionCount === 0 ? 'Add at least one question before publishing' : undefined}
+                                disabled={publishExam.isPending || exam.status !== ExamStatus.DRAFT || exam.questionCount === 0 || !exam.studentLoginConfig}
+                                title={!exam.studentLoginConfig ? 'Configure the student identifier and password first' : exam.questionCount === 0 ? 'Add at least one question before publishing' : undefined}
                                 onClick={() => publishExam.mutate(exam.id)}
                               >
                                 Publish
@@ -769,14 +932,6 @@ export function ExaminationManagementPage() {
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"
-                      checked={credentials.autoGeneratePassword}
-                      onChange={(e) => setCredentials({ ...credentials, autoGeneratePassword: e.target.checked })}
-                    />
-                    Auto-generate secure temporary password
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
                       checked={credentials.mustChangePassword}
                       onChange={(e) => setCredentials({ ...credentials, mustChangePassword: e.target.checked })}
                     />
@@ -791,33 +946,26 @@ export function ExaminationManagementPage() {
                     Queue/send credential notification email
                   </label>
                 </div>
-                {!credentials.autoGeneratePassword && (
-                  <>
-                    <label className="block space-y-1 text-xs text-muted">Temporary password
-                      <input className="input w-full" type="password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
-                    </label>
-                    <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
-                  </>
-                )}
+                <label className="block space-y-1 text-xs text-muted">Unique candidate password
+                  <input className="input w-full" type="password" autoComplete="new-password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
+                </label>
+                <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
                 <Button
                   disabled={
                     createCredentials.isPending ||
                     !credentials.candidateId ||
                     !credentials.email ||
-                    (!credentials.autoGeneratePassword && !isStrongPassword(credentials.password))
+                    !isStrongPassword(credentials.password)
                   }
                   onClick={() => createCredentials.mutate(Boolean(selectedCandidate?.portalEnabled))}
                 >
-                  {selectedCandidate?.portalEnabled ? 'Reset & issue temporary password' : 'Enable portal access'}
+                  {selectedCandidate?.portalEnabled ? 'Update student password' : 'Enable portal access'}
                 </Button>
                 {issuedCredential && (
                   <div className="rounded-lg border border-brand/30 bg-brand/5 p-3 text-xs">
-                    <p className="font-semibold text-brand">Temporary credentials issued</p>
+                    <p className="font-semibold text-brand">Candidate account updated</p>
                     <p className="mt-1">Email: <code className="font-mono">{issuedCredential.email}</code></p>
-                    {issuedCredential.temporaryPassword && (
-                      <p className="mt-1">Temporary password: <code className="font-mono font-semibold">{issuedCredential.temporaryPassword}</code></p>
-                    )}
-                    <p className="mt-1 text-muted">Email status: {issuedCredential.emailNotificationStatus ?? 'QUEUED'} · First-login password change: {issuedCredential.mustChangePassword ? 'Required' : 'Optional'}</p>
+                    <p className="mt-1 text-muted">Email status: {issuedCredential.emailNotificationStatus ?? 'QUEUED'} · Password excluded from notifications.</p>
                   </div>
                 )}
               </div>

@@ -55,6 +55,7 @@ function makeLink(overrides: Record<string, unknown> = {}) {
       publishedAt: new Date('2026-12-05T00:00:00.000Z'),
       status: 'PUBLISHED',
       resultDisplayConfig: null,
+      studentLoginConfig: null,
     },
     ...overrides,
   };
@@ -120,6 +121,7 @@ function makeTx(
       findUnique: jest.fn(async () => ({
         title: link.examination.title,
         endsAt: link.examination.endsAt,
+        studentLoginConfig: link.examination.studentLoginConfig,
       })),
     },
     candidate: {
@@ -130,6 +132,24 @@ function makeTx(
     candidateExamination: {
       findUnique: jest.fn(async () => config.assignment ?? null),
       upsert: jest.fn(async () => ({})),
+    },
+    examinationCandidateCredential: {
+      findUnique: jest.fn(async () => null),
+      upsert: jest.fn(async ({ create }: { create: Record<string, unknown> }) => create),
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => data),
+    },
+    studentPortalRequest: {
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: 'student-request-1',
+        ...data,
+      })),
+      findMany: jest.fn(async () => []),
+      findUnique: jest.fn(async () => null),
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: 'student-request-1',
+        ...data,
+        handledAt: new Date(),
+      })),
     },
     user: {
       findFirst: jest.fn(async ({ where }: { where?: Record<string, unknown> }) => {
@@ -251,6 +271,64 @@ describe('ExaminationAccessLinksService public portal', () => {
     });
   });
 
+  it('stores student enrolment requests against the organisation selected by the link', async () => {
+    const tx = makeTx();
+    const { service, audit } = makeService(tx);
+
+    const result = await service.createStudentEnrolmentRequest(
+      'token-1',
+      {
+        organisationId: 'tenant-1',
+        identifier: 'ROLL-1',
+        candidate: {
+          firstName: 'Jane',
+          lastName: 'Doe',
+          email: 'jane@example.com',
+          candidateCode: 'C-1',
+        },
+      },
+      REQUEST,
+    );
+
+    expect(result).toEqual({ id: 'student-request-1', status: 'OPEN' });
+    expect(tx.studentPortalRequest.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tenantId: 'tenant-1',
+        examinationId: 'exam-1',
+        examinationTitle: 'Midterm Physics',
+        requestType: 'ENROLMENT',
+        severity: 'MODERATE',
+        candidateName: 'Jane Doe',
+        rollNumber: 'ROLL-1',
+      }),
+      select: { id: true },
+    });
+    const stored = tx.studentPortalRequest.create.mock.calls[0]![0].data;
+    expect(stored.studentDetails).not.toHaveProperty('password');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'tenant-1', action: 'student_portal.enrolment_requested' }),
+    );
+  });
+
+  it('does not route a student notification to an organisation different from the link owner', async () => {
+    const tx = makeTx();
+    const { service } = makeService(tx);
+
+    await expect(
+      service.createStudentIssueNotification(
+        'token-1',
+        {
+          organisationId: 'tenant-other',
+          name: 'Jane Doe',
+          rollNumber: 'ROLL-1',
+          query: 'I cannot access the examination',
+        },
+        REQUEST,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(tx.studentPortalRequest.create).not.toHaveBeenCalled();
+  });
+
   it('asks for enrolment when a candidate has no portal account or exam assignment', async () => {
     const tx = makeTx({
       candidates: [
@@ -279,8 +357,8 @@ describe('ExaminationAccessLinksService public portal', () => {
     expect(outcome.result).toMatchObject({
       status: 'ENROLMENT_REQUIRED',
       reason: 'NOT_ENROLLED',
-      candidate: { candidateCode: 'C-1', name: 'Jane Doe', matchedIdentifierValue: 'ROLL-1' },
     });
+    expect(outcome.result).not.toHaveProperty('candidate');
   });
 
   it('issues a candidate session when the student is enrolled and the password is valid', async () => {

@@ -404,11 +404,11 @@ export class AssignCandidateExamsDto {
 }
 
 export class UpdateStudentLoginConfigDto {
-  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE'])
+  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE', 'CUSTOM_IDENTIFIER'])
   primaryIdentifier!: string;
 
   @IsArray()
-  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE'], { each: true })
+  @IsIn(['EMAIL', 'STUDENT_ID', 'ROLL_NUMBER', 'REGISTRATION_NUMBER', 'USERNAME', 'CANDIDATE_CODE', 'CUSTOM_IDENTIFIER'], { each: true })
   allowedIdentifiers!: string[];
 
   @IsIn(['AUTO_GENERATE', 'MANUAL'])

@@ -151,6 +151,7 @@ export interface PublicExamAccessReadiness {
   totalMarks: number;
   maxAttempts: number;
   passingMarks: number | null;
+  passwordChangeRequired: boolean;
 }
 
 export type PublicExaminationVerificationResponse =
@@ -170,6 +171,46 @@ export interface PublicExamAccessVerifyInput {
   organisationId: string;
   identifier: string;
   password: string;
+}
+
+export interface StudentEnrolmentRequestInput {
+  organisationId: string;
+  identifier: string;
+  candidate: {
+    firstName: string;
+    lastName: string;
+    email?: string;
+    candidateCode?: string;
+    studentId?: string;
+    rollNumber?: string;
+    registrationNumber?: string;
+    username?: string;
+    customIdentifier?: string;
+    phone?: string;
+  };
+}
+
+export interface StudentIssueNotificationInput {
+  organisationId: string;
+  name: string;
+  rollNumber: string;
+  query: string;
+}
+
+export interface StudentPortalRequestView {
+  id: string;
+  requestType: 'ENROLMENT' | 'ISSUE';
+  severity: 'MODERATE' | 'HIGH';
+  examinationId: string | null;
+  examinationTitle: string;
+  candidateId: string | null;
+  candidateName: string;
+  rollNumber: string | null;
+  studentDetails: Record<string, string> | null;
+  query: string | null;
+  status: 'OPEN' | 'HANDLED';
+  handledAt: string | null;
+  createdAt: string;
 }
 
 export interface PublicInstantEnrolmentInput {
@@ -249,11 +290,37 @@ export interface ExamView {
   randomiseOptions: boolean;
   version: number;
   publishedAt: string | null;
+  studentLoginConfig: ExaminationStudentLoginConfig | null;
   questionCount: number;
   sections: ExamSectionView[];
   activeResultLink?: ResultLinkView | null;
   activeExaminationLink?: ExaminationAccessLinkView | null;
   createdAt: string;
+}
+
+export type ExaminationPasswordMode =
+  | 'EXISTING'
+  | 'PREFIX_IDENTIFIER'
+  | 'CUSTOM_PATTERN'
+  | 'CUSTOM_RULE';
+
+export interface ExaminationPasswordRule {
+  minLength: number;
+  requireUppercase: boolean;
+  requireLowercase: boolean;
+  requireNumber: boolean;
+  requireSymbol: boolean;
+}
+
+export interface ExaminationStudentLoginConfig {
+  identifierType: StudentLoginIdentifier;
+  identifierLabel: string | null;
+  passwordMode: ExaminationPasswordMode;
+  passwordPrefix: string;
+  passwordSuffix: string;
+  passwordPattern: string;
+  passwordRule: ExaminationPasswordRule;
+  requirePasswordChangeOnFirstLogin: boolean;
 }
 
 export interface EligibilityView {
@@ -334,7 +401,6 @@ export interface CandidateCredentialsResult {
   email: string;
   username?: string | null;
   enabled: boolean;
-  temporaryPassword?: string;
   mustChangePassword?: boolean;
   emailNotificationStatus?: string;
 }
