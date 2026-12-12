@@ -106,7 +106,7 @@ describe('Result links (27-day expiry), public identifier lookup & Excel export'
       },
       organisation: {
         findUnique: jest.fn(async () => ({
-          resultDisplayConfig: { resultIdentifierType: 'ROLL_NUMBER' },
+          resultDisplayConfig: { resultIdentifierType: 'ROLL_NUMBER', showResultImmediately: false },
         })),
       },
       candidateExamination: { findMany: jest.fn(async () => []) },

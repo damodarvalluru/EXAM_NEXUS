@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type Organisation } from '@prisma/client';
 import {
   ERROR_CODES,
+  ORGANISATION_DEPARTMENTS,
   PERMISSIONS,
   TENANT_ROLE_PERMISSIONS,
   isStrongPassword,
@@ -24,6 +26,7 @@ import {
   type MemberView,
   type OrganisationDetail,
   type OrganisationView,
+  type Principal,
   type PublicOrganisationOption,
   type RegisterOrganisationResult,
   type ResultDisplayConfig,
@@ -55,6 +58,7 @@ import type {
   DocumentUploadDto,
   InviteUserDto,
   OrganisationQueryDto,
+  PermanentlyDeleteOrganisationDto,
   RegisterDocumentDto,
   RegisterOrganisationDto,
   ReviewOrganisationDto,
@@ -62,6 +66,7 @@ import type {
   UpdateResultDisplayConfigDto,
   UpdateStudentLoginConfigDto,
   UpdateUserStatusDto,
+  UpdateOrganisationUserDto,
   VerificationDocumentType,
 } from './dto/organisation.dto';
 import { VERIFICATION_DOCUMENT_TYPES } from './dto/organisation.dto';
@@ -206,6 +211,34 @@ interface ResolvedDocumentKey {
   downloadName: string;
 }
 
+interface DeletionStorageTarget {
+  tenantId: string;
+  fileName: string;
+}
+
+function readDeletionStorageTargets(value: Prisma.JsonValue): DeletionStorageTarget[] {
+  if (!Array.isArray(value)) throw new Error('Organisation deletion storage targets are invalid');
+  return value.map((item) => {
+    if (
+      typeof item !== 'object' ||
+      item === null ||
+      Array.isArray(item) ||
+      typeof item.tenantId !== 'string' ||
+      typeof item.fileName !== 'string'
+    ) {
+      throw new Error('Organisation deletion storage target is invalid');
+    }
+    return { tenantId: item.tenantId, fileName: item.fileName };
+  });
+}
+
+function toDeletionJsonTargets(targets: DeletionStorageTarget[]): Prisma.InputJsonArray {
+  return targets.map((target): Prisma.InputJsonObject => ({
+    tenantId: target.tenantId,
+    fileName: target.fileName,
+  }));
+}
+
 function legacyDocumentKey(objectKey: string): ResolvedDocumentKey | null {
   if (typeof objectKey !== 'string' || !objectKey) return null;
   const separator = objectKey.indexOf('/');
@@ -329,6 +362,7 @@ export class OrganisationsService {
           status: 'DRAFT',
         },
       });
+      const departments = await this.seedDepartments(tx, created.id);
       const admin = await tx.user.create({
         data: {
           tenantId: created.id,
@@ -344,6 +378,7 @@ export class OrganisationsService {
           firstName: dto.admin.firstName,
           lastName: dto.admin.lastName,
           phone: storedPhone,
+          designation: 'Organisation Administrator',
         },
       });
       await tx.organisationMembership.create({
@@ -353,6 +388,7 @@ export class OrganisationsService {
           isPrimary: true,
           status: 'ACTIVE',
           joinedAt: new Date(),
+          departmentId: departments.get('MANAGEMENT') ?? null,
         },
       });
       await tx.subscription.create({
@@ -453,7 +489,9 @@ export class OrganisationsService {
         slug: organisation.slug,
         status,
         ...(dev && emailToken ? { emailVerificationToken: emailToken } : {}),
-        ...(dev ? {} : { note: 'Registration recorded for verification. You will be notified after review.' }),
+        ...(dev
+          ? {}
+          : { note: 'Registration recorded for verification. You will be notified after review.' }),
       };
     } catch (error) {
       // Avoid leaving a partially-created organisation that blocks retries with a conflict.
@@ -621,6 +659,532 @@ export class OrganisationsService {
     };
   }
 
+  async permanentlyDelete(
+    id: string,
+    dto: PermanentlyDeleteOrganisationDto,
+    principal: Principal,
+    request: RequestWithContext,
+  ): Promise<{ deletionJobId: string; status: 'COMPLETED' }> {
+    if (!dto.backupVerified || dto.confirmationPhrase !== 'PERMANENTLY DELETE') {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Confirm the verified backup and enter the required deletion phrase',
+      });
+    }
+
+    const preparedJob = await this.prisma.withElevated(async (tx) => {
+      const organisation = await tx.organisation
+        .update({
+          where: { id },
+          data: { updatedAt: new Date() },
+          select: { id: true, slug: true, status: true, logoKey: true },
+        })
+        .catch((error: unknown) => {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+            throw new NotFoundException({
+              code: ERROR_CODES.NOT_FOUND,
+              message: 'Organisation not found',
+            });
+          }
+          throw error;
+        });
+
+      if (organisation.status !== 'REJECTED') {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'Only a rejected organisation can be permanently deleted',
+        });
+      }
+      if (organisation.slug !== dto.confirmedSlug.trim()) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'The confirmation slug does not match this organisation',
+        });
+      }
+
+      const existing = await tx.organisationDeletionJob.findFirst({
+        where: { tenantId: id, status: { not: 'COMPLETED' } },
+        orderBy: { requestedAt: 'desc' },
+      });
+      if (existing) {
+        return tx.organisationDeletionJob.update({
+          where: { id: existing.id },
+          data: {
+            backupReference: dto.backupReference.trim(),
+            requestedBy: principal.userId,
+          },
+        });
+      }
+
+      const storageTargets = await this.collectDeletionStorageTargets(tx, id, organisation.logoKey);
+      return tx.organisationDeletionJob.create({
+        data: {
+          tenantId: id,
+          organisationSlug: organisation.slug,
+          requestedBy: principal.userId,
+          backupReference: dto.backupReference.trim(),
+          storageTargets: toDeletionJsonTargets(storageTargets),
+        },
+      });
+    });
+
+    await this.audit.record({
+      actorUserId: principal.userId,
+      actorEmail: principal.email,
+      tenantId: null,
+      action: 'organisation.permanent_delete.requested',
+      resourceType: 'organisation',
+      resourceId: id,
+      newValues: {
+        deletionJobId: preparedJob.id,
+        slug: preparedJob.organisationSlug,
+        backupReference: preparedJob.backupReference,
+      },
+      request,
+    });
+
+    await this.processOrganisationDeletion(preparedJob.id, principal, request);
+    return { deletionJobId: preparedJob.id, status: 'COMPLETED' };
+  }
+
+  async organisationDeletionStatus(tenantId: string): Promise<{
+    deletionJobId: string;
+    status: string;
+    attemptCount: number;
+    lastError: string | null;
+    requestedAt: string;
+    updatedAt: string;
+    completedAt: string | null;
+  } | null> {
+    const job = await this.prisma.withElevated((tx) =>
+      tx.organisationDeletionJob.findFirst({
+        where: { tenantId },
+        orderBy: { requestedAt: 'desc' },
+        select: {
+          id: true,
+          status: true,
+          attemptCount: true,
+          lastError: true,
+          requestedAt: true,
+          updatedAt: true,
+          completedAt: true,
+        },
+      }),
+    );
+    if (!job) return null;
+    return {
+      deletionJobId: job.id,
+      status: job.status,
+      attemptCount: job.attemptCount,
+      lastError: job.lastError,
+      requestedAt: job.requestedAt.toISOString(),
+      updatedAt: job.updatedAt.toISOString(),
+      completedAt: job.completedAt?.toISOString() ?? null,
+    };
+  }
+
+  private async collectDeletionStorageTargets(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    logoKey: string | null,
+  ): Promise<DeletionStorageTarget[]> {
+    const [fileObjects, verifications, candidates, certificates, profiles, roles, identities] =
+      await Promise.all([
+      tx.fileObject.findMany({ where: { tenantId }, select: { objectKey: true } }),
+      tx.organisationVerification.findMany({ where: { tenantId }, select: { documentKeys: true } }),
+      tx.candidate.findMany({ where: { tenantId }, select: { photoIdKey: true, userId: true } }),
+      tx.certificate.findMany({ where: { tenantId }, select: { pdfKey: true } }),
+      tx.userProfile.findMany({ where: { tenantId }, select: { userId: true } }),
+      tx.userRole.findMany({ where: { tenantId }, select: { userId: true } }),
+      tx.userIdentity.findMany({ where: { tenantId }, select: { userId: true } }),
+    ]);
+
+    const relatedUserIds = [
+      ...new Set([
+        ...candidates.flatMap((candidate) => (candidate.userId ? [candidate.userId] : [])),
+        ...profiles.map((profile) => profile.userId),
+        ...roles.map((role) => role.userId),
+        ...identities.map((identity) => identity.userId),
+      ]),
+    ];
+    const users = await tx.user.findMany({
+      where: {
+        OR: [
+          { tenantId },
+          { memberships: { some: { tenantId } } },
+          ...(relatedUserIds.length ? [{ id: { in: relatedUserIds } }] : []),
+        ],
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        globalRole: true,
+        profile: { select: { avatarKey: true } },
+      },
+    });
+    const memberships = users.length
+      ? await tx.organisationMembership.findMany({
+          where: { userId: { in: users.map((user) => user.id) }, tenantId: { not: tenantId } },
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+          select: { userId: true, tenantId: true, isPrimary: true },
+        })
+      : [];
+    const otherCandidates = users.length
+      ? await tx.candidate.findMany({
+          where: { userId: { in: users.map((user) => user.id) }, tenantId: { not: tenantId } },
+          select: { userId: true, tenantId: true },
+        })
+      : [];
+    const sharedUserIds = new Set([
+      ...memberships.map((membership) => membership.userId),
+      ...otherCandidates.flatMap((candidate) => (candidate.userId ? [candidate.userId] : [])),
+      ...users.filter((user) => user.tenantId && user.tenantId !== tenantId).map((user) => user.id),
+    ]);
+
+    const targets = new Map<string, DeletionStorageTarget>();
+    const addTarget = (scopeId: string, key: string | null | undefined) => {
+      if (!key) return;
+      const fileName = resolveDocumentKey(key).fileName;
+      targets.set(`${scopeId}\0${fileName}`, { tenantId: scopeId, fileName });
+    };
+
+    addTarget(tenantId, logoKey);
+    for (const file of fileObjects) addTarget(tenantId, file.objectKey);
+    for (const verification of verifications) {
+      for (const key of readDocumentKeys(verification.documentKeys)) addTarget(tenantId, key);
+    }
+    for (const candidate of candidates) addTarget(tenantId, candidate.photoIdKey);
+    for (const certificate of certificates) addTarget(tenantId, certificate.pdfKey);
+
+    for (const user of users) {
+      if (user.globalRole === null && !sharedUserIds.has(user.id)) {
+        addTarget(user.id, user.profile?.avatarKey);
+      }
+    }
+    return [...targets.values()];
+  }
+
+  private async processOrganisationDeletion(
+    jobId: string,
+    principal: Principal,
+    request: RequestWithContext,
+  ): Promise<void> {
+    const staleBefore = new Date(Date.now() - 10 * 60_000);
+    const claimed = await this.prisma.withElevated((tx) =>
+      tx.organisationDeletionJob.updateMany({
+        where: {
+          id: jobId,
+          OR: [
+            { status: { in: ['PENDING', 'FAILED'] } },
+            { status: 'PROCESSING', updatedAt: { lt: staleBefore } },
+          ],
+        },
+        data: { status: 'PROCESSING', attemptCount: { increment: 1 }, lastError: null },
+      }),
+    );
+    if (claimed.count !== 1) {
+      const job = await this.prisma.withElevated((tx) =>
+        tx.organisationDeletionJob.findUnique({ where: { id: jobId }, select: { status: true } }),
+      );
+      if (job?.status === 'COMPLETED') return;
+      throw new ConflictException({
+        code: ERROR_CODES.CONFLICT,
+        message: 'This deletion is already processing; wait before retrying',
+      });
+    }
+
+    const job = await this.prisma.withElevated((tx) =>
+      tx.organisationDeletionJob.findUnique({ where: { id: jobId } }),
+    );
+    if (!job)
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Deletion job not found',
+      });
+    let remainingTargets = readDeletionStorageTargets(job.storageTargets);
+    while (remainingTargets.length) {
+      const batch = remainingTargets.slice(0, 25);
+      let failedIndex = -1;
+      for (let index = 0; index < batch.length; index += 1) {
+        try {
+          await this.storage.delete(batch[index].tenantId, batch[index].fileName);
+        } catch {
+          failedIndex = index;
+          break;
+        }
+      }
+
+      if (failedIndex !== -1) {
+        remainingTargets = [...batch.slice(failedIndex), ...remainingTargets.slice(batch.length)];
+        await this.prisma.withElevated((tx) =>
+          tx.organisationDeletionJob.update({
+            where: { id: jobId },
+            data: {
+              status: 'FAILED',
+              storageTargets: toDeletionJsonTargets(remainingTargets),
+              lastError:
+                'Object storage cleanup failed. Organisation records were retained; retry the deletion.',
+            },
+          }),
+        );
+        await this.audit.record({
+          actorUserId: principal.userId,
+          actorEmail: principal.email,
+          tenantId: null,
+          action: 'organisation.permanent_delete.failed',
+          resourceType: 'organisation_deletion_job',
+          resourceId: jobId,
+          outcome: 'FAILURE',
+          newValues: { remainingStorageObjects: remainingTargets.length },
+          request,
+        });
+        throw new ServiceUnavailableException({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          message:
+            'Object storage cleanup failed. Organisation data is retained; retry using the same confirmation.',
+          details: { deletionJobId: jobId },
+        });
+      }
+
+      remainingTargets = remainingTargets.slice(batch.length);
+      await this.prisma.withElevated((tx) =>
+        tx.organisationDeletionJob.update({
+          where: { id: jobId },
+          data: { storageTargets: toDeletionJsonTargets(remainingTargets) },
+        }),
+      );
+    }
+
+    const restoredSharedUsers: Array<{ userId: string; email: string; username: string | null }> =
+      [];
+    try {
+      await this.prisma.withElevated(
+        async (tx) => {
+          const currentJob = await tx.organisationDeletionJob.findUnique({ where: { id: jobId } });
+          const organisation = await tx.organisation.findUnique({
+            where: { id: job.tenantId },
+            select: { id: true, slug: true, status: true },
+          });
+          if (
+            !currentJob ||
+            readDeletionStorageTargets(currentJob.storageTargets).length > 0 ||
+            !organisation ||
+            organisation.status !== 'REJECTED'
+          ) {
+            throw new ConflictException({
+              code: ERROR_CODES.CONFLICT,
+              message: 'Organisation deletion stopped because its status changed',
+            });
+          }
+
+          const [tenantCandidates, tenantProfiles, tenantRoles, tenantIdentities] = await Promise.all([
+            tx.candidate.findMany({
+              where: { tenantId: job.tenantId },
+              select: { id: true, userId: true },
+            }),
+            tx.userProfile.findMany({ where: { tenantId: job.tenantId }, select: { userId: true } }),
+            tx.userRole.findMany({ where: { tenantId: job.tenantId }, select: { userId: true } }),
+            tx.userIdentity.findMany({ where: { tenantId: job.tenantId }, select: { userId: true } }),
+          ]);
+          const tenantCandidateIds = tenantCandidates.map((candidate) => candidate.id);
+          const relatedUserIds = [
+            ...new Set([
+              ...tenantCandidates.flatMap((candidate) => (candidate.userId ? [candidate.userId] : [])),
+              ...tenantProfiles.map((profile) => profile.userId),
+              ...tenantRoles.map((role) => role.userId),
+              ...tenantIdentities.map((identity) => identity.userId),
+            ]),
+          ];
+          const tenantUsers = await tx.user.findMany({
+            where: {
+              OR: [
+                { tenantId: job.tenantId },
+                { memberships: { some: { tenantId: job.tenantId } } },
+                ...(relatedUserIds.length ? [{ id: { in: relatedUserIds } }] : []),
+              ],
+            },
+            select: {
+              id: true,
+              tenantId: true,
+              globalRole: true,
+              status: true,
+              organisationSuspensionPreviousStatus: true,
+              email: true,
+              username: true,
+            },
+          });
+          const tenantUserIds = tenantUsers.map((user) => user.id);
+          const otherMemberships = tenantUserIds.length
+            ? await tx.organisationMembership.findMany({
+                where: { userId: { in: tenantUserIds }, tenantId: { not: job.tenantId } },
+                orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+                select: { userId: true, tenantId: true },
+              })
+            : [];
+          const fallbackTenantByUser = new Map<string, string>();
+          for (const user of tenantUsers) {
+            if (user.tenantId && user.tenantId !== job.tenantId) {
+              fallbackTenantByUser.set(user.id, user.tenantId);
+            }
+          }
+          for (const membership of otherMemberships) {
+            if (!fallbackTenantByUser.has(membership.userId)) {
+              fallbackTenantByUser.set(membership.userId, membership.tenantId);
+            }
+          }
+          const otherCandidates = tenantUserIds.length
+            ? await tx.candidate.findMany({
+                where: { userId: { in: tenantUserIds }, tenantId: { not: job.tenantId } },
+                select: { userId: true, tenantId: true },
+              })
+            : [];
+          for (const candidate of otherCandidates) {
+            if (candidate.userId && !fallbackTenantByUser.has(candidate.userId)) {
+              fallbackTenantByUser.set(candidate.userId, candidate.tenantId);
+            }
+          }
+          const orphanUserIds = tenantUsers
+            .filter((user) => user.globalRole === null && !fallbackTenantByUser.has(user.id))
+            .map((user) => user.id);
+          const notificationFilters: Prisma.NotificationWhereInput[] = [
+            { tenantId: job.tenantId },
+            ...(tenantCandidateIds.length ? [{ candidateId: { in: tenantCandidateIds } }] : []),
+            ...(orphanUserIds.length ? [{ userId: { in: orphanUserIds } }] : []),
+          ];
+
+          await tx.authenticationEvent.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.apiRequestLog.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.apiKey.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.webhookEvent.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.notificationTemplate.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.notification.deleteMany({ where: { OR: notificationFilters } });
+          await tx.securityIncident.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.securityAlert.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.supportTicket.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.auditLog.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.userSession.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.userRole.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.rolePermission.deleteMany({ where: { tenantId: job.tenantId } });
+          await tx.question.deleteMany({ where: { tenantId: job.tenantId } });
+          if (orphanUserIds.length) {
+            await tx.authenticationEvent.deleteMany({ where: { userId: { in: orphanUserIds } } });
+            await tx.auditLog.updateMany({
+              where: { tenantId: null, actorUserId: { in: orphanUserIds } },
+              data: { actorUserId: null, actorEmail: null },
+            });
+          }
+
+          for (const user of tenantUsers) {
+            const fallbackTenant = fallbackTenantByUser.get(user.id);
+            const preserveAccount = user.globalRole !== null || Boolean(fallbackTenant);
+            if (!preserveAccount) continue;
+
+            const tenantId = user.globalRole !== null ? null : fallbackTenant!;
+            const restoredStatus =
+              user.organisationSuspensionPreviousStatus === 'ACTIVE' ||
+              user.organisationSuspensionPreviousStatus === 'PENDING_VERIFICATION'
+                ? user.organisationSuspensionPreviousStatus
+                : null;
+            if (user.status === 'SUSPENDED' && restoredStatus) {
+              restoredSharedUsers.push({
+                userId: user.id,
+                email: user.email,
+                username: user.username,
+              });
+            }
+            await tx.user.update({
+              where: { id: user.id },
+              data: {
+                ...(user.tenantId === job.tenantId ? { tenantId } : {}),
+                ...(user.status === 'SUSPENDED' && restoredStatus
+                  ? {
+                      status: restoredStatus,
+                      organisationSuspensionPreviousStatus: null,
+                      lockedUntil: null,
+                      failedLoginCount: 0,
+                    }
+                  : {}),
+              },
+            });
+            await tx.userProfile.updateMany({
+              where: { userId: user.id, tenantId: job.tenantId },
+              data: { tenantId },
+            });
+            await tx.userIdentity.updateMany({
+              where: { userId: user.id, tenantId: job.tenantId },
+              data: { tenantId },
+            });
+            await tx.mfaMethod.updateMany({
+              where: { userId: user.id, tenantId: job.tenantId },
+              data: { tenantId },
+            });
+            await tx.recoveryCode.updateMany({
+              where: { userId: user.id, tenantId: job.tenantId },
+              data: { tenantId },
+            });
+          }
+
+          await tx.organisation.delete({ where: { id: job.tenantId } });
+
+          if (orphanUserIds.length) {
+            await tx.user.deleteMany({ where: { id: { in: orphanUserIds } } });
+          }
+
+          await this.audit.record({
+            actorUserId: principal.userId,
+            actorEmail: principal.email,
+            tenantId: null,
+            action: 'organisation.permanent_delete.completed',
+            resourceType: 'organisation',
+            resourceId: job.tenantId,
+            newValues: {
+              deletionJobId: jobId,
+              slug: organisation.slug,
+              backupReference: currentJob.backupReference,
+            },
+            request,
+          });
+          await tx.organisationDeletionJob.update({
+            where: { id: jobId },
+            data: {
+              status: 'COMPLETED',
+              storageTargets: toDeletionJsonTargets([]),
+              lastError: null,
+              completedAt: new Date(),
+            },
+          });
+        },
+        { timeout: 120_000 },
+      );
+    } catch (error) {
+      await this.prisma.withElevated((tx) =>
+        tx.organisationDeletionJob.updateMany({
+          where: { id: jobId, status: 'PROCESSING' },
+          data: {
+            status: 'FAILED',
+            lastError:
+              'Database cleanup failed. Some storage objects may already be removed; retry the deletion.',
+          },
+        }),
+      );
+      await this.audit.record({
+        actorUserId: principal.userId,
+        actorEmail: principal.email,
+        tenantId: null,
+        action: 'organisation.permanent_delete.failed',
+        resourceType: 'organisation_deletion_job',
+        resourceId: jobId,
+        outcome: 'FAILURE',
+        newValues: { reason: 'database_cleanup_failed' },
+        request,
+      });
+      throw error;
+    }
+    for (const user of restoredSharedUsers) {
+      await this.clearLockoutCounters(user);
+    }
+  }
+
   async review(
     id: string,
     dto: ReviewOrganisationDto,
@@ -661,7 +1225,9 @@ export class OrganisationsService {
       website: current.website,
       totalStudents: current.totalStudents,
       documentKeys: current.verifications[0]?.documentKeys ?? [],
-      adminName: admin?.profile ? `${admin.profile.firstName ?? ''} ${admin.profile.lastName ?? ''}`.trim() : null,
+      adminName: admin?.profile
+        ? `${admin.profile.firstName ?? ''} ${admin.profile.lastName ?? ''}`.trim()
+        : null,
     });
     if (approved && assessment.manualReviewRequired && !dto.reason?.trim()) {
       throw new BadRequestException({
@@ -676,16 +1242,26 @@ export class OrganisationsService {
         where: { id },
         data: {
           status: nextStatus as Prisma.OrganisationUpdateInput['status'],
-          approvedAt:
-            approved
-              ? new Date()
-              : current.approvedAt
-                ? new Date(current.approvedAt)
-                : null,
+          approvedAt: approved
+            ? new Date()
+            : current.approvedAt
+              ? new Date(current.approvedAt)
+              : null,
           suspendedAt: dto.decision === 'SUSPEND' ? new Date() : null,
           suspendedUntil,
         },
       });
+      const activeDeletion = await tx.organisationDeletionJob.findFirst({
+        where: { tenantId: id, status: { not: 'COMPLETED' } },
+        select: { id: true },
+      });
+      if (activeDeletion) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message:
+            'Organisation status cannot change while permanent deletion is pending or failed',
+        });
+      }
       await tx.organisationVerification.create({
         data: {
           tenantId: id,
@@ -704,26 +1280,61 @@ export class OrganisationsService {
         },
       });
       if (approved) {
-        reactivatedUsers.push(
-          ...(await tx.user.findMany({
+        if (dto.decision === 'APPROVE') {
+          reactivatedUsers.push(
+            ...(await tx.user.findMany({
+              where: { tenantId: id, status: 'PENDING_VERIFICATION' },
+              select: { id: true, email: true, username: true },
+            })),
+          );
+          await tx.user.updateMany({
             where: { tenantId: id, status: 'PENDING_VERIFICATION' },
-            select: { id: true, email: true, username: true },
-          })),
-        );
-        await tx.user.updateMany({
-          where: { tenantId: id, status: 'PENDING_VERIFICATION' },
-          data: { status: 'ACTIVE' },
+            data: { status: 'ACTIVE' },
+          });
+        }
+        const organisationSuspendedUsers = await tx.user.findMany({
+          where: {
+            tenantId: id,
+            status: 'SUSPENDED',
+            organisationSuspensionPreviousStatus: { not: null },
+          },
+          select: { id: true, email: true, username: true },
         });
+        reactivatedUsers.push(...organisationSuspendedUsers);
+        for (const previousStatus of ['ACTIVE', 'PENDING_VERIFICATION'] as const) {
+          await tx.user.updateMany({
+            where: {
+              tenantId: id,
+              status: 'SUSPENDED',
+              organisationSuspensionPreviousStatus: previousStatus,
+            },
+            data: {
+              status: previousStatus,
+              organisationSuspensionPreviousStatus: null,
+              lockedUntil: null,
+              failedLoginCount: 0,
+            },
+          });
+        }
       }
       if (dto.decision === 'SUSPEND' || dto.decision === 'REJECT') {
-        await tx.user.updateMany({
-          where: { tenantId: id, status: { in: ['ACTIVE', 'PENDING_VERIFICATION'] } },
-          data: { status: 'SUSPENDED' },
-        });
+        for (const previousStatus of ['ACTIVE', 'PENDING_VERIFICATION'] as const) {
+          await tx.user.updateMany({
+            where: { tenantId: id, status: previousStatus },
+            data: {
+              status: 'SUSPENDED',
+              organisationSuspensionPreviousStatus: previousStatus,
+            },
+          });
+        }
         await this.sessionsRevocationForTenant(id);
       }
       const drafts = approved
-        ? this.verificationNotificationDrafts(current, dto.decision as 'APPROVE' | 'REACTIVATE', dto.reason)
+        ? this.verificationNotificationDrafts(
+            current,
+            dto.decision as 'APPROVE' | 'REACTIVATE',
+            dto.reason,
+          )
         : [
             {
               channel: 'EMAIL' as const,
@@ -786,17 +1397,44 @@ export class OrganisationsService {
     organisation: OrganisationDetail,
     decision: 'APPROVE' | 'REACTIVATE',
     reason: string | undefined,
-  ): Array<{ channel: 'EMAIL' | 'SMS' | 'WHATSAPP'; templateKey: string; recipient: string; subject: string; body: string }> {
-    const templates = decision === 'APPROVE' ? VERIFICATION_TEMPLATE_KEYS.approved : VERIFICATION_TEMPLATE_KEYS.reactivated;
+  ): Array<{
+    channel: 'EMAIL' | 'SMS' | 'WHATSAPP';
+    templateKey: string;
+    recipient: string;
+    subject: string;
+    body: string;
+  }> {
+    const templates =
+      decision === 'APPROVE'
+        ? VERIFICATION_TEMPLATE_KEYS.approved
+        : VERIFICATION_TEMPLATE_KEYS.reactivated;
     const subject = `ExamNexus verification ${decision.toLowerCase()}`;
     const body = `Organisation ${organisation.name} (${organisation.slug}) is now ${decision === 'APPROVE' ? 'approved' : 'reactivated'}.${reason ? ` Reviewer note: ${reason}` : ''}`;
-    const drafts: Array<{ channel: 'EMAIL' | 'SMS' | 'WHATSAPP'; templateKey: string; recipient: string; subject: string; body: string }> = [
-      { channel: 'EMAIL', templateKey: templates.EMAIL, recipient: organisation.officialEmail, subject, body },
+    const drafts: Array<{
+      channel: 'EMAIL' | 'SMS' | 'WHATSAPP';
+      templateKey: string;
+      recipient: string;
+      subject: string;
+      body: string;
+    }> = [
+      {
+        channel: 'EMAIL',
+        templateKey: templates.EMAIL,
+        recipient: organisation.officialEmail,
+        subject,
+        body,
+      },
     ];
     const phone = e164(organisation.contactPhone);
     if (phone) {
       drafts.push({ channel: 'SMS', templateKey: templates.SMS, recipient: phone, subject, body });
-      drafts.push({ channel: 'WHATSAPP', templateKey: templates.WHATSAPP, recipient: phone, subject, body });
+      drafts.push({
+        channel: 'WHATSAPP',
+        templateKey: templates.WHATSAPP,
+        recipient: phone,
+        subject,
+        body,
+      });
     }
     return drafts;
   }
@@ -856,23 +1494,61 @@ export class OrganisationsService {
       };
 
       const users = await safe(() => tx.user.count({ where: { tenantId, deletedAt: null } }), 0);
-      const activeUsers = await safe(() => tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }), 0);
+      const activeUsers = await safe(
+        () => tx.user.count({ where: { tenantId, deletedAt: null, status: 'ACTIVE' } }),
+        0,
+      );
       const candidates = await safe(() => tx.candidate.count({ where: { tenantId } }), 0);
-      const verifiedCandidates = await safe(() => tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }), 0);
+      const verifiedCandidates = await safe(
+        () => tx.candidate.count({ where: { tenantId, verifiedAt: { not: null } } }),
+        0,
+      );
       const examinations = await safe(() => tx.examination.count({ where: { tenantId } }), 0);
-      const scheduledExaminations = await safe(() => tx.examination.count({ where: { tenantId, status: 'SCHEDULED' } }), 0);
-      const liveExaminations = await safe(() => tx.examination.count({ where: { tenantId, status: 'LIVE' } }), 0);
-      const completedExaminations = await safe(() => tx.examination.count({ where: { tenantId, status: 'COMPLETED' } }), 0);
+      const scheduledExaminations = await safe(
+        () => tx.examination.count({ where: { tenantId, status: 'SCHEDULED' } }),
+        0,
+      );
+      const liveExaminations = await safe(
+        () => tx.examination.count({ where: { tenantId, status: 'LIVE' } }),
+        0,
+      );
+      const completedExaminations = await safe(
+        () => tx.examination.count({ where: { tenantId, status: 'COMPLETED' } }),
+        0,
+      );
       const integrations = await safe(() => tx.integration.count({ where: { tenantId } }), 0);
-      const connectedIntegrations = await safe(() => tx.integration.count({ where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } } }), 0);
-      const failedIntegrations = await safe(() => tx.integration.count({ where: { tenantId, status: 'FAILED' } }), 0);
+      const connectedIntegrations = await safe(
+        () =>
+          tx.integration.count({
+            where: { tenantId, status: { in: ['CONNECTED', 'SYNC_ACTIVE'] } },
+          }),
+        0,
+      );
+      const failedIntegrations = await safe(
+        () => tx.integration.count({ where: { tenantId, status: 'FAILED' } }),
+        0,
+      );
       const attempts = await safe(() => tx.examinationAttempt.count({ where: { tenantId } }), 0);
       const questionBanks = await safe(() => tx.questionBank.count({ where: { tenantId } }), 0);
-      const questions = await safe(() => tx.question.count({ where: { tenantId, isActive: true } }), 0);
-      const publishedResults = await safe(() => tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }), 0);
-      const pendingEvaluations = await safe(() => tx.result.count({ where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } } }), 0);
+      const questions = await safe(
+        () => tx.question.count({ where: { tenantId, isActive: true } }),
+        0,
+      );
+      const publishedResults = await safe(
+        () => tx.result.count({ where: { tenantId, status: 'PUBLISHED' } }),
+        0,
+      );
+      const pendingEvaluations = await safe(
+        () =>
+          tx.result.count({
+            where: { tenantId, status: { in: ['PENDING', 'UNDER_REVIEW', 'REVISION'] } },
+          }),
+        0,
+      );
       const activeResultLinks = await safe(() => {
-        const delegate = (tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }).resultLink;
+        const delegate = (
+          tx as unknown as { resultLink?: { count?: (args: unknown) => Promise<number> } }
+        ).resultLink;
         if (!delegate?.count) return Promise.resolve(0);
         return delegate.count({
           where: { tenantId, status: 'ACTIVE', closedAt: null, expiresAt: { gt: new Date() } },
@@ -964,11 +1640,16 @@ export class OrganisationsService {
         },
       });
       if (nextContactPhone !== undefined) {
-        const membershipDelegate = (tx as unknown as {
-          organisationMembership?: { findFirst?: (args: unknown) => Promise<{ userId: string } | null> };
+        const membershipDelegate = tx as unknown as {
+          organisationMembership?: {
+            findFirst?: (args: unknown) => Promise<{ userId: string } | null>;
+          };
           userProfile?: { updateMany?: (args: unknown) => Promise<unknown> };
-        });
-        if (membershipDelegate.organisationMembership?.findFirst && membershipDelegate.userProfile?.updateMany) {
+        };
+        if (
+          membershipDelegate.organisationMembership?.findFirst &&
+          membershipDelegate.userProfile?.updateMany
+        ) {
           const primary = await membershipDelegate.organisationMembership.findFirst({
             where: { tenantId, isPrimary: true, status: 'ACTIVE' },
             select: { userId: true },
@@ -1059,7 +1740,10 @@ export class OrganisationsService {
     } catch (error) {
       if (!oldObjectDeleted) {
         await this.prisma.withTenant(tenantId, async (tx) => {
-          await tx.organisation.update({ where: { id: tenantId }, data: { logoKey: before.logoKey } });
+          await tx.organisation.update({
+            where: { id: tenantId },
+            data: { logoKey: before.logoKey },
+          });
           await tx.fileObject.deleteMany({ where: { tenantId, objectKey } });
         });
         try {
@@ -1079,7 +1763,11 @@ export class OrganisationsService {
       resourceType: 'file_object',
       resourceId: objectKey,
       previousValues: { logoKey: before.logoKey },
-      newValues: { logoKey: objectKey, mimeType: image.mimeType, sizeBytes: image.bytes.byteLength },
+      newValues: {
+        logoKey: objectKey,
+        mimeType: image.mimeType,
+        sizeBytes: image.bytes.byteLength,
+      },
       request,
     });
     return this.toOrganisationView(updated);
@@ -1148,7 +1836,10 @@ export class OrganisationsService {
       }),
     );
     if (!organisation?.logoKey) {
-      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Organisation logo not found' });
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Organisation logo not found',
+      });
     }
     const bytes = await this.storage.get(tenantId, organisation.logoKey);
     return { bytes, mimeType: profileImageMimeType(organisation.logoKey) };
@@ -1185,6 +1876,7 @@ export class OrganisationsService {
                 assignedRoles: { where: { tenantId }, include: { role: true } },
               },
             },
+            department: true,
           },
         }),
         tx.organisationMembership.count({ where }),
@@ -1197,6 +1889,9 @@ export class OrganisationsService {
           email: row.user.email,
           firstName: row.user.profile?.firstName ?? null,
           lastName: row.user.profile?.lastName ?? null,
+          designation: row.user.profile?.designation ?? null,
+          departmentCode: row.department?.code ?? null,
+          departmentName: row.department?.name ?? null,
           status: row.user.status,
           roles: row.user.assignedRoles.map((assignment) => assignment.role.name),
           isPrimary: row.isPrimary,
@@ -1207,12 +1902,42 @@ export class OrganisationsService {
     });
   }
 
+  async listDepartments(tenantId: string) {
+    await this.ensureOrganisationDefaults(tenantId);
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.department.findMany({
+        where: { tenantId },
+        orderBy: { name: 'asc' },
+        select: { id: true, code: true, name: true },
+      }),
+    );
+  }
+
   async inviteUser(
     tenantId: string,
     dto: InviteUserDto,
     principal: RequestWithContext['principal'],
     request: RequestWithContext,
-  ): Promise<{ userId: string; inviteToken?: string }> {
+  ): Promise<{
+    userId: string;
+    inviteToken?: string;
+    notificationStatus: 'SENT' | 'QUEUED' | 'FAILED';
+  }> {
+    await this.ensureOrganisationDefaults(tenantId);
+    const dev = this.config.get<string>('app.environment') !== 'production';
+    const webPublicUrl = this.config.get<string>('app.webPublicUrl') ?? '';
+    if (!webPublicUrl) {
+      throw new ServiceUnavailableException({
+        code: ERROR_CODES.INTERNAL_ERROR,
+        message: 'WEB_PUBLIC_URL must be configured before organisation invitations can be sent',
+      });
+    }
+    if (!dto.roleNames.length) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Assign at least one role to the invited user',
+      });
+    }
     const email = dto.email.toLowerCase().trim();
     // users.email is globally unique; a tenant-scoped duplicate check cannot
     // see an account owned by another organisation and would surface as a 500.
@@ -1237,6 +1962,16 @@ export class OrganisationsService {
             message: 'One or more roles do not exist',
           });
         }
+        const department = await tx.department.findFirst({
+          where: { tenantId, code: dto.departmentCode },
+          select: { id: true },
+        });
+        if (!department) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'Select a department belonging to this organisation',
+          });
+        }
         const created = await tx.user.create({
           data: {
             tenantId,
@@ -1246,7 +1981,13 @@ export class OrganisationsService {
           },
         });
         await tx.userProfile.create({
-          data: { tenantId, userId: created.id, firstName: dto.firstName, lastName: dto.lastName },
+          data: {
+            tenantId,
+            userId: created.id,
+            firstName: dto.firstName,
+            lastName: dto.lastName,
+            designation: dto.designation.trim(),
+          },
         });
         await tx.organisationMembership.create({
           data: {
@@ -1254,6 +1995,7 @@ export class OrganisationsService {
             userId: created.id,
             status: 'ACTIVE',
             invitedBy: principal?.userId ?? null,
+            departmentId: department.id,
           },
         });
         await tx.userRole.createMany({
@@ -1280,6 +2022,24 @@ export class OrganisationsService {
       'EX',
       7 * 24 * 60 * 60,
     );
+    const invitationUrl = new URL('/invitations/accept', webPublicUrl);
+    invitationUrl.searchParams.set('token', token);
+    const notification = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.notification.create({
+        data: {
+          tenantId,
+          userId: user.id,
+          channel: 'EMAIL',
+          templateKey: 'organisation.user.invitation.email',
+          recipient: email,
+          subject: 'You have been invited to ExamNexus',
+          body: `Hello ${dto.firstName} ${dto.lastName},\n\nYou have been invited to join your organisation on ExamNexus. Set your password and activate your account using this secure link:\n${invitationUrl.toString()}\n\nThis invitation expires in seven days.`,
+        },
+      }),
+    );
+    const sent = this.notifications
+      ? await this.notifications.dispatch(notification, request)
+      : false;
     await this.audit.record({
       actorUserId: principal?.userId,
       actorEmail: principal?.email,
@@ -1290,8 +2050,125 @@ export class OrganisationsService {
       newValues: { email, roles: dto.roleNames },
       request,
     });
-    const dev = this.config.get<string>('app.environment') !== 'production';
-    return { userId: user.id, ...(dev ? { inviteToken: token } : {}) };
+    return {
+      userId: user.id,
+      notificationStatus: this.notifications ? (sent ? 'SENT' : 'FAILED') : 'QUEUED',
+      ...(dev ? { inviteToken: token } : {}),
+    };
+  }
+
+  async updateMember(
+    tenantId: string,
+    userId: string,
+    dto: UpdateOrganisationUserDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{
+    userId: string;
+    departmentCode: string | null;
+    designation: string | null;
+    roles: string[];
+  }> {
+    if (!Object.values(dto).some((value) => value !== undefined)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Provide at least one user change',
+      });
+    }
+    const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+      await this.assertActiveMembership(tx, tenantId, userId);
+      const membership = await tx.organisationMembership.findFirst({
+        where: { tenantId, userId },
+        include: {
+          department: true,
+          user: {
+            include: {
+              profile: true,
+              assignedRoles: { where: { tenantId }, include: { role: true } },
+            },
+          },
+        },
+      });
+      if (!membership)
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'User not found' });
+
+      let departmentId = membership.departmentId;
+      if (dto.departmentCode !== undefined) {
+        const department = await tx.department.findFirst({
+          where: { tenantId, code: dto.departmentCode },
+          select: { id: true },
+        });
+        if (!department) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'Select a department belonging to this organisation',
+          });
+        }
+        departmentId = department.id;
+      }
+
+      const roles =
+        dto.roleNames === undefined
+          ? membership.user.assignedRoles.map((assignment) => assignment.role.name)
+          : dto.roleNames;
+      if (dto.roleNames !== undefined) {
+        const roleRows = await tx.role.findMany({
+          where: { tenantId, name: { in: dto.roleNames } },
+        });
+        if (roleRows.length !== new Set(dto.roleNames).size) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'One or more roles do not exist',
+          });
+        }
+        await tx.userRole.deleteMany({ where: { tenantId, userId } });
+        await tx.userRole.createMany({
+          data: roleRows.map((role) => ({ tenantId, userId, roleId: role.id })),
+        });
+      }
+
+      await tx.organisationMembership.update({
+        where: { id: membership.id },
+        data: { departmentId },
+      });
+      await tx.userProfile.upsert({
+        where: { userId },
+        create: {
+          tenantId,
+          userId,
+          firstName: dto.firstName ?? null,
+          lastName: dto.lastName ?? null,
+          designation: dto.designation?.trim() ?? null,
+        },
+        update: {
+          ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
+          ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
+          ...(dto.designation !== undefined ? { designation: dto.designation.trim() } : {}),
+        },
+      });
+      return {
+        userId,
+        departmentCode: dto.departmentCode ?? membership.department?.code ?? null,
+        designation: dto.designation?.trim() ?? membership.user.profile?.designation ?? null,
+        roles,
+      };
+    });
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'user.profile.update',
+      resourceType: 'user',
+      resourceId: userId,
+      newValues: {
+        departmentCode: dto.departmentCode,
+        designation: dto.designation,
+        roleNames: dto.roleNames,
+      },
+      request,
+    });
+    return updated;
   }
 
   async updateUserStatus(
@@ -1321,6 +2198,7 @@ export class OrganisationsService {
         where: { id: userId, tenantId },
         data: {
           status: dto.status as 'ACTIVE' | 'INACTIVE' | 'SUSPENDED',
+          organisationSuspensionPreviousStatus: null,
           // A reactivated account must not inherit a stale lockout.
           ...(dto.status === 'ACTIVE' ? { lockedUntil: null, failedLoginCount: 0 } : {}),
         },
@@ -1390,6 +2268,7 @@ export class OrganisationsService {
   }
 
   async listRoles(tenantId: string): Promise<RoleView[]> {
+    await this.ensureOrganisationDefaults(tenantId);
     return this.prisma.withTenant(tenantId, async (tx) => {
       const roles = await tx.role.findMany({
         where: { tenantId },
@@ -1592,7 +2471,8 @@ export class OrganisationsService {
             rollNumber: row.rollNumber ?? null,
             registrationNumber: row.registrationNumber ?? null,
             username: row.username ?? null,
-            customIdentifier: (row as { customIdentifier?: string | null }).customIdentifier ?? null,
+            customIdentifier:
+              (row as { customIdentifier?: string | null }).customIdentifier ?? null,
             firstName: row.firstName,
             lastName: row.lastName,
             email: row.email,
@@ -1619,7 +2499,8 @@ export class OrganisationsService {
     if (dto.generateCredentials && !dto.password) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Enter a unique candidate password to enable portal access. Temporary passwords are not generated.',
+        message:
+          'Enter a unique candidate password to enable portal access. Temporary passwords are not generated.',
       });
     }
     const email = dto.email.toLowerCase().trim();
@@ -1693,7 +2574,6 @@ export class OrganisationsService {
       await this.notifications.dispatch(pendingCredentialNotification, request);
     }
 
-
     await this.audit.record({
       actorUserId: principal?.userId,
       actorEmail: principal?.email,
@@ -1704,7 +2584,11 @@ export class OrganisationsService {
       newValues: { candidateCode: candidate.candidateCode, email: candidate.email },
       request,
     });
-    const refreshed = await this.listCandidates(tenantId, { page: 1, pageSize: 1, search: candidate.candidateCode });
+    const refreshed = await this.listCandidates(tenantId, {
+      page: 1,
+      pageSize: 1,
+      search: candidate.candidateCode,
+    });
     const matched = refreshed.items.find((item) => item.id === candidate.id);
     return (
       matched ?? {
@@ -1781,15 +2665,20 @@ export class OrganisationsService {
     const credentials: CandidateImportCredential[] = [];
 
     const org = await this.prisma.withTenant(tenantId, (tx) =>
-      tx.organisation.findUnique({ where: { id: tenantId }, select: { name: true, slug: true, studentLoginConfig: true } }),
+      tx.organisation.findUnique({
+        where: { id: tenantId },
+        select: { name: true, slug: true, studentLoginConfig: true },
+      }),
     );
     const loginCfg = normalizeStudentLoginConfig(org?.studentLoginConfig);
-    const requirePasswordChange = dto.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin;
+    const requirePasswordChange =
+      dto.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin;
 
     if (dto.generateCredentials && dto.manualPassword) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'A shared password is not permitted. Supply a unique password in each candidate row.',
+        message:
+          'A shared password is not permitted. Supply a unique password in each candidate row.',
       });
     }
 
@@ -1797,15 +2686,20 @@ export class OrganisationsService {
     let updatedCount = 0;
     let skippedCount = 0;
 
-    const [existingCandidates, departments, branches] = await this.prisma.withTenant(tenantId, (tx) =>
-      Promise.all([
-        tx.candidate.findMany({
-          where: { tenantId },
-          select: { id: true, candidateCode: true, email: true, userId: true },
-        }),
-        tx.department.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
-        tx.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
-      ]),
+    const [existingCandidates, departments, branches] = await this.prisma.withTenant(
+      tenantId,
+      (tx) =>
+        Promise.all([
+          tx.candidate.findMany({
+            where: { tenantId },
+            select: { id: true, candidateCode: true, email: true, userId: true },
+          }),
+          tx.department.findMany({
+            where: { tenantId },
+            select: { id: true, name: true, code: true },
+          }),
+          tx.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+        ]),
     );
 
     const byCode = new Map(existingCandidates.map((c) => [c.candidateCode.toLowerCase(), c]));
@@ -1814,16 +2708,23 @@ export class OrganisationsService {
     const findDeptId = (val: string | null): string | null => {
       if (!val) return null;
       const lower = val.toLowerCase();
-      return departments.find((d) => d.name.toLowerCase() === lower || d.code?.toLowerCase() === lower)?.id ?? null;
+      return (
+        departments.find((d) => d.name.toLowerCase() === lower || d.code?.toLowerCase() === lower)
+          ?.id ?? null
+      );
     };
     const findBranchId = (val: string | null): string | null => {
       if (!val) return null;
       const lower = val.toLowerCase();
-      return branches.find((b) => b.name.toLowerCase() === lower || b.code?.toLowerCase() === lower)?.id ?? null;
+      return (
+        branches.find((b) => b.name.toLowerCase() === lower || b.code?.toLowerCase() === lower)
+          ?.id ?? null
+      );
     };
 
     for (const record of records) {
-      const existing = byCode.get(record.candidateCode.toLowerCase()) ?? byEmail.get(record.email.toLowerCase());
+      const existing =
+        byCode.get(record.candidateCode.toLowerCase()) ?? byEmail.get(record.email.toLowerCase());
       if (existing) {
         if (duplicateStrategy === 'FAIL') {
           errors.push({
@@ -1994,7 +2895,11 @@ export class OrganisationsService {
   ): Promise<{ assigned: number }> {
     const assigned = await this.prisma.withTenant(tenantId, async (tx) => {
       const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
-      if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
+      if (!candidate)
+        throw new NotFoundException({
+          code: ERROR_CODES.NOT_FOUND,
+          message: 'Candidate not found',
+        });
       return this.linkCandidateToExamsTx(tx, tenantId, candidateId, examinationIds);
     });
     await this.audit.record({
@@ -2046,7 +2951,8 @@ export class OrganisationsService {
       organisationSlug: org?.slug ?? '',
       allowedIdentifiers: loginCfg.allowedIdentifiers,
       manualPassword: params.manualPassword,
-      requirePasswordChange: params.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin,
+      requirePasswordChange:
+        params.requirePasswordChange ?? loginCfg.requirePasswordChangeOnFirstLogin,
       sendEmail: params.sendEmail ?? true,
       request: params.request,
     });
@@ -2066,8 +2972,12 @@ export class OrganisationsService {
     );
   }
 
-  async getStudentLoginConfig(tenantId: string): Promise<StudentLoginConfig> {    const org = await this.prisma.withTenant(tenantId, (tx) =>
-      tx.organisation.findUniqueOrThrow({ where: { id: tenantId }, select: { studentLoginConfig: true } }),
+  async getStudentLoginConfig(tenantId: string): Promise<StudentLoginConfig> {
+    const org = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.organisation.findUniqueOrThrow({
+        where: { id: tenantId },
+        select: { studentLoginConfig: true },
+      }),
     );
     return normalizeStudentLoginConfig(org.studentLoginConfig);
   }
@@ -2100,7 +3010,10 @@ export class OrganisationsService {
 
   async getResultSettings(tenantId: string): Promise<ResultDisplayConfig> {
     const org = await this.prisma.withTenant(tenantId, (tx) =>
-      tx.organisation.findUniqueOrThrow({ where: { id: tenantId }, select: { resultDisplayConfig: true } }),
+      tx.organisation.findUniqueOrThrow({
+        where: { id: tenantId },
+        select: { resultDisplayConfig: true },
+      }),
     );
     return normalizeResultDisplayConfig(org.resultDisplayConfig);
   }
@@ -2141,7 +3054,13 @@ export class OrganisationsService {
     if (!uniqueIds.length) return 0;
     const exams = await tx.examination.findMany({
       where: { id: { in: uniqueIds }, tenantId },
-      select: { id: true, startsAt: true, endsAt: true, publishedAt: true, studentLoginConfig: true },
+      select: {
+        id: true,
+        startsAt: true,
+        endsAt: true,
+        publishedAt: true,
+        studentLoginConfig: true,
+      },
     });
     if (exams.length !== uniqueIds.length) {
       throw new BadRequestException({
@@ -2161,15 +3080,33 @@ export class OrganisationsService {
       const windowEndAt = exam.endsAt ?? null;
       await tx.candidateExamination.upsert({
         where: { candidateId_examinationId: { candidateId, examinationId: exam.id } },
-        create: { tenantId, candidateId, examinationId: exam.id, eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
+        create: {
+          tenantId,
+          candidateId,
+          examinationId: exam.id,
+          eligible: true,
+          eligibleAt: new Date(),
+          windowStartAt,
+          windowEndAt,
+        },
         update: { eligible: true, eligibleAt: new Date(), windowStartAt, windowEndAt },
       });
       if (!exam.studentLoginConfig) continue;
       const loginConfig = normalizeExaminationStudentLoginConfig(exam.studentLoginConfig);
-      if (loginConfig.passwordMode !== 'PREFIX_IDENTIFIER' && loginConfig.passwordMode !== 'CUSTOM_PATTERN') continue;
+      if (
+        loginConfig.passwordMode !== 'PREFIX_IDENTIFIER' &&
+        loginConfig.passwordMode !== 'CUSTOM_PATTERN'
+      )
+        continue;
       const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
-      if (!candidate) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate not found' });
-      let user = candidate.userId ? await tx.user.findUnique({ where: { id: candidate.userId } }) : null;
+      if (!candidate)
+        throw new NotFoundException({
+          code: ERROR_CODES.NOT_FOUND,
+          message: 'Candidate not found',
+        });
+      let user = candidate.userId
+        ? await tx.user.findUnique({ where: { id: candidate.userId } })
+        : null;
       if (!user) {
         const conflictingUser = await tx.user.findUnique({ where: { email: candidate.email } });
         if (conflictingUser) {
@@ -2179,7 +3116,11 @@ export class OrganisationsService {
           });
         }
         const candidateRole = await tx.role.findFirst({ where: { tenantId, name: 'CANDIDATE' } });
-        if (!candidateRole) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
+        if (!candidateRole)
+          throw new NotFoundException({
+            code: ERROR_CODES.NOT_FOUND,
+            message: 'Candidate role is missing',
+          });
         user = await tx.user.create({
           data: {
             tenantId,
@@ -2190,15 +3131,28 @@ export class OrganisationsService {
           },
         });
         await tx.userProfile.create({
-          data: { tenantId, userId: user.id, firstName: candidate.firstName, lastName: candidate.lastName },
+          data: {
+            tenantId,
+            userId: user.id,
+            firstName: candidate.firstName,
+            lastName: candidate.lastName,
+          },
         });
         await tx.organisationMembership.create({
-          data: { tenantId, userId: user.id, isPrimary: true, status: 'ACTIVE', joinedAt: new Date() },
+          data: {
+            tenantId,
+            userId: user.id,
+            isPrimary: true,
+            status: 'ACTIVE',
+            joinedAt: new Date(),
+          },
         });
         await tx.userRole.create({ data: { tenantId, userId: user.id, roleId: candidateRole.id } });
         await tx.candidate.update({ where: { id: candidate.id }, data: { userId: user.id } });
       }
-      const passwordHash = await this.crypto.hashSecret(deriveExaminationPassword(candidate, loginConfig));
+      const passwordHash = await this.crypto.hashSecret(
+        deriveExaminationPassword(candidate, loginConfig),
+      );
       await tx.examinationCandidateCredential.upsert({
         where: { candidateId_examinationId: { candidateId, examinationId: exam.id } },
         create: {
@@ -2238,28 +3192,32 @@ export class OrganisationsService {
     request: RequestWithContext;
     transaction?: Prisma.TransactionClient;
     deferNotificationDispatch?: boolean;
-  }): Promise<CandidateImportCredential & {
-    pendingNotification?: {
-      id: string;
-      tenantId: string | null;
-      channel: string;
-      templateKey: string | null;
-      recipient: string;
-      subject: string | null;
-      body: string;
-      status: string;
-    } | null;
-  }> {
+  }): Promise<
+    CandidateImportCredential & {
+      pendingNotification?: {
+        id: string;
+        tenantId: string | null;
+        channel: string;
+        templateKey: string | null;
+        recipient: string;
+        subject: string | null;
+        body: string;
+        status: string;
+      } | null;
+    }
+  > {
     const plainPassword = params.manualPassword ?? '';
     if (!isStrongPassword(plainPassword)) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'A unique, strong password is required for this candidate. Temporary password generation is disabled.',
+        message:
+          'A unique, strong password is required for this candidate. Temporary password generation is disabled.',
       });
     }
     const passwordHash = await this.crypto.hashSecret(plainPassword);
     if (params.existingUserId) {
-      const findExistingUser = (tx: Prisma.TransactionClient) => tx.user.findFirst({
+      const findExistingUser = (tx: Prisma.TransactionClient) =>
+        tx.user.findFirst({
           where: { id: params.existingUserId, email: params.email },
           select: { id: true },
         });
@@ -2292,12 +3250,26 @@ export class OrganisationsService {
       }
     }
 
-    let notificationRow: { id: string; tenantId: string | null; channel: string; templateKey: string | null; recipient: string; subject: string | null; body: string; status: string } | null = null;
+    let notificationRow: {
+      id: string;
+      tenantId: string | null;
+      channel: string;
+      templateKey: string | null;
+      recipient: string;
+      subject: string | null;
+      body: string;
+      status: string;
+    } | null = null;
 
     const persistAccount = async (tx: Prisma.TransactionClient) => {
-      const candidateRole = await tx.role.findFirst({ where: { tenantId: params.tenantId, name: 'CANDIDATE' } });
+      const candidateRole = await tx.role.findFirst({
+        where: { tenantId: params.tenantId, name: 'CANDIDATE' },
+      });
       if (!candidateRole) {
-        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Candidate role is missing' });
+        throw new NotFoundException({
+          code: ERROR_CODES.NOT_FOUND,
+          message: 'Candidate role is missing',
+        });
       }
       const user = params.existingUserId
         ? await tx.user.update({
@@ -2339,7 +3311,9 @@ export class OrganisationsService {
             joinedAt: new Date(),
           },
         });
-        await tx.userRole.create({ data: { tenantId: params.tenantId, userId: user.id, roleId: candidateRole.id } });
+        await tx.userRole.create({
+          data: { tenantId: params.tenantId, userId: user.id, roleId: candidateRole.id },
+        });
       }
       await tx.candidate.update({ where: { id: params.candidateId }, data: { userId: user.id } });
 
@@ -2559,7 +3533,18 @@ export class OrganisationsService {
     email?: string | null;
     username?: string | null;
   }) {
-    await this.rateLimit?.clearUserFailures?.(identity);
+    try {
+      await this.rateLimit?.clearUserFailures?.(identity);
+    } catch {
+      await this.audit.record({
+        actorUserId: identity.userId,
+        action: 'auth.lockout_counter_cleanup.failed',
+        resourceType: 'user',
+        resourceId: identity.userId,
+        outcome: 'FAILURE',
+        newValues: { reason: 'rate_limit_store_unavailable' },
+      });
+    }
   }
 
   /** A userId is only actionable when it has a live membership in this tenant. */
@@ -2607,6 +3592,61 @@ export class OrganisationsService {
       if (links.length) await tx.rolePermission.createMany({ data: links });
     }
     return ids;
+  }
+
+  private async seedDepartments(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+  ): Promise<Map<string, string>> {
+    await tx.department.createMany({
+      data: ORGANISATION_DEPARTMENTS.map((department) => ({
+        tenantId,
+        code: department.code,
+        name: department.name,
+      })),
+      skipDuplicates: true,
+    });
+    const departments = await tx.department.findMany({
+      where: { tenantId },
+      select: { id: true, code: true },
+    });
+    return new Map(
+      departments
+        .filter(
+          (department): department is typeof department & { code: string } =>
+            department.code !== null,
+        )
+        .map((department) => [department.code, department.id]),
+    );
+  }
+
+  private async ensureOrganisationDefaults(tenantId: string): Promise<void> {
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      await this.seedDepartments(tx, tenantId);
+      const existing = await tx.role.findMany({
+        where: { tenantId, isSystem: true },
+        select: { name: true },
+      });
+      const existingNames = new Set(existing.map((role) => role.name));
+      const permissions = await tx.permission.findMany({ select: { id: true, key: true } });
+      const permissionIds = new Map(
+        permissions.map((permission) => [permission.key, permission.id]),
+      );
+
+      for (const [name, keys] of Object.entries(TENANT_ROLE_PERMISSIONS)) {
+        if (existingNames.has(name)) continue;
+        const role = await tx.role.create({
+          data: { tenantId, name, isSystem: true },
+        });
+        const links = keys.flatMap((key) => {
+          const permissionId = permissionIds.get(key);
+          return permissionId ? [{ tenantId, roleId: role.id, permissionId }] : [];
+        });
+        if (links.length) {
+          await tx.rolePermission.createMany({ data: links, skipDuplicates: true });
+        }
+      }
+    });
   }
 
   private toOrganisationView(row: {

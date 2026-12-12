@@ -4,7 +4,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().optional(),
   API_PORT: z.coerce.number().int().positive().default(3000),
-  WEB_PUBLIC_URL: z.string().optional(),
+  WEB_PUBLIC_URL: z.string().url().optional(),
   TRUST_PROXY: z.enum(['true', 'false']).optional(),
   DATABASE_URL: z.string().min(1),
   DIRECT_URL: z.string().min(1),

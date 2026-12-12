@@ -5,7 +5,15 @@ import { CurrentPrincipal } from '../../common/decorators/current-principal.deco
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { TenantScoped } from '../../common/decorators/tenant-scoped.decorator';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
-import { InvestigateEventDto, ProctorEventDto, RegisterSessionDto, ReviewRiskDto, RotateSessionTokenDto } from './dto';
+import {
+  AssignMonitoringAgentsDto,
+  InvestigateEventDto,
+  ProctorEventDto,
+  RegisterSessionDto,
+  ReviewRiskDto,
+  RotateSessionTokenDto,
+  SuspendAttemptDto,
+} from './dto';
 import { ProctoringService } from './proctoring.service';
 
 @ApiTags('phase-7 proctoring')
@@ -61,14 +69,58 @@ export class ProctoringController {
   @RequirePermissions(PERMISSIONS.ORG_PROCTORING_READ)
   @ApiOperation({ summary: 'List attempts with advisory risk signals' })
   list(@CurrentPrincipal() principal: Principal) {
-    return this.proctoring.listAttempts(principal.tenantId!);
+    return this.proctoring.listAttempts(principal.tenantId!, principal);
   }
 
   @Get('attempts/:attemptId')
   @RequirePermissions(PERMISSIONS.ORG_PROCTORING_READ)
   @ApiOperation({ summary: 'Proctoring detail for one attempt' })
   detail(@Param('attemptId') attemptId: string, @CurrentPrincipal() principal: Principal) {
-    return this.proctoring.detail(principal.tenantId!, attemptId);
+    return this.proctoring.detail(principal.tenantId!, attemptId, principal);
+  }
+
+  @Get('live-examinations')
+  @RequirePermissions(PERMISSIONS.ORG_LIVE_MONITORING)
+  @ApiOperation({ summary: 'List live examinations and unreviewed suspicious activity' })
+  liveExaminations(@CurrentPrincipal() principal: Principal) {
+    return this.proctoring.listLiveExaminations(principal.tenantId!, principal);
+  }
+
+  @Get('monitor-agents')
+  @RequirePermissions(PERMISSIONS.ORG_MONITORING_ASSIGN)
+  @ApiOperation({ summary: 'List eligible organisation monitoring agents' })
+  monitorAgents(@CurrentPrincipal() principal: Principal) {
+    return this.proctoring.monitoringAgents(principal.tenantId!, principal);
+  }
+
+  @Post('examinations/:examinationId/monitor-agents')
+  @RequirePermissions(PERMISSIONS.ORG_MONITORING_ASSIGN)
+  @ApiOperation({ summary: 'Assign monitoring agents to one live examination' })
+  assignMonitoringAgents(
+    @Param('examinationId') examinationId: string,
+    @Body() dto: AssignMonitoringAgentsDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.proctoring.assignMonitoringAgents(
+      principal.tenantId!,
+      examinationId,
+      dto.userIds,
+      principal,
+      request,
+    );
+  }
+
+  @Post('attempts/:attemptId/suspend')
+  @RequirePermissions(PERMISSIONS.ORG_LIVE_MONITORING)
+  @ApiOperation({ summary: 'Suspend an examination attempt for exactly 15 minutes' })
+  suspendAttempt(
+    @Param('attemptId') attemptId: string,
+    @Body() dto: SuspendAttemptDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.proctoring.suspendAttempt(principal.tenantId!, attemptId, dto.reason, principal, request);
   }
 
   @Post('attempts/:attemptId/assess')

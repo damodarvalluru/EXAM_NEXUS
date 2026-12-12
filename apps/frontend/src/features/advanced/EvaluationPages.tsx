@@ -49,7 +49,7 @@ const DECIMAL_MARKS = /^\d+(?:\.\d{1,2})?$/;
 
 function draftFor(answer: SubjectiveAnswerView): ReviewDraft {
   return {
-    marks: answer.marksAwarded === null ? '' : String(answer.marksAwarded),
+    marks: answer.marksAwarded === null ? (answer.hasAnswer ? '' : '0') : String(answer.marksAwarded),
     feedback: answer.feedback ?? '',
     status: 'COMPLETED',
   };
@@ -60,7 +60,7 @@ function shortPrompt(prompt: string): string {
 }
 
 function validateDrafts(answers: SubjectiveAnswerView[], drafts: DraftMap): string | null {
-  if (answers.length === 0) return 'This attempt has no subjective answers to review.';
+  if (answers.length === 0) return 'This attempt has no answers to review.';
   for (const answer of answers) {
     const draft = drafts[answer.questionId];
     if (!draft) return `Missing review entry for "${shortPrompt(answer.prompt)}".`;
@@ -124,6 +124,9 @@ export function AdvancedEvaluationPage() {
   const invalidateAdvanced = useInvalidateAdvanced();
   const queryClient = useQueryClient();
   const canManage = hasPermission(user?.permissions ?? [], PERMISSIONS.ORG_EVALUATION_MANAGE);
+  const canAssign = hasPermission(user?.permissions ?? [], PERMISSIONS.ORG_EVALUATION_ASSIGN);
+  const [readOnly, setReadOnly] = useState(false);
+  const canEdit = canManage && !readOnly;
   const [drafts, setDrafts] = useState<DraftMap>({});
   const [suggestionMap, setSuggestionMap] = useState<Record<string, AiSuggestionView>>({});
   const [note, setNote] = useState('');
@@ -155,7 +158,7 @@ export function AdvancedEvaluationPage() {
   const members = useQuery({
     queryKey: ['tenant', 'users', 'evaluator-options'],
     queryFn: ({ signal }) => apiGet<{ items: MemberView[]; total: number }>('/organisations/me/users?pageSize=100', { signal }),
-    enabled: canManage,
+    enabled: canAssign,
   });
   const history = useQuery({
     queryKey: ['advanced', 'evaluations', selectedAttemptId, 'history'],
@@ -176,6 +179,7 @@ export function AdvancedEvaluationPage() {
     setValidationError(null);
     setOutcome(null);
     setAssignments([]);
+    setReadOnly(false);
     setReopenReason('');
     setReopenQuestionIds([]);
   }, [detail.data]);
@@ -254,7 +258,7 @@ export function AdvancedEvaluationPage() {
     if (!detail.data || !selectedAttemptId) return;
     const selectedAssignments: EvaluatorAssignmentDto[] = detail.data.answers.flatMap((answer) => {
       const draft = assignmentDrafts[answer.questionId];
-      return draft?.evaluatorId.trim()
+      return answer.hasAnswer && draft?.evaluatorId.trim()
         ? [{ questionId: answer.questionId, evaluatorId: draft.evaluatorId.trim(), blind: draft.blind }]
         : [];
     });
@@ -319,7 +323,7 @@ export function AdvancedEvaluationPage() {
     <div className="space-y-6">
       <PageHeader
         title="Advanced evaluation"
-        subtitle="Human-led review of subjective answers. AI output is a suggestion and never changes marks by itself."
+        subtitle="Review completed attempts, compare submitted answers with frozen correct answers, and record audited marks."
       />
       <Notice message={notice} />
       <Notice message={mutationError} tone="danger" />
@@ -329,7 +333,7 @@ export function AdvancedEvaluationPage() {
       </AdvisoryNote>
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <Card title="Evaluation queue" subtitle="Select a submitted attempt to inspect its subjective answers.">
+        <Card title="Evaluation queue" subtitle="Submitted attempts and students are listed for review and evaluation.">
           {queue.isLoading ? <LoadingRows count={6} /> : !queue.data?.length ? (
             <EmptyState message="No attempts are waiting for evaluation." />
           ) : (
@@ -393,6 +397,12 @@ export function AdvancedEvaluationPage() {
                   />
                   Blind review — withhold candidate identity
                 </label>
+                {canManage && (
+                  <label className="flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={readOnly} onChange={(event) => setReadOnly(event.target.checked)} />
+                    View without editing marks
+                  </label>
+                )}
                 <datalist id="evaluator-options">
                   {(members.data?.items ?? []).map((member) => (
                     <option key={member.userId} value={member.userId}>
@@ -400,7 +410,7 @@ export function AdvancedEvaluationPage() {
                     </option>
                   ))}
                 </datalist>
-                {canManage && members.isError && (
+                {canAssign && members.isError && (
                   <span className="text-[11px] text-muted">
                     Evaluator directory unavailable; enter a user ID manually.
                   </span>
@@ -419,7 +429,7 @@ export function AdvancedEvaluationPage() {
                 </div>
               )}
 
-              {detail.data.answers.length === 0 ? <EmptyState message="No subjective answers recorded for this attempt." /> : (
+              {detail.data.answers.length === 0 ? <EmptyState message="No questions are present in this examination version." /> : (
                 <div className="space-y-4">
                   {detail.data.answers.map((answer) => {
                     const draft = drafts[answer.questionId] ?? draftFor(answer);
@@ -441,8 +451,21 @@ export function AdvancedEvaluationPage() {
                           <p className="text-xs font-semibold uppercase tracking-wide text-muted">Candidate answer</p>
                           <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-sm">{formatValue(answer.answer)}</pre>
                         </div>
+                        <div className="mt-3 rounded-lg border border-line bg-surface-2 p-3">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Correct answer</p>
+                          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-sm">
+                            {formatValue(answer.correctAnswer)}
+                          </pre>
+                          {answer.options.length > 0 && (
+                            <ul className="mt-2 space-y-1 text-xs text-muted">
+                              {answer.options.map((option) => (
+                                <li key={option.id}>{option.label}. {option.content}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
 
-                        {canManage && (
+                        {canAssign && !readOnly && (
                           <div className="mt-3 rounded-lg border border-line p-3">
                             <p className="text-xs font-semibold uppercase tracking-wide text-muted">Assign this question</p>
                             <div className="mt-2 flex flex-wrap items-end gap-3">
@@ -506,7 +529,7 @@ export function AdvancedEvaluationPage() {
                         {suggestion && (
                           <SuggestionCard
                             suggestion={suggestion}
-                            onApply={canManage ? () => {
+                            onApply={canEdit ? () => {
                               setDrafts((current) => ({
                                 ...current,
                                 [answer.questionId]: {
@@ -533,7 +556,7 @@ export function AdvancedEvaluationPage() {
                               step="0.01"
                               className="input"
                               value={draft.marks}
-                              disabled={!canManage}
+                              disabled={!canEdit}
                               onChange={(event) => {
                                 setDrafts((current) => ({
                                   ...current,
@@ -552,7 +575,7 @@ export function AdvancedEvaluationPage() {
                               rows={2}
                               className="input"
                               value={draft.feedback}
-                              disabled={!canManage}
+                              disabled={!canEdit}
                               onChange={(event) => setDrafts((current) => ({
                                 ...current,
                                 [answer.questionId]: { ...draft, feedback: event.target.value },
@@ -567,7 +590,7 @@ export function AdvancedEvaluationPage() {
                               id={`status-${answer.questionId}`}
                               className="input"
                               value={draft.status}
-                              disabled={!canManage}
+                              disabled={!canEdit}
                               onChange={(event) => setDrafts((current) => ({
                                 ...current,
                                 [answer.questionId]: {
@@ -582,7 +605,7 @@ export function AdvancedEvaluationPage() {
                           </div>
                         </div>
 
-                        {canManage && (
+                        {canEdit && !['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'TRUE_FALSE', 'FILL_BLANK'].includes(answer.questionType) && (
                           <Button
                             variant="secondary"
                             className="mt-3"
@@ -598,7 +621,7 @@ export function AdvancedEvaluationPage() {
                 </div>
               )}
 
-              {canManage && detail.data.answers.length > 0 && (
+              {canAssign && !readOnly && detail.data.answers.length > 0 && (
                 <div className="space-y-2 rounded-xl border border-line p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -632,8 +655,11 @@ export function AdvancedEvaluationPage() {
                   reopen marks or submit reviews.
                 </p>
               )}
+              {canManage && readOnly && (
+                <p className="text-xs text-muted">Read-only view is enabled; no marks or assignments can be changed.</p>
+              )}
 
-              {canManage && detail.data.answers.length > 0 && (
+              {canEdit && detail.data.answers.length > 0 && (
                 <div className="space-y-3 border-t border-line pt-4">
                   <div>
                     <label className="mb-1 block text-xs font-medium" htmlFor="review-note">Review note (optional)</label>
@@ -662,7 +688,7 @@ export function AdvancedEvaluationPage() {
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Moderation and reopen" subtitle="Reopen accepted marks with a recorded reason before re-evaluation.">
-          {!canManage ? <EmptyState message="Evaluation management permission is required to reopen marks." /> : !selectedAttemptId ? (
+          {!canEdit ? <EmptyState message="Enable evaluation editing with management permission to reopen marks." /> : !selectedAttemptId ? (
             <EmptyState message="Select an attempt first." />
           ) : (
             <div className="space-y-3">

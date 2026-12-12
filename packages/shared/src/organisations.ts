@@ -18,6 +18,21 @@ export interface StudentLoginConfig {
   requirePasswordChangeOnFirstLogin: boolean;
 }
 
+export const ORGANISATION_DEPARTMENTS = [
+  { code: 'EVALUATION', name: 'Evaluation Department' },
+  { code: 'QUESTION_PAPER_SETTING', name: 'Question Paper Setting Department' },
+  { code: 'MANAGEMENT', name: 'Management Department' },
+  { code: 'RESTRICTION', name: 'Restriction Department' },
+  { code: 'RESULT_APPROVAL', name: 'Result Approval Department' },
+  { code: 'RESULT_DISPLAY', name: 'Result Display Department' },
+  { code: 'EXAM_MONITORING', name: 'Exam Monitoring Committee' },
+  { code: 'CANDIDATE_ENROLLMENT', name: 'Candidate Enrollment Department' },
+  { code: 'CERTIFICATE_APPROVAL', name: 'Certificate Approval Department' },
+  { code: 'OTHER', name: 'Other Department' },
+] as const;
+
+export type OrganisationDepartmentCode = (typeof ORGANISATION_DEPARTMENTS)[number]['code'];
+
 export interface GradeBand {
   label: string;
   minPercentage: number;
@@ -210,6 +225,9 @@ export interface MemberView {
   email: string | null;
   firstName: string | null;
   lastName: string | null;
+  designation: string | null;
+  departmentCode: OrganisationDepartmentCode | string | null;
+  departmentName: string | null;
   status: UserStatus;
   roles: string[];
   isPrimary: boolean;

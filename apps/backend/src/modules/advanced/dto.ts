@@ -192,6 +192,21 @@ export class ReviewRiskDto {
   note?: string;
 }
 
+export class AssignMonitoringAgentsDto {
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(36, { each: true })
+  userIds!: string[];
+}
+
+export class SuspendAttemptDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  reason!: string;
+}
+
 export class IssueCertificateDto {
   @IsString()
   @MaxLength(36)

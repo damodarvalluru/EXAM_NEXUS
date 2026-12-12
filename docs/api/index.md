@@ -23,7 +23,7 @@ served at `/docs` when the API is running.
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| POST | `/auth/login` | Public | Organisation password login; rejects platform staff/Super Admin accounts |
+| POST | `/auth/login` | Public | Password login; organisation login context may require `accountType`, organisation slug, role and department |
 | POST | `/auth/pin` | Public | Strong PIN login for Super Admins with TOTP enrolled |
 | POST | `/auth/admin/login` | Public | Platform admin single-secret login (password **or** PIN); no identifier is sent |
 | POST | `/auth/admin/credentials` | Bearer + step-up | Rotate the platform admin password and/or PIN; revokes existing sessions |
@@ -32,6 +32,7 @@ served at `/docs` when the API is running.
 | POST | `/auth/refresh` | Public (cookie + origin check) | Rotate the refresh token and issue a new access token |
 | POST | `/auth/logout` | Bearer | Revoke the current session and clear the cookie |
 | GET | `/auth/me` | Bearer | Current safe user projection with roles and permissions |
+| GET | `/auth/activity` | Bearer | Current user's audit activity, with examination/student detail filtered by permission |
 | GET | `/auth/sessions` | Bearer | Active sessions for the current user |
 | POST | `/auth/sessions/:id/revoke` | Bearer | Revoke one session |
 | POST | `/auth/step-up` | Bearer | Obtain a 10-minute step-up proof using password/PIN/TOTP |
@@ -54,16 +55,20 @@ served at `/docs` when the API is running.
 | --- | --- | --- | --- |
 | POST | `/organisations/register` | Public | Register an organisation, administrator and optional verification documents |
 | POST | `/organisations/invitations/accept` | Public | Accept an invitation and set a password |
+| GET | `/organisations/me/departments` | Tenant + `org.users.read` | List seeded organisation departments |
 | GET | `/organisations/slug/:slug` | Public | Resolve a public organisation profile |
 | GET | `/organisations` | `platform.organisations.read` | List organisations with filters |
 | GET | `/organisations/:id` | `platform.organisations.read` | Detail with verification history and counts |
 | POST | `/organisations/:id/review` | `platform.verification.review` or `platform.organisations.manage` | Approve/reject/suspend/reactivate; records reviewer, reason, risk level and deterministic criteria; a reason is mandatory for high-risk approval |
+| GET | `/organisations/:id/deletion-status` | `platform.organisations.manage` | Read durable permanent-deletion job progress and retryable failure details |
+| POST | `/organisations/:id/permanent-delete` | `platform.organisations.manage` + step-up | Permanently delete a rejected organisation after exact-slug confirmation and recording a verified backup reference; retries failed cleanup jobs idempotently |
 | GET | `/organisations/:id/document?key=` | `platform.verification.review` | Download a stored verification document |
 | GET | `/organisations/me/dashboard` | Tenant + `org.dashboard.read` | Canonical live tenant dashboard |
 | GET | `/organisations/me` | Tenant + `org.dashboard.read` | Backwards-compatible alias for `GET /organisations/me/dashboard` |
 | GET | `/organisations/me/profile` | Tenant + `org.dashboard.read` | Organisation profile (`OrganisationView`), a separate payload from the dashboard |
 | PATCH | `/organisations/me` | Tenant + `org.profile.manage` | Update organisation profile/branding |
-| GET/POST | `/organisations/me/users` | Tenant + `org.users.read/manage` | Members and invitations |
+| GET/POST | `/organisations/me/users` | Tenant + `org.users.read/manage` | Members and invitations; production email delivery requires `WEB_PUBLIC_URL` and a configured notification provider |
+| PATCH | `/organisations/me/users/:userId` | Tenant + `org.users.manage` | Update a member's profile, department and roles |
 | POST | `/organisations/me/users/:userId/status` | Tenant + `org.users.manage` | Change member status |
 | POST | `/organisations/me/users/:userId/roles` | Tenant + `org.users.manage` | Replace member role assignments |
 | GET | `/organisations/me/permissions` | Tenant + `org.roles.read` | Permission catalogue for tenant roles |
@@ -77,6 +82,8 @@ Verification document keys accept both `<prefix>/<uuid>` and the legacy `<prefix
 the narrow whitelist `REGISTRATION`, `ID_PROOF`, `ADDRESS_PROOF`, `ADDITIONAL` and `verification`;
 unknown prefixes, traversal, absolute/drive/UNC paths, null bytes, backslashes and nested keys are
 rejected.
+
+Permanent deletion requires `{ "confirmedSlug": "...", "backupReference": "...", "backupVerified": true, "confirmationPhrase": "PERMANENTLY DELETE" }`. It is limited to rejected organisations. A durable job removes tenant object-storage files before transactional database cleanup; storage failures retain the organisation data and can be retried with the same request. Shared user accounts with other organisation memberships are retained, tenant-specific sessions and records are removed, and the final platform audit entry and deletion-job record survive. The supplied backup reference is audit evidence only; operators must independently create and verify a restorable backup before invoking deletion.
 
 Verification decisions are decision-support only: a deterministic policy records evidence checks and
 a risk level on submission and again at review. A human reviewer always makes the decision. After an
@@ -100,7 +107,7 @@ version, and attempts are bound to the published `versionId`.
 | PATCH/DELETE | `/examinations/questions/:questionId` | `org.question_bank.manage` | Update or delete an unused question |
 | GET/POST | `/examinations` | `org.examinations.read/manage` | Paginated exam list / create a draft with sections and security policy |
 | GET/PATCH | `/examinations/:id` | `org.examinations.read/manage` | Exam detail / update a draft |
-| POST | `/examinations/:id/publish` | `org.examinations.manage` | Freeze an immutable version and set LIVE/SCHEDULED |
+| POST | `/examinations/:id/publish` | `org.examinations.manage` | Freeze an immutable version and set LIVE/SCHEDULED; requires saved organisation result-display choice |
 | POST | `/examinations/:id/status` | `org.examinations.manage` | Transition LIVE/PAUSED/COMPLETED/CANCELLED |
 | GET/POST | `/examinations/:id/eligibility` | `org.examinations.read/manage` | Read/replace eligible candidates (publish first) |
 | GET | `/examinations/attempts` | `org.live_monitoring` | Attempts for live monitoring, optionally `?examinationId=` |
@@ -260,13 +267,13 @@ context and the listed organisation permission unless noted otherwise.
 
 | Method | Path | Permission | Purpose |
 | --- | --- | --- | --- |
-| GET | `/advanced/evaluations/queue` | `org.evaluation.read` | Submitted attempts awaiting subjective evaluation |
-| GET | `/advanced/evaluations/:attemptId?blind=true` | `org.evaluation.read` | Blind-capable answer review detail; `blind=true` withholds candidate identity |
+| GET | `/advanced/evaluations/queue` | `org.evaluation.read` | Submitted attempts visible to authorised evaluators or assigned agents |
+| GET | `/advanced/evaluations/:attemptId?blind=true` | `org.evaluation.read` | Frozen questions, opted/correct answers and marks; assigned agents see only assigned questions |
 | POST | `/advanced/evaluations/:attemptId/ai-suggestions/:questionId` | `org.evaluation.manage` | Explainable deterministic mark suggestion; suggestion only, never applies marks |
 | GET | `/advanced/evaluations/:attemptId/history` | `org.evaluation.read` | Immutable marks-change history for the attempt |
-| POST | `/advanced/evaluations/:attemptId/assign` | `org.evaluation.manage` | Assign subjective questions to evaluators, optionally blind |
-| POST | `/advanced/evaluations/:attemptId/reopen` | `org.evaluation.manage` | Reopen accepted marks for moderation and re-evaluation |
-| POST | `/advanced/evaluations/:attemptId/review` | `org.evaluation.manage` | Record human decisions; accepted `COMPLETED` marks recompute the result |
+| POST | `/advanced/evaluations/:attemptId/assign` | `org.evaluation.assign` | Assign examination questions to qualified organisation evaluators, optionally blind |
+| POST | `/advanced/evaluations/:attemptId/reopen` | `org.evaluation.manage` | Reopen accepted marks for moderation and re-evaluation; assigned agents are question-scoped |
+| POST | `/advanced/evaluations/:attemptId/review` | `org.evaluation.manage` | Record human decisions for automatic or subjective questions; accepted marks recompute the result |
 
 ### Results approval (`/api/v1/advanced/results`)
 
@@ -301,11 +308,18 @@ read-only; persistence happens only through the explicit protected `POST` route.
 | POST | `/advanced/proctoring/attempts/:attemptId/events` | Attempt owner or reviewer | Ingest one advisory event; recomputes explainable risk |
 | GET | `/advanced/proctoring/attempts` | `org.proctoring.read` | Attempts with advisory risk |
 | GET | `/advanced/proctoring/attempts/:attemptId` | `org.proctoring.read` | Proctoring detail for one attempt |
+| GET | `/advanced/proctoring/live-examinations` | `org.live_monitoring` | Live exams, assigned monitors and suspicious activity records |
+| GET | `/advanced/proctoring/monitor-agents` | `org.monitoring.assign` | List eligible organisation monitoring agents |
+| POST | `/advanced/proctoring/examinations/:examinationId/monitor-agents` | `org.monitoring.assign` | Replace monitor assignments for a live examination |
+| POST | `/advanced/proctoring/attempts/:attemptId/suspend` | `org.live_monitoring` | Suspend an in-progress attempt for exactly 15 minutes; records security and audit events |
 | POST | `/advanced/proctoring/attempts/:attemptId/assess` | `org.proctoring.read` | Recompute the risk assessment |
 | PATCH | `/advanced/proctoring/events/:eventId` | `org.proctoring.read` | Set the investigation flag on an event |
 | POST | `/advanced/proctoring/assessments/:assessmentId/review` | `org.proctoring.read` | Record human review/appeal status |
 
 Browser events are advisory signals for human review only; they never auto-disqualify candidates.
+The browser client cannot inspect Chrome application launches or Google Lens searches; monitoring is
+limited to events actually captured by the ExamNexus client and server. Active suspensions block answer
+saves and submissions server-side and expire automatically.
 Session tokens are issued by the server, expire after 30 minutes, and mismatched token evidence is
 persisted without discarding the assessment. Duplicate high-risk alerts are deduplicated. CSV exports
 neutralise formula-injection prefixes.

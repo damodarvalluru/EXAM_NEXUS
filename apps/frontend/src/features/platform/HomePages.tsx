@@ -35,6 +35,9 @@ function LoginPrompt({ title = 'Your account, ready when you are.' }: { title?: 
         <Link to="/login" className="home-primary-action">
           Log in <ArrowRight size={16} />
         </Link>
+        <Link to="/org/sign-in" className="home-secondary-action">
+          Organisation Sign In
+        </Link>
         <Link to="/register" className="home-secondary-action">
           Sign up
         </Link>
@@ -379,6 +382,21 @@ export function ActivityPage() {
     queryFn: ({ signal }) => apiGet<AttemptSummaryView[]>('/candidate/attempts', { signal }),
     enabled: status === 'authenticated' && isCandidate,
   });
+  const staffActivity = useQuery({
+    queryKey: ['home', 'staff-activity'],
+    queryFn: ({ signal }) =>
+      apiGet<Array<{
+        id: string;
+        action: string;
+        resourceType: string;
+        resourceId: string | null;
+        examTitle: string | null;
+        studentName: string | null;
+        studentCode: string | null;
+        createdAt: string;
+      }>>('/auth/activity', { signal }),
+    enabled: status === 'authenticated' && !isCandidate,
+  });
   if (status !== 'authenticated') return <LoginPrompt title="Log in to view your activity." />;
   return (
     <section className="home-panel mx-auto max-w-3xl home-enter">
@@ -386,9 +404,33 @@ export function ActivityPage() {
       <h1 className="mt-4 text-2xl font-semibold tracking-tight">Activity</h1>
       <p className="mt-2 text-sm text-muted">Your recent examination activity, when available.</p>
       {!isCandidate ? (
-        <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
-          No personal examination activity is available for this account.
-        </p>
+        staffActivity.isLoading ? (
+          <div className="mt-6 space-y-3">
+            {[1, 2, 3].map((item) => <div key={item} className="h-16 animate-pulse rounded-xl bg-surface-2" />)}
+          </div>
+        ) : staffActivity.isError ? (
+          <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
+            Your activity could not be loaded. Please try again.
+          </p>
+        ) : !staffActivity.data?.length ? (
+          <p className="mt-6 rounded-2xl border border-line bg-surface-2 p-5 text-sm text-muted">
+            You have no recorded activity yet.
+          </p>
+        ) : (
+          <div className="mt-6 space-y-3">
+            {staffActivity.data.map((item) => (
+              <article key={item.id} className="rounded-2xl border border-line p-4">
+                <p className="font-medium">{item.action.replaceAll('.', ' ')}</p>
+                <p className="mt-1 text-xs text-muted">
+                  {item.examTitle ?? `${item.resourceType} ${item.resourceId ?? ''}`}
+                  {item.studentName ? ` · ${item.studentName}` : ''}
+                  {item.studentCode ? ` (${item.studentCode})` : ''}
+                </p>
+                <time className="mt-2 block text-[11px] text-muted">{new Date(item.createdAt).toLocaleString()}</time>
+              </article>
+            ))}
+          </div>
+        )
       ) : attempts.isLoading ? (
         <div className="mt-6 space-y-3">
           {[1, 2, 3].map((item) => (

@@ -49,6 +49,7 @@ function organisation(overrides: Record<string, unknown> = {}) {
 
 function buildService(org = organisation(), dispatchResult = true) {
   const tx = {
+    organisationDeletionJob: { findFirst: jest.fn(async () => null) },
     organisation: {
       findFirst: jest.fn(async () => org),
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -94,7 +95,7 @@ function buildService(org = organisation(), dispatchResult = true) {
     undefined,
     dispatcher as never,
   );
-  return { service, tx, audit, dispatcher };
+  return { service, tx, audit, dispatcher, rateLimit };
 }
 
 describe('organisation verification workflow', () => {
@@ -242,5 +243,50 @@ describe('organisation verification workflow', () => {
       action: 'organisation.review.reactivate',
       newValues: expect.objectContaining({ status: 'APPROVED', suspendedUntil: null }),
     }));
+  });
+
+  it('restores only users suspended by the organisation lifecycle and preserves their prior account status', async () => {
+    const suspended = organisation({
+      status: 'SUSPENDED',
+      suspendedAt: new Date(),
+      suspendedUntil: null,
+    });
+    const { service, tx, rateLimit } = buildService(suspended);
+    const users = [
+      { id: 'active-user', email: 'active@example.invalid', username: 'active' },
+      { id: 'pending-user', email: 'pending@example.invalid', username: 'pending' },
+    ];
+    (tx.user.findMany as jest.Mock).mockImplementation(async ({ where }: { where: { status?: string } }) =>
+      where.status === 'SUSPENDED' ? users : [],
+    );
+
+    await expect(service.review(
+      TENANT,
+      { decision: 'REACTIVATE', reason: 'Restriction review completed' },
+      principal,
+      request,
+    )).resolves.toMatchObject({ status: 'APPROVED' });
+
+    expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: 'SUSPENDED',
+        organisationSuspensionPreviousStatus: 'ACTIVE',
+      }),
+      data: expect.objectContaining({
+        status: 'ACTIVE',
+        organisationSuspensionPreviousStatus: null,
+      }),
+    }));
+    expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        status: 'SUSPENDED',
+        organisationSuspensionPreviousStatus: 'PENDING_VERIFICATION',
+      }),
+      data: expect.objectContaining({
+        status: 'PENDING_VERIFICATION',
+        organisationSuspensionPreviousStatus: null,
+      }),
+    }));
+    expect(rateLimit.clearUserFailures).toHaveBeenCalledTimes(2);
   });
 });

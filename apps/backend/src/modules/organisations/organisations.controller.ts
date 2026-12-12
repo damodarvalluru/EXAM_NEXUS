@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { PERMISSIONS, type Principal } from '@examnexus/shared';
 import { Public } from '../../common/decorators/public.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
+import { RequireStepUp } from '../../common/decorators/require-step-up.decorator';
 import { TenantScoped } from '../../common/decorators/tenant-scoped.decorator';
 import { CurrentPrincipal } from '../../common/decorators/current-principal.decorator';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
@@ -19,9 +20,11 @@ import {
   DocumentUploadDto,
   InviteUserDto,
   OrganisationQueryDto,
+  PermanentlyDeleteOrganisationDto,
   RegisterOrganisationDto,
   ReviewOrganisationDto,
   UpdateCandidateStatusDto,
+  UpdateOrganisationUserDto,
   UpdateOrganisationDto,
   UpdateResultDisplayConfigDto,
   UpdateRoleDto,
@@ -127,10 +130,7 @@ export class OrganisationsController {
   @RequirePermissions(PERMISSIONS.ORG_PROFILE_MANAGE)
   @Delete('me/logo')
   @ApiOperation({ summary: 'Remove the organisation profile image' })
-  deleteLogo(
-    @CurrentPrincipal() principal: Principal,
-    @Req() request: RequestWithContext,
-  ) {
+  deleteLogo(@CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
     return this.organisations.deleteLogo(principal.tenantId!, principal, request);
   }
 
@@ -153,6 +153,14 @@ export class OrganisationsController {
   }
 
   @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_USERS_READ)
+  @Get('me/departments')
+  @ApiOperation({ summary: 'List the organisation department catalogue' })
+  listDepartments(@CurrentPrincipal() principal: Principal) {
+    return this.organisations.listDepartments(principal.tenantId!);
+  }
+
+  @TenantScoped()
   @RequirePermissions(PERMISSIONS.ORG_USERS_MANAGE)
   @Post('me/users')
   @ApiOperation({ summary: 'Invite an organisation user' })
@@ -162,6 +170,19 @@ export class OrganisationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.organisations.inviteUser(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_USERS_MANAGE)
+  @Patch('me/users/:userId')
+  @ApiOperation({ summary: 'Update an organisation user profile, department and roles' })
+  updateUser(
+    @Param('userId') userId: string,
+    @Body() dto: UpdateOrganisationUserDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.updateMember(principal.tenantId!, userId, dto, principal, request);
   }
 
   @TenantScoped()
@@ -280,7 +301,10 @@ export class OrganisationsController {
   @TenantScoped()
   @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
   @Post('me/candidates/import')
-  @ApiOperation({ summary: 'Bulk import candidates from Excel/CSV with mapping, validation, exam assignment and credentials' })
+  @ApiOperation({
+    summary:
+      'Bulk import candidates from Excel/CSV with mapping, validation, exam assignment and credentials',
+  })
   importCandidates(
     @Body() dto: CandidateImportDto,
     @CurrentPrincipal() principal: Principal,
@@ -299,7 +323,13 @@ export class OrganisationsController {
     @CurrentPrincipal() principal: Principal,
     @Req() request: RequestWithContext,
   ) {
-    return this.organisations.assignCandidateExams(principal.tenantId!, candidateId, dto.examinationIds, principal, request);
+    return this.organisations.assignCandidateExams(
+      principal.tenantId!,
+      candidateId,
+      dto.examinationIds,
+      principal,
+      request,
+    );
   }
 
   @TenantScoped()
@@ -319,7 +349,12 @@ export class OrganisationsController {
     @CurrentPrincipal() principal: Principal,
     @Req() request: RequestWithContext,
   ) {
-    return this.organisations.updateStudentLoginConfig(principal.tenantId!, dto, principal, request);
+    return this.organisations.updateStudentLoginConfig(
+      principal.tenantId!,
+      dto,
+      principal,
+      request,
+    );
   }
 
   @TenantScoped()
@@ -331,7 +366,11 @@ export class OrganisationsController {
   }
 
   @TenantScoped()
-  @RequirePermissions(PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE)
+  @RequirePermissions(
+    PERMISSIONS.ORG_EVALUATION_MANAGE,
+    PERMISSIONS.ORG_PROFILE_MANAGE,
+    PERMISSIONS.ORG_RESULTS_DISPLAY_MANAGE,
+  )
   @Patch('me/result-settings')
   @ApiOperation({ summary: 'Update configurable result-display settings for students' })
   updateResultSettings(
@@ -414,5 +453,30 @@ export class OrganisationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.organisations.review(id, dto, principal, request);
+  }
+
+  @RequirePermissions(PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE)
+  @Get(':id/deletion-status')
+  @ApiOperation({
+    summary: 'Read permanent organisation deletion progress and retryable failure details',
+  })
+  deletionStatus(@Param('id') id: string) {
+    return this.organisations.organisationDeletionStatus(id);
+  }
+
+  @RequireStepUp()
+  @RequirePermissions(PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE)
+  @Post(':id/permanent-delete')
+  @ApiOperation({
+    summary:
+      'Permanently delete a rejected organisation after recording a verified backup reference',
+  })
+  permanentlyDelete(
+    @Param('id') id: string,
+    @Body() dto: PermanentlyDeleteOrganisationDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.permanentlyDelete(id, dto, principal, request);
   }
 }

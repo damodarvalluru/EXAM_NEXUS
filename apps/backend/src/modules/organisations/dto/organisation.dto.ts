@@ -19,7 +19,7 @@ import {
 } from 'class-validator';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
-import type { ReviewDecision } from '@examnexus/shared';
+import { ORGANISATION_DEPARTMENTS, type ReviewDecision } from '@examnexus/shared';
 
 /** Only these values may become part of a verification document object key. */
 export const VERIFICATION_DOCUMENT_TYPES = [
@@ -176,6 +176,24 @@ export class ReviewOrganisationDto {
   suspendedUntil?: string;
 }
 
+export class PermanentlyDeleteOrganisationDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  confirmedSlug!: string;
+
+  @IsString()
+  @MinLength(4)
+  @MaxLength(512)
+  backupReference!: string;
+
+  @IsBoolean()
+  backupVerified!: boolean;
+
+  @IsIn(['PERMANENTLY DELETE'])
+  confirmationPhrase!: string;
+}
+
 export class UpdateOrganisationDto {
   @IsOptional()
   @IsString()
@@ -240,9 +258,42 @@ export class InviteUserDto {
   @MaxLength(120)
   lastName!: string;
 
+  @IsIn(ORGANISATION_DEPARTMENTS.map((department) => department.code))
+  departmentCode!: string;
+
+  @IsString()
+  @MaxLength(160)
+  designation!: string;
+
   @IsArray()
   @IsString({ each: true })
   roleNames!: string[];
+}
+
+export class UpdateOrganisationUserDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  firstName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  lastName?: string;
+
+  @IsOptional()
+  @IsIn(ORGANISATION_DEPARTMENTS.map((department) => department.code))
+  departmentCode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  designation?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  roleNames?: string[];
 }
 
 export class AssignRolesDto {

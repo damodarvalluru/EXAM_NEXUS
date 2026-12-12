@@ -12,7 +12,13 @@ export interface UserView {
   permissions: string[];
   mfaEnabled: boolean;
   mustChangePassword?: boolean;
-  profile: { firstName: string | null; lastName: string | null; avatarKey?: string | null } | null;
+  profile: {
+    firstName: string | null;
+    lastName: string | null;
+    designation?: string | null;
+    departmentCode?: string | null;
+    avatarKey?: string | null;
+  } | null;
 }
 
 export interface AuthenticatedResult {

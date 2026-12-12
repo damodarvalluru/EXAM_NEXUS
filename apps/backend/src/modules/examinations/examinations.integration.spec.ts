@@ -58,6 +58,7 @@ describeLive('examination flow (live database)', () => {
           slug: `exam-flow-${suffix}`,
           officialEmail: `exam-flow-${suffix}@example.invalid`,
           status: 'APPROVED',
+          resultDisplayConfig: { showResultImmediately: false },
         },
       }).then((row) => row.id),
     );

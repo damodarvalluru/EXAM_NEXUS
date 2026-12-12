@@ -34,7 +34,11 @@ import {
   type SnapshotQuestion,
 } from './grading';
 import { parseQuestionImportFile } from './question-import';
-import { normalizeResultDisplayConfig, normalizeStudentLoginConfig } from './result-config';
+import {
+  hasExplicitResultDisplaySetting,
+  normalizeResultDisplayConfig,
+  normalizeStudentLoginConfig,
+} from './result-config';
 import { ExaminationAccessLinksService } from './examination-access-links.service';
 import { ResultLinksService } from './result-links.service';
 import {
@@ -555,6 +559,16 @@ export class ExaminationsService {
       if (!exam) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Examination not found' });
       if (exam.status !== 'DRAFT') {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'Only draft examinations can be published' });
+      }
+      const organisation = await tx.organisation.findUnique({
+        where: { id: tenantId },
+        select: { resultDisplayConfig: true },
+      });
+      if (!organisation || !hasExplicitResultDisplaySetting(organisation.resultDisplayConfig)) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Configure whether students see scores immediately in organisation result settings before publishing.',
+        });
       }
       const loginConfig = normalizeExaminationStudentLoginConfig(exam.studentLoginConfig);
       await this.synchronizeExamCredentialsTx(tx, tenantId, examId, loginConfig);

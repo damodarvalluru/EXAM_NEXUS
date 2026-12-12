@@ -234,6 +234,7 @@ describe('Phases 1–4 core workflows', () => {
   it('rejects publishing an exam with no questions and freezes metadata when published', async () => {
     const emptyTx = {
       examination: { findUnique: jest.fn(async () => ({ id: 'exam-1', tenantId: 't-1', status: 'DRAFT', version: 1, totalMarks: 10, type: ExamType.IMMEDIATE })) },
+      organisation: { findUnique: jest.fn(async () => ({ resultDisplayConfig: { showResultImmediately: false } })) },
       examinationSection: { findMany: jest.fn(async () => []) },
       questionSet: { findMany: jest.fn(async () => []) },
     };

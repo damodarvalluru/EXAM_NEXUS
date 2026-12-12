@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,6 +67,7 @@ function buildService(root: string, overrides: Record<string, unknown> = {}) {
     fileObject,
     organisation,
     user,
+    organisationDeletionJob: { findFirst: jest.fn(async () => null) },
     organisationMembership: { findFirst: jest.fn(async () => ({ id: 'membership-1' })) },
     organisationVerification: {
       findFirst: jest.fn(async () => ({ id: 'verification-1', documentKeys: [] })),
@@ -112,6 +119,136 @@ function buildService(root: string, overrides: Record<string, unknown> = {}) {
 
 const request = {} as never;
 const principal = { userId: 'admin-1' } as never;
+
+function buildDeletionService(root: string) {
+  const organisation = {
+    id: TENANT,
+    slug: 'test-org',
+    status: 'REJECTED',
+    logoKey: null,
+  };
+  const deletionJob: Record<string, unknown> = {
+    id: 'deletion-job-1',
+    tenantId: TENANT,
+    organisationSlug: organisation.slug,
+    requestedBy: 'admin-1',
+    backupReference: 'backup-ref-123',
+    status: 'PENDING',
+    storageTargets: [],
+    attemptCount: 0,
+    updatedAt: new Date(),
+  };
+  const sharedUser = {
+    id: 'shared-user-1',
+    tenantId: TENANT,
+    globalRole: null,
+    status: 'ACTIVE',
+    organisationSuspensionPreviousStatus: null,
+    email: 'shared@example.invalid',
+    username: 'shared',
+    profile: { avatarKey: null },
+  };
+  const tx = {
+    organisation: {
+      update: jest.fn(async () => organisation),
+      findUnique: jest.fn(async () => organisation),
+      delete: jest.fn(async () => ({})),
+    },
+    organisationDeletionJob: {
+      findFirst: jest.fn(async () => null),
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(deletionJob, data);
+        return deletionJob;
+      }),
+      findUnique: jest.fn(async () => deletionJob),
+      updateMany: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(deletionJob, data);
+        deletionJob.attemptCount = 1;
+        return { count: 1 };
+      }),
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(deletionJob, data);
+        return deletionJob;
+      }),
+    },
+    fileObject: {
+      findMany: jest.fn(async () => [{ objectKey: 'org-file-1' }]),
+    },
+    organisationVerification: {
+      findMany: jest.fn(async () => []),
+    },
+    candidate: {
+      findMany: jest.fn(async () => []),
+    },
+    certificate: {
+      findMany: jest.fn(async () => []),
+    },
+    user: {
+      findMany: jest.fn(async () => [sharedUser]),
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        Object.assign(sharedUser, data);
+        return sharedUser;
+      }),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+    },
+    organisationMembership: {
+      findMany: jest.fn(async () => [{ userId: sharedUser.id, tenantId: 'tenant-2' }]),
+    },
+    userProfile: {
+      findMany: jest.fn(async () => []),
+      updateMany: jest.fn(async () => ({ count: 1 })),
+    },
+    userIdentity: {
+      findMany: jest.fn(async () => []),
+      updateMany: jest.fn(async () => ({ count: 0 })),
+    },
+    userRole: {
+      findMany: jest.fn(async () => []),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+    },
+    mfaMethod: { updateMany: jest.fn(async () => ({ count: 0 })) },
+    recoveryCode: { updateMany: jest.fn(async () => ({ count: 0 })) },
+    authenticationEvent: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    apiRequestLog: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    apiKey: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    webhookEvent: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    notificationTemplate: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    notification: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    securityIncident: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    securityAlert: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    supportTicket: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    auditLog: {
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+      updateMany: jest.fn(async () => ({ count: 0 })),
+    },
+    userSession: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    rolePermission: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+    question: { deleteMany: jest.fn(async () => ({ count: 0 })) },
+  };
+  const prisma = {
+    withElevated: jest.fn(async (work: (transaction: unknown) => Promise<unknown>) => work(tx)),
+  };
+  const audit = { record: jest.fn(async () => undefined) };
+  const storage = {
+    name: 'local',
+    bucket: 'local',
+    put: jest.fn(async () => undefined),
+    get: jest.fn(async () => Buffer.from('')),
+    delete: jest.fn(async () => undefined),
+    check: jest.fn(async () => ({ status: 'up', adapter: 'local' })),
+  };
+  const service = new OrganisationsService(
+    prisma as never,
+    {} as never,
+    {} as never,
+    audit as never,
+    {} as never,
+    { getOrThrow: jest.fn(() => root), get: jest.fn() } as never,
+    undefined,
+    storage as never,
+  );
+  return { service, tx, organisation, deletionJob, sharedUser, audit, storage };
+}
 
 describe('OrganisationsService.readDocument legacy keys', () => {
   let root: string;
@@ -507,6 +644,10 @@ describe('OrganisationsService registration evidence', () => {
         create: jest.fn(async () => ({ id: 'admin-1' })),
       },
       userProfile: { create: jest.fn(async () => ({})) },
+      department: {
+        createMany: jest.fn(async () => ({ count: 1 })),
+        findMany: jest.fn(async () => [{ id: 'department-management', code: 'MANAGEMENT' }]),
+      },
       organisationMembership: {
         create: jest.fn(async () => ({})),
         findFirst: jest.fn(async () => ({ userId: 'admin-1' })),
@@ -645,21 +786,188 @@ describe('OrganisationsService registration evidence', () => {
   });
 });
 
+describe('OrganisationsService user invitations', () => {
+  it('emails a single-use password setup link and reports provider failure explicitly', async () => {
+    const notification = {
+      id: 'notification-1',
+      tenantId: TENANT,
+      channel: 'EMAIL',
+      templateKey: 'organisation.user.invitation.email',
+      recipient: 'reviewer@example.invalid',
+      subject: 'You have been invited to ExamNexus',
+      body: '',
+      status: 'PENDING',
+    };
+    const tx = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'user-2' }),
+      },
+      role: { findMany: jest.fn().mockResolvedValue([{ id: 'role-1', name: 'EVALUATOR' }]) },
+      department: { findFirst: jest.fn().mockResolvedValue({ id: 'department-1' }) },
+      userProfile: { create: jest.fn().mockResolvedValue({}) },
+      organisationMembership: { create: jest.fn().mockResolvedValue({}) },
+      userRole: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      notification: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+          ...notification,
+          ...data,
+        })),
+      },
+    };
+    const prisma = {
+      withElevated: jest.fn(async (work: (client: unknown) => Promise<unknown>) => work({
+        user: { findUnique: jest.fn().mockResolvedValue(null) },
+      })),
+      withTenant: jest.fn(async (_tenantId: string, work: (client: unknown) => Promise<unknown>) => work(tx)),
+    };
+    const redis = { client: { set: jest.fn().mockResolvedValue('OK') } };
+    const crypto = {
+      hashSecret: jest.fn().mockResolvedValue('password-hash'),
+      randomToken: jest.fn().mockReturnValue('single-use-invite-token'),
+      sha256: jest.fn().mockReturnValue('token-hash'),
+    };
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const notifications = { dispatch: jest.fn().mockResolvedValue(false) };
+    const service = new OrganisationsService(
+      prisma as never,
+      redis as never,
+      crypto as never,
+      audit as never,
+      {} as never,
+      {
+        get: (key: string) => ({
+          'app.environment': 'production',
+          'app.webPublicUrl': 'https://exam.example',
+        } as Record<string, string>)[key],
+      } as never,
+      undefined,
+      undefined,
+      notifications as never,
+    );
+    Object.assign(service, { ensureOrganisationDefaults: jest.fn() });
+
+    await expect(service.inviteUser(TENANT, {
+      email: 'reviewer@example.invalid',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      departmentCode: 'EVALUATION',
+      designation: 'Evaluator',
+      roleNames: ['EVALUATOR'],
+    }, { userId: 'admin-1' } as never, request)).resolves.toEqual({
+      userId: 'user-2',
+      notificationStatus: 'FAILED',
+    });
+
+    expect(tx.notification.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        recipient: 'reviewer@example.invalid',
+        body: expect.stringContaining('https://exam.example/invitations/accept?token=single-use-invite-token'),
+      }),
+    }));
+    expect(notifications.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'notification-1',
+      recipient: 'reviewer@example.invalid',
+    }), request);
+  });
+});
+
 describe('OrganisationsService reactivation', () => {
   it('clears Redis lockout counters for a tenant member reactivated to ACTIVE', async () => {
     const { service, rateLimit, user } = buildService('/unused');
 
-    await expect(service.updateUserStatus(TENANT, 'user-1', { status: 'ACTIVE' }, principal, request))
-      .resolves.toEqual({ success: true });
+    await expect(
+      service.updateUserStatus(TENANT, 'user-1', { status: 'ACTIVE' }, principal, request),
+    ).resolves.toEqual({ success: true });
 
-    expect(user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'user-1', tenantId: TENANT },
-      data: expect.objectContaining({ status: 'ACTIVE', failedLoginCount: 0, lockedUntil: null }),
-    }));
+    expect(user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'user-1', tenantId: TENANT },
+        data: expect.objectContaining({ status: 'ACTIVE', failedLoginCount: 0, lockedUntil: null }),
+      }),
+    );
     expect(rateLimit.clearUserFailures).toHaveBeenCalledWith({
       userId: 'user-1',
       email: 'member@example.invalid',
       username: 'member',
+    });
+  });
+
+  describe('OrganisationsService.permanentlyDelete', () => {
+    let root: string;
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), 'examnexus-delete-'));
+    });
+
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    const dto = {
+      confirmedSlug: 'test-org',
+      backupReference: 'backup-ref-123',
+      backupVerified: true,
+      confirmationPhrase: 'PERMANENTLY DELETE',
+    };
+
+    it('refuses deletion when the entered organisation slug does not match', async () => {
+      const { service, tx } = buildDeletionService(root);
+
+      await expect(
+        service.permanentlyDelete(
+          TENANT,
+          { ...dto, confirmedSlug: 'another-org' },
+          principal,
+          request,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.organisationDeletionJob.create).not.toHaveBeenCalled();
+      expect(tx.organisation.delete).not.toHaveBeenCalled();
+    });
+
+    it('only allows permanent deletion after the organisation has been rejected', async () => {
+      const { service, tx, organisation } = buildDeletionService(root);
+      organisation.status = 'APPROVED';
+
+      await expect(
+        service.permanentlyDelete(TENANT, dto, principal, request),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(tx.organisationDeletionJob.create).not.toHaveBeenCalled();
+      expect(tx.organisation.delete).not.toHaveBeenCalled();
+    });
+
+    it('retains the organisation and records a retryable failure when storage cleanup fails', async () => {
+      const { service, tx, deletionJob, storage } = buildDeletionService(root);
+      jest.spyOn(storage, 'delete').mockRejectedValue(new Error('storage unavailable'));
+
+      await expect(
+        service.permanentlyDelete(TENANT, dto, principal, request),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+      expect(storage.delete).toHaveBeenCalledWith(TENANT, 'org-file-1');
+      expect(deletionJob.status).toBe('FAILED');
+      expect(deletionJob.storageTargets).toEqual([{ tenantId: TENANT, fileName: 'org-file-1' }]);
+      expect(tx.organisation.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes only the rejected tenant and preserves shared user access to another tenant', async () => {
+      const { service, tx, sharedUser, audit } = buildDeletionService(root);
+
+      await expect(
+        service.permanentlyDelete(TENANT, dto, principal, request),
+      ).resolves.toMatchObject({ status: 'COMPLETED' });
+
+      expect(tx.organisation.delete).toHaveBeenCalledWith({ where: { id: TENANT } });
+      expect(sharedUser.tenantId).toBe('tenant-2');
+      expect(tx.user.deleteMany).not.toHaveBeenCalled();
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'organisation.permanent_delete.completed',
+          tenantId: null,
+          resourceId: TENANT,
+        }),
+      );
     });
   });
 
@@ -673,10 +981,13 @@ describe('OrganisationsService reactivation', () => {
 
   it('clears lockout counters when an invitation is accepted', async () => {
     const { service, redis, rateLimit } = buildService('/unused');
-    redis.client.get.mockResolvedValueOnce(JSON.stringify({ userId: 'user-1', tenantId: TENANT }) as never);
+    redis.client.get.mockResolvedValueOnce(
+      JSON.stringify({ userId: 'user-1', tenantId: TENANT }) as never,
+    );
 
-    await expect(service.acceptInvitation({ token: 'token', password: 'a-very-long-password' }))
-      .resolves.toEqual({ success: true });
+    await expect(
+      service.acceptInvitation({ token: 'token', password: 'a-very-long-password' }),
+    ).resolves.toEqual({ success: true });
 
     expect(rateLimit.clearUserFailures).toHaveBeenCalledWith({
       userId: 'user-1',
@@ -689,8 +1000,9 @@ describe('OrganisationsService reactivation', () => {
     const { service } = buildService('/unused');
     Object.assign(service, { rateLimit: undefined });
 
-    await expect(service.updateUserStatus(TENANT, 'user-1', { status: 'ACTIVE' }, principal, request))
-      .resolves.toEqual({ success: true });
+    await expect(
+      service.updateUserStatus(TENANT, 'user-1', { status: 'ACTIVE' }, principal, request),
+    ).resolves.toEqual({ success: true });
   });
 
   it('clears lockout counters for pending members when an organisation is reactivated', async () => {
@@ -720,6 +1032,7 @@ describe('OrganisationsService reactivation', () => {
         findFirst: jest.fn(async () => organisation),
         update: jest.fn(async () => ({})),
       },
+      organisationDeletionJob: { findFirst: jest.fn(async () => null) },
       organisationVerification: { create: jest.fn(async () => ({})) },
       organisationMembership: { count: jest.fn(async () => 0) },
       candidate: { count: jest.fn(async () => 0) },
@@ -749,10 +1062,19 @@ describe('OrganisationsService reactivation', () => {
       new LocalStorageAdapter('/unused'),
     );
 
-    await service.review(TENANT, { decision: 'REACTIVATE', reason: 'Verified registration evidence' }, principal, request);
+    await service.review(
+      TENANT,
+      { decision: 'REACTIVATE', reason: 'Verified registration evidence' },
+      principal,
+      request,
+    );
 
     expect(tx.user.findMany).toHaveBeenCalledWith({
-      where: { tenantId: TENANT, status: 'PENDING_VERIFICATION' },
+      where: {
+        tenantId: TENANT,
+        status: 'SUSPENDED',
+        organisationSuspensionPreviousStatus: { not: null },
+      },
       select: { id: true, email: true, username: true },
     });
     expect(rateLimit.clearUserFailures).toHaveBeenCalledWith({

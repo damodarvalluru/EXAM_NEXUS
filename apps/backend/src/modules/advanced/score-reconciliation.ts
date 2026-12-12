@@ -15,10 +15,9 @@ export interface ReconciliationOutcome {
 
 /**
  * Rebuild an attempt score from the frozen examination version plus accepted
- * evaluations. Objective answers are always re-graded from the snapshot;
- * subjective answers only use the latest accepted (COMPLETED) evaluation for
- * each question, so an AI suggestion or superseded mark can never affect a
- * score without current human acceptance.
+ * evaluations. Objective answers are re-graded unless a latest accepted human
+ * evaluation explicitly overrides them; AI suggestions and superseded marks
+ * never affect a score without current human acceptance.
  */
 export async function recomputeAttemptScore(
   prisma: PrismaService,
@@ -59,7 +58,8 @@ export async function recomputeAttemptScore(
         });
         continue;
       }
-      if (isAutomaticallyGradable(frozen.type)) {
+      const current = currentEvaluations.get(answer.questionId);
+      if (!isAcceptedEvaluation(current) && isAutomaticallyGradable(frozen.type)) {
         const gradeable: GradeableQuestion = {
           id: frozen.id,
           type: frozen.type,
@@ -80,7 +80,6 @@ export async function recomputeAttemptScore(
         continue;
       }
 
-      const current = currentEvaluations.get(answer.questionId);
       if (!isAcceptedEvaluation(current)) {
         // A superseded mark (revision/moderation) must not leak into the score.
         await tx.candidateAnswer.update({

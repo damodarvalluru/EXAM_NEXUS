@@ -183,6 +183,12 @@ export function ProfilePage() {
             <dl className="space-y-2 text-sm">
               <div><dt className="text-xs text-muted">Email</dt><dd>{profile.email ?? '—'}</dd></div>
               <div><dt className="text-xs text-muted">Global role</dt><dd>{profile.globalRole ?? '—'}</dd></div>
+              {profile.tenantId && (
+                <>
+                  <div><dt className="text-xs text-muted">Department</dt><dd>{profile.profile?.departmentCode ?? '—'}</dd></div>
+                  <div><dt className="text-xs text-muted">Designation</dt><dd>{profile.profile?.designation ?? '—'}</dd></div>
+                </>
+              )}
               <div><dt className="text-xs text-muted">Tenant roles</dt><dd>{profile.tenantRoles.join(', ') || '—'}</dd></div>
               <div><dt className="text-xs text-muted">Permissions</dt><dd className="font-mono text-xs">{profile.permissions.slice(0, 12).join(', ')}{profile.permissions.length > 12 ? '…' : ''}</dd></div>
               <div><dt className="text-xs text-muted">MFA</dt><dd><Badge tone={profile.mfaEnabled ? 'success' : 'warning'}>{profile.mfaEnabled ? 'Enrolled' : 'Not enrolled'}</Badge></dd></div>

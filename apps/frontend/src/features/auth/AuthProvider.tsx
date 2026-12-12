@@ -22,7 +22,12 @@ interface AuthContextValue {
   user: UserView | null;
   status: AuthStatus;
   challengeToken: string | null;
-  login: (identifier: string, password: string, organisationSlug?: string) => Promise<LoginResult>;
+  login: (
+    identifier: string,
+    password: string,
+    organisationSlug?: string,
+    context?: { accountType: 'ORG_ADMIN' | 'ORG_USER'; roleName?: string; departmentCode?: string },
+  ) => Promise<LoginResult>;
   firstLoginPasswordChange: (currentPassword: string, newPassword: string) => Promise<LoginResult>;
   firebaseLogin: (idToken: string) => Promise<LoginResult>;
   pinLogin: (identifier: string, pin: string) => Promise<LoginResult>;
@@ -129,12 +134,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (identifier: string, password: string, organisationSlug?: string) =>
+    async (
+      identifier: string,
+      password: string,
+      organisationSlug?: string,
+      context?: { accountType: 'ORG_ADMIN' | 'ORG_USER'; roleName?: string; departmentCode?: string },
+    ) =>
       acceptLoginResult(
         await publicPost<LoginResult>('/auth/login', {
           identifier,
           password,
           ...(organisationSlug?.trim() ? { organisationSlug: organisationSlug.trim() } : {}),
+          ...(context ?? {}),
         }),
       ),
     [acceptLoginResult],

@@ -301,14 +301,18 @@ export function CandidatePortalPage() {
 
   useEffect(() => {
     const pending = Object.keys(dirty).filter((key) => dirty[key]);
-    if (!pending.length || attempt.data?.status !== 'IN_PROGRESS') return;
+    if (
+      !pending.length ||
+      attempt.data?.status !== 'IN_PROGRESS' ||
+      (attempt.data.suspendedUntil && Date.parse(attempt.data.suspendedUntil) > now)
+    ) return;
     const timer = window.setTimeout(async () => {
       for (const questionId of pending) {
         await save.mutateAsync({ questionId, value: answers[questionId] });
       }
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [dirty, answers, attempt.data?.status]);
+  }, [dirty, answers, attempt.data?.status, attempt.data?.suspendedUntil, now]);
 
   const submit = useMutation({
     mutationFn: async () => {
@@ -447,6 +451,10 @@ export function CandidatePortalPage() {
 
   const view = attempt.data;
   const isActive = view.status === 'IN_PROGRESS';
+  const suspensionRemaining = view.suspendedUntil
+    ? Math.max(0, Date.parse(view.suspendedUntil) - now)
+    : 0;
+  const isSuspended = isActive && suspensionRemaining > 0;
   const submitted = view.status === 'SUBMITTED' || view.status === 'AUTO_SUBMITTED';
   const resultError = result.error as ApiError | null;
   const resultPending = resultError?.status === 404;
@@ -472,6 +480,13 @@ export function CandidatePortalPage() {
           <p className="text-xs text-muted">The server end time is authoritative: {view.serverEndAt ? new Date(view.serverEndAt).toLocaleString() : 'not set'}</p>
         </div>
       </Card>
+      {isSuspended && (
+        <Card title="Temporary examination suspension">
+          <p className="text-sm text-muted">
+            An authorised monitor has temporarily suspended this attempt. You can continue in {formatDuration(Math.ceil(suspensionRemaining / 1000))}.
+          </p>
+        </Card>
+      )}
       {save.error && <ErrorBanner error={save.error} />}
       {submit.error && <ErrorBanner error={submit.error} />}
 
@@ -481,14 +496,14 @@ export function CandidatePortalPage() {
           <AnswerInput
             question={question}
             value={answers[question.id]}
-            disabled={!isActive}
+            disabled={!isActive || isSuspended}
             onChange={(value) => updateAnswer(question.id, value)}
           />
           {isActive && (
             <div className="mt-3 flex items-center gap-2">
               <Button
                 variant="secondary"
-                disabled={save.isPending || !dirty[question.id]}
+                disabled={isSuspended || save.isPending || !dirty[question.id]}
                 onClick={() => save.mutate({ questionId: question.id, value: answers[question.id] })}
               >
                 Save answer
@@ -501,7 +516,7 @@ export function CandidatePortalPage() {
 
       {isActive && (
         <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={submit.isPending} onClick={() => submit.mutate()}>
+          <Button disabled={isSuspended || submit.isPending} onClick={() => submit.mutate()}>
             {submit.isPending ? 'Submitting…' : 'Submit examination'}
           </Button>
           <Button variant="secondary" onClick={() => { setAttemptId(null); setReceipt(null); }}>Back to my examinations</Button>

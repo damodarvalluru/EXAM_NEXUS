@@ -64,6 +64,7 @@ export const NAV_ITEMS: NavItem[] = [
   { slug: 'backup', label: 'Backup', phase: 8, icon: Database },
   { slug: 'incidents', label: 'Incidents', phase: 6, icon: Siren, path: '/admin/incidents', platform: true },
   { slug: 'live-attempts', label: 'Live Attempts', phase: 6, icon: Radio, path: '/admin/live-attempts', platform: true },
+  { slug: 'activity', label: 'Activity', phase: 2, icon: Activity, path: '/activity' },
   { slug: 'profile', label: 'Profile', phase: 2, icon: User, path: '/profile' },
   { slug: 'logout', label: 'Logout', phase: 2, icon: LogOut, path: '/logout' },
 ];

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -15,6 +16,7 @@ import {
 } from '@prisma/client';
 import {
   ERROR_CODES,
+  PERMISSIONS,
   PROCTOR_EVENT_TYPES,
   type Principal,
   type ProctorAttemptView,
@@ -332,10 +334,21 @@ export class ProctoringService {
     return outcome.view;
   }
 
-  async listAttempts(tenantId: string): Promise<ProctorAttemptView[]> {
+  async listAttempts(tenantId: string, principal: Principal): Promise<ProctorAttemptView[]> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const attempts = await tx.examinationAttempt.findMany({
-        where: { status: { in: ['IN_PROGRESS', 'SUBMITTED', 'AUTO_SUBMITTED', 'TERMINATED'] } },
+        where: {
+          status: { in: ['IN_PROGRESS', 'SUBMITTED', 'AUTO_SUBMITTED', 'TERMINATED'] },
+          ...(!this.canManageMonitoring(principal)
+            ? {
+                examination: {
+                  monitorAssignments: {
+                    some: { tenantId, userId: principal.userId, revokedAt: null },
+                  },
+                },
+              }
+            : {}),
+        },
         include: {
           candidate: true,
           examination: true,
@@ -350,7 +363,7 @@ export class ProctoringService {
     });
   }
 
-  async detail(tenantId: string, attemptId: string): Promise<ProctorAttemptView> {
+  async detail(tenantId: string, attemptId: string, principal: Principal): Promise<ProctorAttemptView> {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const attempt = await tx.examinationAttempt.findUnique({
         where: { id: attemptId },
@@ -363,8 +376,234 @@ export class ProctoringService {
         },
       });
       if (!attempt) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Attempt not found' });
+      await this.assertMonitoringAccess(tx, tenantId, attempt.examinationId, principal);
       return this.toAttemptView(attempt);
     });
+  }
+
+  async monitoringAgents(tenantId: string, principal: Principal) {
+    if (!this.canManageMonitoring(principal)) {
+      throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'Only authorised administrators can assign monitors' });
+    }
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const users = await tx.user.findMany({
+        where: {
+          tenantId,
+          status: 'ACTIVE',
+          deletedAt: null,
+          memberships: { some: { tenantId, status: 'ACTIVE' } },
+          assignedRoles: {
+            some: {
+              tenantId,
+              role: {
+                permissions: {
+                  some: {
+                    permission: {
+                      key: { in: [PERMISSIONS.ORG_LIVE_MONITORING, PERMISSIONS.ORG_PROCTORING_READ] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        include: { profile: true },
+        orderBy: { email: 'asc' },
+      });
+      return users.map((user) => ({
+        userId: user.id,
+        email: user.email,
+        name: `${user.profile?.firstName ?? ''} ${user.profile?.lastName ?? ''}`.trim() || user.email,
+      }));
+    });
+  }
+
+  async listLiveExaminations(tenantId: string, principal: Principal) {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const now = new Date();
+      const examinations = await tx.examination.findMany({
+        where: {
+          tenantId,
+          status: 'LIVE',
+          AND: [
+            { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+            { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+            ...(!this.canManageMonitoring(principal)
+              ? [{
+                  monitorAssignments: {
+                    some: { tenantId, userId: principal.userId, revokedAt: null },
+                  },
+                }]
+              : []),
+          ],
+        },
+        include: {
+          attempts: {
+            where: { tenantId, status: 'IN_PROGRESS' },
+            include: {
+              candidate: { select: { firstName: true, lastName: true, candidateCode: true } },
+              securityEvents: {
+                where: { severity: { in: ['HIGH', 'CRITICAL'] }, investigated: false },
+                orderBy: { serverTime: 'desc' },
+                take: 100,
+              },
+            },
+            orderBy: { startedAt: 'asc' },
+          },
+          monitorAssignments: {
+            where: { tenantId, revokedAt: null, user: { status: 'ACTIVE', deletedAt: null } },
+            include: { user: { include: { profile: true } } },
+            orderBy: { assignedAt: 'asc' },
+          },
+        },
+        orderBy: { startsAt: 'asc' },
+      });
+      return examinations.map((examination) => ({
+        examinationId: examination.id,
+        title: examination.title,
+        startsAt: examination.startsAt?.toISOString() ?? null,
+        endsAt: examination.endsAt?.toISOString() ?? null,
+        monitorAgents: examination.monitorAssignments.map((assignment) => ({
+          userId: assignment.userId,
+          email: assignment.user.email,
+          name: `${assignment.user.profile?.firstName ?? ''} ${assignment.user.profile?.lastName ?? ''}`.trim() || assignment.user.email,
+        })),
+        attempts: examination.attempts.map((attempt) => ({
+          attemptId: attempt.id,
+          candidateName: `${attempt.candidate.firstName} ${attempt.candidate.lastName}`.trim(),
+          candidateCode: attempt.candidate.candidateCode,
+          status: attempt.status,
+          riskScore: attempt.riskScore,
+          suspendedUntil: attempt.suspendedUntil?.toISOString() ?? null,
+          suspiciousActivities: attempt.securityEvents.map((event) => this.toEventView(event)),
+        })),
+      }));
+    });
+  }
+
+  async assignMonitoringAgents(
+    tenantId: string,
+    examinationId: string,
+    userIds: string[],
+    principal: Principal,
+    request: RequestWithContext,
+  ) {
+    if (!this.canManageMonitoring(principal)) {
+      throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'Only authorised administrators can assign monitors' });
+    }
+    const assigned = await this.prisma.withTenant(tenantId, async (tx) => {
+      const examination = await tx.examination.findFirst({
+        where: { id: examinationId, tenantId, status: 'LIVE' },
+        select: { id: true },
+      });
+      if (!examination) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Live examination not found' });
+      const uniqueIds = [...new Set(userIds)];
+      const users = await tx.user.findMany({
+        where: {
+          tenantId,
+          id: { in: uniqueIds },
+          status: 'ACTIVE',
+          deletedAt: null,
+          memberships: { some: { tenantId, status: 'ACTIVE' } },
+          assignedRoles: {
+            some: {
+              tenantId,
+              role: {
+                permissions: {
+                  some: {
+                    permission: {
+                      key: { in: [PERMISSIONS.ORG_LIVE_MONITORING, PERMISSIONS.ORG_PROCTORING_READ] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        select: { id: true },
+      });
+      if (users.length !== uniqueIds.length) {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Every assigned monitor must be an active organisation user with monitoring permissions',
+        });
+      }
+
+      const now = new Date();
+      await tx.examinationMonitorAssignment.updateMany({
+        where: { tenantId, examinationId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (uniqueIds.length) {
+        await tx.examinationMonitorAssignment.createMany({
+          data: uniqueIds.map((userId) => ({
+            tenantId,
+            examinationId,
+            userId,
+            assignedBy: principal.userId,
+          })),
+        });
+      }
+      return uniqueIds;
+    });
+    await this.audit.record({
+      actorUserId: principal.userId,
+      tenantId,
+      action: 'proctoring.monitors_assigned',
+      resourceType: 'examination',
+      resourceId: examinationId,
+      newValues: { userIds: assigned },
+      request,
+    });
+    return { examinationId, userIds: assigned };
+  }
+
+  async suspendAttempt(
+    tenantId: string,
+    attemptId: string,
+    reason: string,
+    principal: Principal,
+    request: RequestWithContext,
+  ) {
+    const result = await this.prisma.withTenant(tenantId, async (tx) => {
+      const attempt = await tx.examinationAttempt.findFirst({
+        where: { id: attemptId, tenantId },
+        include: { examination: { select: { id: true, status: true } } },
+      });
+      if (!attempt || attempt.status !== 'IN_PROGRESS' || attempt.examination.status !== 'LIVE') {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Live examination attempt not found' });
+      }
+      await this.assertMonitoringAccess(tx, tenantId, attempt.examinationId, principal);
+      const now = new Date();
+      const suspendedUntil = new Date(now.getTime() + 15 * 60_000);
+      await tx.examinationAttempt.update({
+        where: { id: attemptId },
+        data: { suspendedUntil },
+      });
+      const event = await tx.examinationSecurityEvent.create({
+        data: {
+          tenantId,
+          attemptId,
+          eventType: 'MONITOR_SUSPENSION',
+          category: 'SUSPENSION',
+          severity: AlertSeverity.HIGH,
+          evidence: { reason: reason.trim(), suspendedUntil: suspendedUntil.toISOString(), suspendedBy: principal.userId },
+          riskWeight: 0,
+          investigated: true,
+        },
+      });
+      return { suspendedUntil, eventId: event.id };
+    });
+    await this.audit.record({
+      actorUserId: principal.userId,
+      tenantId,
+      action: 'proctoring.attempt_suspended',
+      resourceType: 'attempt',
+      resourceId: attemptId,
+      newValues: { reason: reason.trim(), suspendedUntil: result.suspendedUntil.toISOString(), durationMinutes: 15 },
+      request,
+    });
+    return { attemptId, suspendedUntil: result.suspendedUntil.toISOString(), eventId: result.eventId };
   }
 
   async assess(
@@ -376,6 +615,7 @@ export class ProctoringService {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const attempt = await tx.examinationAttempt.findUnique({ where: { id: attemptId } });
       if (!attempt) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Attempt not found' });
+      await this.assertMonitoringAccess(tx, tenantId, attempt.examinationId, principal);
       const assessment = await this.recompute(tx, tenantId, attemptId, principal.userId);
       await this.audit.record({
         actorUserId: principal.userId,
@@ -400,6 +640,12 @@ export class ProctoringService {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const existing = await tx.examinationSecurityEvent.findUnique({ where: { id: eventId } });
       if (!existing) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Security event not found' });
+      const attempt = await tx.examinationAttempt.findUnique({
+        where: { id: existing.attemptId },
+        select: { examinationId: true },
+      });
+      if (!attempt) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Security event not found' });
+      await this.assertMonitoringAccess(tx, tenantId, attempt.examinationId, principal);
       const updated = await tx.examinationSecurityEvent.update({
         where: { id: eventId },
         data: { investigated: dto.investigated },
@@ -428,6 +674,12 @@ export class ProctoringService {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const existing = await tx.riskAssessment.findUnique({ where: { id: assessmentId } });
       if (!existing) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Risk assessment not found' });
+      const attempt = await tx.examinationAttempt.findUnique({
+        where: { id: existing.attemptId },
+        select: { examinationId: true },
+      });
+      if (!attempt) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Risk assessment not found' });
+      await this.assertMonitoringAccess(tx, tenantId, attempt.examinationId, principal);
       const reviewed = dto.investigated !== false;
       const updated = await tx.riskAssessment.update({
         where: { id: assessmentId },
@@ -468,7 +720,38 @@ export class ProctoringService {
     if (!isOwner && !isReviewer) {
       throw new ForbiddenException({ code: ERROR_CODES.FORBIDDEN, message: 'You cannot submit events for this attempt' });
     }
+    if (!isOwner) await this.assertMonitoringAccess(tx, tenantId, attempt.examinationId, principal);
     return attempt;
+  }
+
+  private canManageMonitoring(principal: Principal): boolean {
+    return Boolean(
+      principal.tenantRoles.includes('ORG_ADMIN') ||
+        principal.permissions.includes(PERMISSIONS.ORG_MONITORING_ASSIGN) ||
+        principal.permissions.includes('*'),
+    );
+  }
+
+  private async assertMonitoringAccess(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    examinationId: string,
+    principal: Principal,
+  ): Promise<void> {
+    if (this.canManageMonitoring(principal)) return;
+    const assignment = await tx.examinationMonitorAssignment.findFirst({
+      where: {
+        tenantId,
+        examinationId,
+        userId: principal.userId,
+        revokedAt: null,
+        user: { status: 'ACTIVE', deletedAt: null, memberships: { some: { tenantId, status: 'ACTIVE' } } },
+      },
+      select: { id: true },
+    });
+    if (!assignment) {
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Monitored examination not found' });
+    }
   }
 
   private async recompute(
@@ -614,6 +897,8 @@ export class ProctoringService {
   private toAttemptView(attempt: {
     id: string;
     riskScore: number;
+    status: string;
+    suspendedUntil: Date | null;
     candidate: { firstName: string; lastName: string; candidateCode: string };
     examination: { title: string };
     securityEvents: ExaminationSecurityEvent[];
@@ -623,8 +908,11 @@ export class ProctoringService {
     return {
       attemptId: attempt.id,
       candidateName: `${attempt.candidate.firstName} ${attempt.candidate.lastName}`.trim() || attempt.candidate.candidateCode,
+      candidateCode: attempt.candidate.candidateCode,
       examinationTitle: attempt.examination.title,
       riskScore: attempt.riskScore,
+      status: attempt.status,
+      suspendedUntil: attempt.suspendedUntil?.toISOString() ?? null,
       events: attempt.securityEvents.map((event) => this.toEventView(event)),
       assessments: attempt.riskAssessments.map((assessment) => this.toRiskView(assessment)),
       session: attempt.session ? this.toSessionView(attempt.session, attempt.session.device?.deviceId ?? null) : null,

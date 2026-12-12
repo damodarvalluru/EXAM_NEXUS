@@ -41,7 +41,11 @@ const NAV_PERMISSIONS: Record<string, readonly string[]> = {
   'tenant-api-management': [PERMISSIONS.ORG_API_MANAGE],
   'advanced-evaluation': [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE],
   'results-approval': [PERMISSIONS.ORG_EVALUATION_MANAGE],
-  'result-settings': [PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE],
+  'result-settings': [
+    PERMISSIONS.ORG_EVALUATION_MANAGE,
+    PERMISSIONS.ORG_PROFILE_MANAGE,
+    PERMISSIONS.ORG_RESULTS_DISPLAY_MANAGE,
+  ],
   proctoring: [PERMISSIONS.ORG_PROCTORING_READ],
   'advanced-reports': [PERMISSIONS.ORG_REPORTS_READ],
   certificates: [PERMISSIONS.ORG_CERTIFICATES_MANAGE],
@@ -79,6 +83,7 @@ export function AppShell() {
   const visible = [...NAV_ITEMS, ...TENANT_NAV_ITEMS].filter((item) => {
     if (item.slug === 'logout') return status === 'authenticated';
     if (item.slug === 'profile') return status === 'authenticated';
+    if (item.slug === 'activity') return status === 'authenticated';
     if (item.candidateOnly) return candidateOnly && isTenant;
     if (candidateOnly && item.tenant) return false;
     if (item.platform) return isPlatform && !isTenant && hasPermission(item);

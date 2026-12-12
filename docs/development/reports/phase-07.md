@@ -34,11 +34,16 @@ elevated scope. A regression test was added.
 
 ### AI-assisted and human evaluation
 
-- Objective-only attempts still auto-publish at submit; subjective answers remain `PENDING` until
-  reviewed and approved. Candidate result reads expose only `PUBLISHED` results.
+- Objective answers are graded immediately; whether the score is exposed at submission follows the
+  organisation's explicitly saved result-display setting. Subjective answers remain pending until
+  human review and approval. Candidate result reads expose only `PUBLISHED` results.
 - `Evaluation.questionId` supports per-question evaluation records.
 - Deterministic, explainable AI suggestions are **suggestion-only**: they never change an answer or
-  score. Only a `COMPLETED` human evaluation affects the result.
+  score. A latest accepted human evaluation can override automatic or subjective marks and updates
+  the persisted result version.
+- Evaluation assignment requires `org.evaluation.assign`; evaluator agents see only their assigned
+  attempts/questions, including during review, history and moderation reopen. The organisation
+  administrator role retains assignment access.
 - Review supports blind mode, rubric breakdowns, rationales, feedback, revision and result
   versioning.
 
@@ -70,6 +75,8 @@ elevated scope. A regression test was added.
 
 - Evaluation reads now use the current evaluation for an attempt; accepted marks are immutable and a
   separate history records all changes. Reopening requires explicit moderation.
+- Examination publication now requires an explicitly saved organisation choice for immediate score
+  display; `false` is a valid, explicit choice.
 - Publication refuses subjective results without a completed reviewed evaluation; candidate results
   remain visible only when `PUBLISHED`. Reopening a published result unpublishes it and audits the
   action.

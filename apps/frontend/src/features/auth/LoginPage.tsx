@@ -150,6 +150,7 @@ export function LoginPage() {
         )}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          <Link to="/org/sign-in" className="font-medium text-brand no-underline hover:underline">Organisation sign in</Link>
           <Link to="/register" className="font-medium text-brand no-underline hover:underline">Register an organisation</Link>
           <Link to="/password/forgot" className="font-medium text-brand no-underline hover:underline">Forgot password?</Link>
           <Link to="/verify-certificate" className="font-medium text-brand no-underline hover:underline">Verify a certificate</Link>

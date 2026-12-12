@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ConfigService } from '@nestjs/config';
-import type { Principal } from '@examnexus/shared';
+import { PERMISSIONS, type Principal } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
 import { CryptoService } from '../../common/crypto/crypto.service';
@@ -30,6 +30,7 @@ describeLive('phase 7 flow (live database)', () => {
   let evaluatorId: string;
   let candidatePrincipal: Principal;
   let evaluatorPrincipal: Principal;
+  let managerPrincipal: Principal;
   let examId: string;
   let questionId: string;
   const request = { header: () => undefined } as unknown as RequestWithContext;
@@ -64,6 +65,7 @@ describeLive('phase 7 flow (live database)', () => {
           slug: `phase7-flow-${suffix}`,
           officialEmail: `phase7-flow-${suffix}@example.invalid`,
           status: 'APPROVED',
+          resultDisplayConfig: { showResultImmediately: false },
         },
       }).then((row) => row.id),
     );
@@ -72,6 +74,9 @@ describeLive('phase 7 flow (live database)', () => {
       const email = `${label}-${suffix}@example.invalid`;
       const id = await prisma.withElevated((tx) =>
         tx.user.create({ data: { email, status: 'ACTIVE', tenantId } }).then((row) => row.id),
+      );
+      await prisma.withElevated((tx) =>
+        tx.organisationMembership.create({ data: { tenantId, userId: id, status: 'ACTIVE' } }),
       );
       return {
         id,
@@ -107,6 +112,28 @@ describeLive('phase 7 flow (live database)', () => {
     const evaluator = await makeUser('evaluator', ['EVALUATOR']);
     evaluatorId = evaluator.id;
     evaluatorPrincipal = evaluator.principal;
+    evaluatorPrincipal.permissions = [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE];
+    const manager = await makeUser('manager', ['ORG_ADMIN']);
+    managerPrincipal = manager.principal;
+    managerPrincipal.permissions = [PERMISSIONS.ORG_EVALUATION_ASSIGN];
+    await prisma.withTenant(tenantId, async (tx) => {
+      const role = await tx.role.create({ data: { tenantId, name: `Evaluator ${suffix}` } });
+      const permissions = await tx.permission.findMany({
+        where: {
+          key: {
+            in: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE],
+          },
+        },
+      });
+      await tx.rolePermission.createMany({
+        data: permissions.map((permission) => ({
+          tenantId,
+          roleId: role.id,
+          permissionId: permission.id,
+        })),
+      });
+      await tx.userRole.create({ data: { tenantId, userId: evaluatorId, roleId: role.id } });
+    });
 
     const bank = await examinations.createBank(
       tenantId,
@@ -181,7 +208,10 @@ describeLive('phase 7 flow (live database)', () => {
     expect(initialResult?.status).toBe('PENDING');
     await expect(attempts.result(tenantId, view.id, candidatePrincipal)).rejects.toThrow('not published');
 
-    const queue = await evaluations.queue(tenantId);
+    await evaluations.assignEvaluators(tenantId, view.id, {
+      assignments: [{ questionId, evaluatorId, blind: true }],
+    }, managerPrincipal, request);
+    const queue = await evaluations.queue(tenantId, evaluatorPrincipal);
     expect(queue.some((item) => item.attemptId === view.id)).toBe(true);
     const detail = await evaluations.detail(tenantId, view.id, true, evaluatorPrincipal);
     expect(detail.candidateName).toContain('Withheld');
@@ -212,7 +242,7 @@ describeLive('phase 7 flow (live database)', () => {
     const pdf = await certificates.pdf(tenantId, certificate.id);
     expect(pdf.data.subarray(0, 4).toString('latin1')).toBe('%PDF');
 
-    const proctorDetail = await proctoring.detail(tenantId, view.id);
+    const proctorDetail = await proctoring.detail(tenantId, view.id, managerPrincipal);
     expect(proctorDetail.events.length).toBeGreaterThan(0);
     expect(proctorDetail.assessments.length).toBeGreaterThan(0);
 

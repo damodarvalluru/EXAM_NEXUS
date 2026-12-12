@@ -135,11 +135,11 @@ export function TenantDashboardPage() {
     { label: 'Live Monitoring', to: '/org/live-monitoring', perm: PERMISSIONS.ORG_LIVE_MONITORING, desc: 'Track live attempts & server clocks' },
     { label: 'Evaluation Queue', to: '/org/evaluation/advanced', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE], desc: 'Review subjective answers & scores' },
     { label: 'Result Approval', to: '/org/results/approval', perm: PERMISSIONS.ORG_EVALUATION_MANAGE, desc: 'Approve, rank & publish results' },
-    { label: 'Result Settings', to: '/org/results/settings', perm: [PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE], desc: 'Configure student result visibility & grades' },
+    { label: 'Result Settings', to: '/org/results/settings', perm: [PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE, PERMISSIONS.ORG_RESULTS_DISPLAY_MANAGE], desc: 'Configure student result visibility & grades' },
     { label: 'Reports & Export', to: '/org/reports', perm: PERMISSIONS.ORG_REPORTS_READ, desc: 'Analytics & CSV exports' },
     { label: 'Certificates', to: '/org/certificates', perm: PERMISSIONS.ORG_CERTIFICATES_MANAGE, desc: 'Issue & verify certificates' },
     { label: 'Org Profile & Login', to: '/org/profile', perm: PERMISSIONS.ORG_PROFILE_MANAGE, desc: 'Branding & student login configuration' },
-    { label: 'Users & Roles', to: '/org/users', perm: PERMISSIONS.ORG_USERS_READ, desc: 'Invite team members & manage roles' },
+    { label: 'Add Users', to: '/org/users', perm: PERMISSIONS.ORG_USERS_READ, desc: 'Invite team members & manage roles' },
     { label: 'Integrations & API', to: '/org/integrations', perm: PERMISSIONS.ORG_INTEGRATIONS_READ, desc: 'Webhooks, connectors & CSV sync' },
   ].filter((item) => hasPermission(permissions, item.perm));
 
@@ -461,8 +461,25 @@ export function TenantUsersPage() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [invite, setInvite] = useState({ email: '', firstName: '', lastName: '', roleNames: [] as string[] });
-  const [inviteResult, setInviteResult] = useState<{ userId: string; inviteToken?: string } | null>(null);
+  const [invite, setInvite] = useState({
+    email: '',
+    firstName: '',
+    lastName: '',
+    departmentCode: '',
+    designation: '',
+    roleNames: [] as string[],
+  });
+  const [memberDrafts, setMemberDrafts] = useState<Record<string, {
+    firstName: string;
+    lastName: string;
+    departmentCode: string;
+    designation: string;
+  }>>({});
+  const [inviteResult, setInviteResult] = useState<{
+    userId: string;
+    inviteToken?: string;
+    notificationStatus: 'SENT' | 'QUEUED' | 'FAILED';
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const users = useQuery({
@@ -477,14 +494,39 @@ export function TenantUsersPage() {
     queryKey: ['tenant', 'roles'],
     queryFn: ({ signal }) => apiGet<RoleView[]>('/organisations/me/roles', { signal }),
   });
+  const departments = useQuery({
+    queryKey: ['tenant', 'departments'],
+    queryFn: ({ signal }) => apiGet<Array<{ id: string; code: string; name: string }>>('/organisations/me/departments', { signal }),
+  });
 
   const invalidate = async () => queryClient.invalidateQueries({ queryKey: ['tenant', 'users'] });
+  useEffect(() => {
+    if (!users.data) return;
+    setMemberDrafts((current) => {
+      const next = { ...current };
+      for (const member of users.data.items) {
+        if (!next[member.userId]) {
+          next[member.userId] = {
+            firstName: member.firstName ?? '',
+            lastName: member.lastName ?? '',
+            departmentCode: member.departmentCode ?? '',
+            designation: member.designation ?? '',
+          };
+        }
+      }
+      return next;
+    });
+  }, [users.data]);
   const inviteMutation = useMutation({
-    mutationFn: () => apiPost<{ userId: string; inviteToken?: string }>('/organisations/me/users', invite),
+    mutationFn: () => apiPost<{
+      userId: string;
+      inviteToken?: string;
+      notificationStatus: 'SENT' | 'QUEUED' | 'FAILED';
+    }>('/organisations/me/users', invite),
     onSuccess: async (result) => {
       setError(null);
       setInviteResult(result);
-      setInvite({ email: '', firstName: '', lastName: '', roleNames: [] });
+      setInvite({ email: '', firstName: '', lastName: '', departmentCode: '', designation: '', roleNames: [] });
       await invalidate();
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Invite failed'),
@@ -497,8 +539,20 @@ export function TenantUsersPage() {
     mutationFn: ({ id, roleNames }: { id: string; roleNames: string[] }) => apiPost(`/organisations/me/users/${id}/roles`, { roleNames }),
     onSuccess: invalidate,
   });
+  const profileMutation = useMutation({
+    mutationFn: ({ id, values }: { id: string; values: typeof memberDrafts[string] }) =>
+      apiPatch(`/organisations/me/users/${id}`, values),
+    onSuccess: invalidate,
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'User update failed'),
+  });
 
-  if (users.isError || roles.isError) return <ErrorBanner error={users.error ?? roles.error} onRetry={() => { void users.refetch(); void roles.refetch(); }} />;
+  if (users.isError || roles.isError || departments.isError) {
+    return <ErrorBanner error={users.error ?? roles.error ?? departments.error} onRetry={() => {
+      void users.refetch();
+      void roles.refetch();
+      void departments.refetch();
+    }} />;
+  }
   return (
     <div className="space-y-5">
       <PageHeader title="Organisation users" subtitle="Members, invitations and role assignments in this tenant." />
@@ -507,6 +561,11 @@ export function TenantUsersPage() {
           <input className="input" placeholder="Email" value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} />
           <input className="input" placeholder="First name" value={invite.firstName} onChange={(event) => setInvite({ ...invite, firstName: event.target.value })} />
           <input className="input" placeholder="Last name" value={invite.lastName} onChange={(event) => setInvite({ ...invite, lastName: event.target.value })} />
+          <input className="input" placeholder="Designation" value={invite.designation} onChange={(event) => setInvite({ ...invite, designation: event.target.value })} />
+          <select className="input" value={invite.departmentCode} onChange={(event) => setInvite({ ...invite, departmentCode: event.target.value })}>
+            <option value="">Select department</option>
+            {(departments.data ?? []).map((department) => <option key={department.id} value={department.code}>{department.name}</option>)}
+          </select>
           <select
             className="input"
             multiple
@@ -519,13 +578,13 @@ export function TenantUsersPage() {
         {error && <p className="mt-2 text-xs text-danger">{error}</p>}
         {inviteResult && (
           <div className="mt-2 rounded-lg border border-success/30 bg-success/10 p-2 text-xs text-success">
-            Invitation created for user <code className="font-mono">{inviteResult.userId}</code>.
+            Invitation {inviteResult.notificationStatus.toLowerCase()} for user <code className="font-mono">{inviteResult.userId}</code>.
             {inviteResult.inviteToken && (
               <span> Accept link: <Link className="underline" to={`/invitations/accept?token=${encodeURIComponent(inviteResult.inviteToken)}`}>/invitations/accept?token={inviteResult.inviteToken}</Link></span>
             )}
           </div>
         )}
-        <Button className="mt-3" disabled={inviteMutation.isPending || !invite.email || invite.roleNames.length === 0} onClick={() => inviteMutation.mutate()}>
+        <Button className="mt-3" disabled={inviteMutation.isPending || !invite.email || !invite.designation.trim() || !invite.departmentCode || invite.roleNames.length === 0} onClick={() => inviteMutation.mutate()}>
           <Plus size={15} /> Send invitation
         </Button>
       </Card>
@@ -534,11 +593,46 @@ export function TenantUsersPage() {
         {users.isLoading || !users.data ? <LoadingRows /> : users.data.items.length === 0 ? <EmptyState message="No members found." /> : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-muted"><th className="py-2">User</th><th className="py-2">Roles</th><th className="py-2">Status</th><th className="py-2">Joined</th></tr></thead>
+              <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-muted"><th className="py-2">User</th><th className="py-2">Department & designation</th><th className="py-2">Roles</th><th className="py-2">Status</th><th className="py-2">Joined</th></tr></thead>
               <tbody>
                 {users.data.items.map((member) => (
                   <tr key={member.id} className="border-b border-line/60 last:border-0">
                     <td className="py-3"><p className="font-medium">{member.email ?? member.userId}</p><p className="text-xs text-muted">{member.firstName} {member.lastName}</p></td>
+                    <td className="py-3">
+                      {(() => {
+                        const draft = memberDrafts[member.userId] ?? {
+                          firstName: member.firstName ?? '',
+                          lastName: member.lastName ?? '',
+                          departmentCode: member.departmentCode ?? '',
+                          designation: member.designation ?? '',
+                        };
+                        const updateDraft = (changes: Partial<typeof draft>) =>
+                          setMemberDrafts((current) => ({
+                            ...current,
+                            [member.userId]: { ...draft, ...changes },
+                          }));
+                        return (
+                          <div className="space-y-1">
+                            <select className="input max-w-[220px] py-1 text-xs" value={draft.departmentCode} onChange={(event) => updateDraft({ departmentCode: event.target.value })}>
+                              <option value="">Select department</option>
+                              {(departments.data ?? []).map((department) => <option key={department.id} value={department.code}>{department.name}</option>)}
+                            </select>
+                            <input className="input max-w-[220px] py-1 text-xs" aria-label={`Designation for ${member.email}`} value={draft.designation} onChange={(event) => updateDraft({ designation: event.target.value })} />
+                            <div className="flex gap-1">
+                              <input className="input max-w-[105px] py-1 text-xs" aria-label={`First name for ${member.email}`} value={draft.firstName} onChange={(event) => updateDraft({ firstName: event.target.value })} />
+                              <input className="input max-w-[105px] py-1 text-xs" aria-label={`Last name for ${member.email}`} value={draft.lastName} onChange={(event) => updateDraft({ lastName: event.target.value })} />
+                            </div>
+                            <Button
+                              variant="secondary"
+                              disabled={profileMutation.isPending || !draft.departmentCode || !draft.designation.trim()}
+                              onClick={() => profileMutation.mutate({ id: member.userId, values: draft })}
+                            >
+                              Save profile
+                            </Button>
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="py-3">
                       <select
                         className="input max-w-[220px] py-1 text-xs"

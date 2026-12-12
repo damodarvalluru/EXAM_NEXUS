@@ -249,6 +249,7 @@ export class AttemptsService {
         startedAt: attempt.startedAt?.toISOString() ?? null,
         serverEndAt: attempt.serverEndAt?.toISOString() ?? null,
         submittedAt: attempt.submittedAt?.toISOString() ?? null,
+        suspendedUntil: attempt.suspendedUntil?.toISOString() ?? null,
         remainingSeconds: remaining,
         totalMarks: attempt.examination.totalMarks,
         questions,
@@ -271,6 +272,7 @@ export class AttemptsService {
       const owned = await this.loadOwnedAttempt(tx, tenantId, attemptId, candidateId);
       const active = (await this.settleExpired(tx, tenantId, owned, candidateId)) ?? owned;
       clock.serverEndAt = active.serverEndAt;
+      this.assertNotSuspended(active);
       if (active.status !== 'IN_PROGRESS') {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'The attempt is no longer accepting answers' });
       }
@@ -357,6 +359,7 @@ export class AttemptsService {
       if (active.status !== 'IN_PROGRESS') {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'The attempt cannot be submitted' });
       }
+      this.assertNotSuspended(active);
       return this.finalise(tx, tenantId, active, dto.idempotencyKey, 'SUBMITTED', toDateOrUndefined(dto.clientTime));
     });
 
@@ -625,6 +628,15 @@ export class AttemptsService {
       await this.finalise(tx, tenantId, attempt, key, 'AUTO_SUBMITTED', attempt.serverEndAt);
     }
     return tx.examinationAttempt.findUniqueOrThrow({ where: { id: attempt.id } });
+  }
+
+  private assertNotSuspended(attempt: ExaminationAttempt): void {
+    if (attempt.suspendedUntil && attempt.suspendedUntil.getTime() > Date.now()) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: `This examination attempt is suspended until ${attempt.suspendedUntil.toISOString()}`,
+      });
+    }
   }
 
   private async finalise(

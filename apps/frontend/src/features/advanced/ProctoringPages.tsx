@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { PERMISSIONS } from '@examnexus/shared';
 import type {
+  LiveMonitoringExaminationView,
+  MonitoringAgentView,
   ProctorAttemptView,
   ReviewRiskDto,
   RiskAssessmentView,
@@ -13,6 +16,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, LoadingRows, PageHeader } from '../../components/ui/DataState';
+import { useAuth } from '../auth/AuthProvider';
 import {
   AdvancedErrorBanner,
   AdvisoryNote,
@@ -44,9 +48,16 @@ export function ProctoringPage() {
   const navigate = useNavigate();
   const invalidateAdvanced = useInvalidateAdvanced();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [notice, setNotice] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [review, setReview] = useState<ReviewState>(emptyReview(undefined));
+  const [agentDrafts, setAgentDrafts] = useState<Record<string, string[]>>({});
+  const [suspensionReasons, setSuspensionReasons] = useState<Record<string, string>>({});
+  const canAssignMonitors = Boolean(
+    user?.permissions.includes('*') ||
+    user?.permissions.includes(PERMISSIONS.ORG_MONITORING_ASSIGN),
+  );
 
   const attempts = useQuery({
     queryKey: ['advanced', 'proctoring', 'attempts'],
@@ -61,10 +72,32 @@ export function ProctoringPage() {
     },
     enabled: Boolean(selectedAttemptId),
   });
+  const liveExaminations = useQuery({
+    queryKey: ['advanced', 'proctoring', 'live-examinations'],
+    queryFn: ({ signal }) =>
+      apiGet<LiveMonitoringExaminationView[]>('/advanced/proctoring/live-examinations', { signal }),
+  });
+  const monitoringAgents = useQuery({
+    queryKey: ['advanced', 'proctoring', 'monitor-agents'],
+    queryFn: ({ signal }) => apiGet<MonitoringAgentView[]>('/advanced/proctoring/monitor-agents', { signal }),
+    enabled: canAssignMonitors,
+  });
 
   useEffect(() => {
     setReview(emptyReview(detail.data?.assessments[0]));
   }, [detail.data]);
+  useEffect(() => {
+    if (!liveExaminations.data) return;
+    setAgentDrafts((current) => {
+      const next = { ...current };
+      for (const examination of liveExaminations.data) {
+        if (!next[examination.examinationId]) {
+          next[examination.examinationId] = examination.monitorAgents.map((agent) => agent.userId);
+        }
+      }
+      return next;
+    });
+  }, [liveExaminations.data]);
 
   const investigate = useMutation({
     mutationFn: ({ eventId, investigated }: { eventId: string; investigated: boolean }) =>
@@ -112,6 +145,36 @@ export function ProctoringPage() {
       setNotice(null);
     },
   });
+  const assignMonitors = useMutation({
+    mutationFn: ({ examinationId, userIds }: { examinationId: string; userIds: string[] }) =>
+      apiPost(`/advanced/proctoring/examinations/${encodeURIComponent(examinationId)}/monitor-agents`, { userIds }),
+    onSuccess: async () => {
+      setNotice('Monitoring agents assigned.');
+      setMutationError(null);
+      await queryClient.invalidateQueries({ queryKey: ['advanced', 'proctoring', 'live-examinations'] });
+    },
+    onError: (error) => {
+      setMutationError(error instanceof Error ? error.message : 'Could not assign monitoring agents');
+      setNotice(null);
+    },
+  });
+  const suspendStudent = useMutation({
+    mutationFn: ({ attemptId, reason }: { attemptId: string; reason: string }) =>
+      apiPost<{ suspendedUntil: string }>(
+        `/advanced/proctoring/attempts/${encodeURIComponent(attemptId)}/suspend`,
+        { reason },
+      ),
+    onSuccess: async (result) => {
+      setNotice(`Student suspended until ${formatDate(result.suspendedUntil)}.`);
+      setMutationError(null);
+      await queryClient.invalidateQueries({ queryKey: ['advanced', 'proctoring', 'live-examinations'] });
+      await queryClient.invalidateQueries({ queryKey: ['advanced', 'proctoring', 'attempts'] });
+    },
+    onError: (error) => {
+      setMutationError(error instanceof Error ? error.message : 'Could not suspend student');
+      setNotice(null);
+    },
+  });
 
   const submitReview = () => {
     if (!review.assessmentId) return;
@@ -135,11 +198,145 @@ export function ProctoringPage() {
       />
       <Notice message={notice} />
       <Notice message={mutationError} tone="danger" />
+      {liveExaminations.isError && <AdvancedErrorBanner error={liveExaminations.error} onRetry={() => void liveExaminations.refetch()} />}
+      {canAssignMonitors && monitoringAgents.isError && (
+        <AdvancedErrorBanner error={monitoringAgents.error} onRetry={() => void monitoringAgents.refetch()} />
+      )}
       <AdvisoryNote>
         <strong>Advisory signals only.</strong> Browser, device and connection events are indicators, not proof of misconduct.
         Risk scores never automatically disqualify a candidate. Reviewers inspect the recorded evidence and rules, then record
         their own decision and appeal status; no action is inferred or applied by this screen.
       </AdvisoryNote>
+
+      <Card title="Live examinations" subtitle="Running exams, assigned monitors and flagged activity.">
+        {liveExaminations.isLoading || !liveExaminations.data ? <LoadingRows count={4} /> : liveExaminations.data.length === 0 ? (
+          <EmptyState message="No examinations are currently live." />
+        ) : (
+          <div className="space-y-4">
+            {liveExaminations.data.map((examination) => (
+              <section key={examination.examinationId} className="rounded-xl border border-line p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-semibold">{examination.title}</h2>
+                    <p className="mt-1 text-xs text-muted">
+                      {examination.attempts.length} active students · {examination.monitorAgents.length} assigned monitors
+                    </p>
+                  </div>
+                  <div className="text-right text-xs text-muted">
+                    <p>Starts {formatDate(examination.startsAt)}</p>
+                    <p>Ends {formatDate(examination.endsAt)}</p>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-muted">
+                  Assigned monitors: {examination.monitorAgents.map((agent) => agent.name).join(', ') || 'None'}
+                </p>
+                {canAssignMonitors && (
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <label className="min-w-[220px] flex-1 text-xs font-medium">
+                      Assign monitoring agents
+                      <select
+                        className="input mt-1 min-h-20"
+                        multiple
+                        value={agentDrafts[examination.examinationId] ?? []}
+                        onChange={(event) => setAgentDrafts((current) => ({
+                          ...current,
+                          [examination.examinationId]: Array.from(event.target.selectedOptions).map((option) => option.value),
+                        }))}
+                      >
+                        {(monitoringAgents.data ?? []).map((agent) => (
+                          <option key={agent.userId} value={agent.userId}>{agent.name} · {agent.email}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <Button
+                      variant="secondary"
+                      disabled={assignMonitors.isPending || monitoringAgents.isLoading}
+                      onClick={() => assignMonitors.mutate({
+                        examinationId: examination.examinationId,
+                        userIds: agentDrafts[examination.examinationId] ?? [],
+                      })}
+                    >
+                      {assignMonitors.isPending ? 'Assigning…' : 'Assign Agents'}
+                    </Button>
+                  </div>
+                )}
+                {examination.attempts.length === 0 ? <EmptyState message="No active students in this examination." /> : (
+                  <div className="mt-4 space-y-3">
+                    {examination.attempts.map((attempt) => {
+                      const suspended = attempt.suspendedUntil && Date.parse(attempt.suspendedUntil) > Date.now();
+                      return (
+                        <div key={attempt.attemptId} className="rounded-lg border border-line bg-surface-2/50 p-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-medium">{attempt.candidateName}</p>
+                              <p className="text-xs text-muted">
+                                Candidate {attempt.candidateCode} · risk {attempt.riskScore}
+                                {suspended ? ` · suspended until ${formatDate(attempt.suspendedUntil)}` : ''}
+                              </p>
+                              <p className="mt-1 text-xs text-warning">
+                                {attempt.suspiciousActivities.length} unreviewed high-risk activity event(s)
+                              </p>
+                            </div>
+                            <div className="flex gap-2">
+                              <Button
+                                variant="secondary"
+                                onClick={() => navigate(`/org/proctoring/${encodeURIComponent(attempt.attemptId)}`)}
+                              >
+                                Review Activity
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                onClick={() => navigate(`/org/proctoring/${encodeURIComponent(attempt.attemptId)}`)}
+                              >
+                                View Student Details
+                              </Button>
+                            </div>
+                          </div>
+                          {attempt.suspiciousActivities.length > 0 && (
+                            <ul className="mt-2 space-y-1 text-xs text-muted">
+                              {attempt.suspiciousActivities.slice(0, 3).map((event) => (
+                                <li key={event.id}>
+                                  {event.eventType} · {formatDate(event.serverTime)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {!suspended && (
+                            <div className="mt-3 flex flex-wrap items-end gap-2">
+                              <label className="min-w-[220px] flex-1 text-xs font-medium">
+                                Suspension reason
+                                <input
+                                  className="input mt-1"
+                                  value={suspensionReasons[attempt.attemptId] ?? ''}
+                                  onChange={(event) => setSuspensionReasons((current) => ({
+                                    ...current,
+                                    [attempt.attemptId]: event.target.value,
+                                  }))}
+                                />
+                              </label>
+                              <Button
+                                variant="secondary"
+                                className="border-rose-300 text-rose-700 hover:border-rose-400 hover:bg-rose-50"
+                                disabled={suspendStudent.isPending || !(suspensionReasons[attempt.attemptId] ?? '').trim()}
+                                onClick={() => suspendStudent.mutate({
+                                  attemptId: attempt.attemptId,
+                                  reason: suspensionReasons[attempt.attemptId] ?? '',
+                                })}
+                              >
+                                Suspend Student (15 minutes)
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Card title="Attempts" subtitle="Select an attempt to inspect its event trail.">

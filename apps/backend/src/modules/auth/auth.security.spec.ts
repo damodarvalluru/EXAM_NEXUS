@@ -77,9 +77,18 @@ function authFixture(overrides: Record<string, unknown> = {}) {
       upsert: jest.fn(async () => ({})),
     },
     organisation: { findFirst: jest.fn(async () => ({ id: 'tenant-1' })) },
+    organisationMembership: {
+      findFirst: jest.fn(async () => ({
+        tenantId: 'tenant-1',
+        department: { code: 'EVALUATION' },
+      })),
+    },
     auditLog: { create: jest.fn(async () => ({})) },
     securityAlert: { create: jest.fn(async () => ({})) },
-    userRole: { findMany: jest.fn(async () => []) },
+    userRole: {
+      findMany: jest.fn(async () => []),
+      findFirst: jest.fn(async () => ({ id: 'role-assignment-1' })),
+    },
   };
   const prisma = {
     withElevated: jest.fn(async (work: (transaction: unknown) => Promise<unknown>) => work(tx)),
@@ -390,6 +399,52 @@ describe('dedicated Super Admin authentication', () => {
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(sessions.revokeAllForUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('organisation login context', () => {
+  const EMAIL = 'member@example.invalid';
+  const context = {
+    accountType: 'ORG_USER' as const,
+    organisationSlug: 'exam-academy',
+    roleName: 'EVALUATOR',
+    departmentCode: 'EVALUATION',
+  };
+
+  function organisationUser() {
+    return authFixture({
+      globalRole: null,
+      tenantId: 'tenant-1',
+      email: EMAIL,
+      memberships: [{ tenantId: 'tenant-1', status: 'ACTIVE', isPrimary: true }],
+    });
+  }
+
+  it('authenticates an active user only with matching organisation, department and assigned role', async () => {
+    const { service, sessions } = organisationUser();
+    const outcome = await service.login(
+      { identifier: EMAIL, password: 'valid-password', ...context },
+      {} as never,
+    );
+
+    expect(outcome.result).toEqual(expect.objectContaining({ status: 'AUTHENTICATED' }));
+    expect(sessions.create).toHaveBeenCalledWith(
+      'user-1',
+      'tenant-1',
+      'PASSWORD',
+      expect.anything(),
+      { transaction: false },
+    );
+  });
+
+  it('rejects a mismatched department before creating a session', async () => {
+    const { service, sessions } = organisationUser();
+
+    await expect(service.login(
+      { identifier: EMAIL, password: 'valid-password', ...context, departmentCode: 'MANAGEMENT' },
+      {} as never,
+    )).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(sessions.create).not.toHaveBeenCalled();
   });
 });
 

@@ -161,10 +161,26 @@ export class AuthService {
         message: 'Account is not active',
       });
     }
-    await this.assertApprovedOrganisation(user);
+    const loginTenantId = await this.validateOrganisationLoginContext(user, dto);
+    if (loginTenantId === false) {
+      await this.authEvents.record({
+        userId: user.id,
+        tenantId: user.tenantId,
+        email: user.email,
+        method: 'PASSWORD',
+        outcome: 'FAILURE',
+        request,
+        metadata: { reason: 'organisation_login_context_mismatch' },
+      });
+      throw new UnauthorizedException({
+        code: ERROR_CODES.UNAUTHENTICATED,
+        message: 'Invalid credentials or assigned organisation details',
+      });
+    }
+    await this.assertApprovedOrganisation(user, loginTenantId ?? undefined);
 
     await this.onSuccess(user, 'login', key, request);
-    return this.issueLogin(user, 'PASSWORD', request);
+    return this.issueLogin(user, 'PASSWORD', request, false, loginTenantId ?? undefined);
   }
 
   /**
@@ -571,7 +587,7 @@ export class AuthService {
     }
     // An organisation may have been suspended or rejected after the password
     // step; MFA must not complete a login that the password step would refuse.
-    await this.assertApprovedOrganisation(user);
+    await this.assertApprovedOrganisation(user, challenge.tid);
 
     let accepted = false;
     if (dto.code) {
@@ -615,7 +631,11 @@ export class AuthService {
       authMethod: 'TOTP',
     });
     return {
-      result: { accessToken: token, expiresIn: ACCESS_TOKEN_TTL_SECONDS, user: await this.userView(user.id) },
+      result: {
+        accessToken: token,
+        expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+        user: await this.userView(user.id, challenge.tid),
+      },
       refreshToken: session.token,
     };
   }
@@ -648,7 +668,7 @@ export class AuthService {
             stepUpVerifiedAt,
           }),
           expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-          user: await this.userView(user.id),
+          user: await this.userView(user.id, rotated.session.tenantId),
         },
         refreshToken: rotated.token,
       };
@@ -1266,10 +1286,68 @@ export class AuthService {
     return { success: true };
   }
 
-  async userView(userId: string): Promise<UserView> {
+  async userView(userId: string, tenantId?: string | null): Promise<UserView> {
     const user = await this.findUserById(userId);
     if (!user) throw new UnauthorizedException({ code: ERROR_CODES.UNAUTHENTICATED, message: 'Account unavailable' });
-    return this.userViewFromUser(user);
+    return this.userViewFromUser(user, tenantId);
+  }
+
+  async activity(userId: string, tenantId: string | null, canReadExamDetails: boolean, canReadStudentDetails: boolean) {
+    const rows = tenantId
+      ? await this.prisma.withTenant(tenantId, (tx) =>
+          tx.auditLog.findMany({
+            where: { tenantId, actorUserId: userId },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+            select: { id: true, action: true, resourceType: true, resourceId: true, createdAt: true },
+          }),
+        )
+      : await this.prisma.withElevated((tx) =>
+          tx.auditLog.findMany({
+            where: { tenantId: null, actorUserId: userId },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+            select: { id: true, action: true, resourceType: true, resourceId: true, createdAt: true },
+          }),
+        );
+
+    const attemptIds = canReadExamDetails || canReadStudentDetails ? rows
+      .filter((row) => row.resourceType === 'attempt' && row.resourceId)
+      .map((row) => row.resourceId!) : [];
+    const attempts = tenantId && attemptIds.length
+      ? await this.prisma.withTenant(tenantId, (tx) =>
+          tx.examinationAttempt.findMany({
+            where: { tenantId, id: { in: attemptIds } },
+            select: {
+              id: true,
+              ...(canReadExamDetails ? { examination: { select: { title: true } } } : {}),
+              ...(canReadStudentDetails
+                ? { candidate: { select: { firstName: true, lastName: true, candidateCode: true } } }
+                : {}),
+            },
+          }),
+        )
+      : [];
+    const attemptById = new Map(attempts.map((attempt) => [attempt.id, attempt]));
+    return rows.map((row) => {
+      const attempt = row.resourceId ? attemptById.get(row.resourceId) : undefined;
+      return {
+        id: row.id,
+        action: row.action,
+        resourceType: row.resourceType,
+        resourceId: row.resourceId,
+        examTitle: canReadExamDetails && attempt && 'examination' in attempt
+          ? attempt.examination?.title ?? null
+          : null,
+        studentName: canReadStudentDetails && attempt && 'candidate' in attempt
+          ? `${attempt.candidate.firstName} ${attempt.candidate.lastName}`.trim()
+          : null,
+        studentCode: canReadStudentDetails && attempt && 'candidate' in attempt
+          ? attempt.candidate.candidateCode
+          : null,
+        createdAt: row.createdAt.toISOString(),
+      };
+    });
   }
 
   async uploadAvatar(userId: string, dto: ProfileImageUploadDto): Promise<UserView> {
@@ -1348,8 +1426,13 @@ export class AuthService {
    * row they just fetched instead of issuing a second heavy `findUserById` on a
    * high-latency connection.
    */
-  private async userViewFromUser(user: AuthUser): Promise<UserView> {
-    const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId ?? null;
+  private async userViewFromUser(user: AuthUser, tenantIdOverride?: string | null): Promise<UserView> {
+    const activeMemberships = user.memberships.filter((membership) => membership.status === 'ACTIVE');
+    const tenantId =
+      activeMemberships.find((membership) => membership.tenantId === tenantIdOverride)?.tenantId ??
+      activeMemberships.find((membership) => membership.isPrimary)?.tenantId ??
+      activeMemberships[0]?.tenantId ??
+      null;
     const assignments = tenantId
       ? await this.prisma.withElevated(
           (tx) =>
@@ -1360,6 +1443,14 @@ export class AuthService {
           { transaction: false },
         )
       : [];
+    const membership = tenantId
+      ? await this.prisma.withElevated((tx) =>
+          tx.organisationMembership.findFirst({
+            where: { userId: user.id, tenantId, status: 'ACTIVE' },
+            include: { department: { select: { code: true } } },
+          }),
+        )
+      : null;
     const globalPermissions = permissionsForGlobalRole(user.globalRole);
     const permissions =
       globalPermissions ??
@@ -1379,6 +1470,8 @@ export class AuthService {
         ? {
             firstName: user.profile.firstName,
             lastName: user.profile.lastName,
+            designation: user.profile.designation,
+            departmentCode: membership?.department?.code ?? null,
             avatarKey: user.profile.avatarKey,
           }
         : null,
@@ -1390,8 +1483,14 @@ export class AuthService {
     method: AuthMethod,
     request: Request,
     skipMfa = false,
+    tenantIdOverride?: string | null,
   ): Promise<AuthOutcome<LoginResult>> {
-    const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId ?? null;
+    const activeMemberships = user.memberships.filter((membership) => membership.status === 'ACTIVE');
+    const tenantId =
+      activeMemberships.find((membership) => membership.tenantId === tenantIdOverride)?.tenantId ??
+      activeMemberships.find((membership) => membership.isPrimary)?.tenantId ??
+      activeMemberships[0]?.tenantId ??
+      null;
     if (!skipMfa && user.mfaMethods.some((item) => item.enabled && item.type === 'TOTP')) {
       return {
         result: {
@@ -1405,7 +1504,7 @@ export class AuthService {
     const session = await this.withTransientDbRetry(() =>
       this.sessions.create(user.id, tenantId, method, request, { transaction: false }),
     );
-    const userView = await this.withTransientDbRetry(() => this.userViewFromUser(user));
+    const userView = await this.withTransientDbRetry(() => this.userViewFromUser(user, tenantId));
     return {
       result: {
         status: 'AUTHENTICATED',
@@ -1800,8 +1899,12 @@ export class AuthService {
   }
 
   /** Platform accounts have no tenant. Tenant accounts need an approved organisation. */
-  private async assertApprovedOrganisation(user: AuthUser): Promise<void> {
-    const tenantId = user.memberships.find((membership) => membership.status === 'ACTIVE')?.tenantId;
+  private async assertApprovedOrganisation(user: AuthUser, tenantIdOverride?: string | null): Promise<void> {
+    const activeMemberships = user.memberships.filter((membership) => membership.status === 'ACTIVE');
+    const tenantId =
+      activeMemberships.find((membership) => membership.tenantId === tenantIdOverride)?.tenantId ??
+      activeMemberships.find((membership) => membership.isPrimary)?.tenantId ??
+      activeMemberships[0]?.tenantId;
     if (!tenantId) return;
     const approved = await this.prisma.withElevated((tx) =>
       tx.organisation.findFirst({
@@ -1815,6 +1918,56 @@ export class AuthService {
         message: 'Organisation access requires an approved, active registration',
       });
     }
+  }
+
+  private async validateOrganisationLoginContext(
+    user: AuthUser,
+    dto: LoginDto,
+  ): Promise<string | null | false> {
+    if (!dto.accountType) return null;
+    if (user.globalRole) return false;
+
+    const membership = await this.prisma.withElevated((tx) =>
+      tx.organisationMembership.findFirst({
+        where: {
+          userId: user.id,
+          status: 'ACTIVE',
+          ...(dto.organisationSlug
+            ? { organisation: { slug: dto.organisationSlug.trim().toLowerCase(), deletedAt: null } }
+            : { isPrimary: true }),
+        },
+        include: { department: { select: { code: true } } },
+      }),
+    );
+    if (!membership) return false;
+
+    if (dto.accountType === 'ORG_ADMIN') {
+      const assignment = await this.prisma.withElevated((tx) =>
+        tx.userRole.findFirst({
+          where: {
+            tenantId: membership.tenantId,
+            userId: user.id,
+            role: { name: 'ORG_ADMIN', isSystem: true },
+          },
+          select: { id: true },
+        }),
+      );
+      return assignment ? membership.tenantId : false;
+    }
+
+    if (!dto.organisationSlug || !dto.roleName?.trim() || !dto.departmentCode) return false;
+    if (membership.department?.code !== dto.departmentCode) return false;
+    const role = await this.prisma.withElevated((tx) =>
+      tx.userRole.findFirst({
+        where: {
+          tenantId: membership.tenantId,
+          userId: user.id,
+          role: { name: dto.roleName!.trim() },
+        },
+        select: { id: true },
+      }),
+    );
+    return role ? membership.tenantId : false;
   }
 
   private async findUser(rawIdentifier: string, organisationSlug?: string): Promise<AuthUser | null> {

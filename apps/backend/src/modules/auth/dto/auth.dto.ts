@@ -1,5 +1,6 @@
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -7,7 +8,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { PIN_PATTERN } from '@examnexus/shared';
+import { ORGANISATION_DEPARTMENTS, PIN_PATTERN } from '@examnexus/shared';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
 export class LoginDto {
@@ -25,6 +26,19 @@ export class LoginDto {
   @IsString()
   @MaxLength(120)
   organisationSlug?: string;
+
+  @IsOptional()
+  @IsIn(['ORG_ADMIN', 'ORG_USER'])
+  accountType?: 'ORG_ADMIN' | 'ORG_USER';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  roleName?: string;
+
+  @IsOptional()
+  @IsIn(ORGANISATION_DEPARTMENTS.map((department) => department.code))
+  departmentCode?: string;
 }
 
 /** Google ID token from the Firebase browser SDK; never logged or persisted. */

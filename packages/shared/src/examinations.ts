@@ -372,6 +372,7 @@ export interface AttemptView {
   startedAt: string | null;
   serverEndAt: string | null;
   submittedAt: string | null;
+  suspendedUntil?: string | null;
   remainingSeconds: number;
   totalMarks: number;
   questions: QuestionView[];

@@ -13,7 +13,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
-import { ERROR_CODES } from '@examnexus/shared';
+import { ERROR_CODES, PERMISSIONS } from '@examnexus/shared';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentPrincipal } from '../../common/decorators/current-principal.decorator';
 import type { Principal } from '@examnexus/shared';
@@ -148,7 +148,29 @@ export class AuthController {
   @Get('me')
   @ApiOperation({ summary: 'Current authenticated user' })
   async me(@CurrentPrincipal() principal: Principal) {
-    return this.auth.userView(principal.userId);
+    return this.auth.userView(principal.userId, principal.tenantId);
+  }
+
+  @Get('activity')
+  @ApiOperation({ summary: 'Recent actions by the authenticated account' })
+  async activity(@CurrentPrincipal() principal: Principal) {
+    const readable = new Set([
+      PERMISSIONS.ORG_EXAMINATIONS_READ,
+      PERMISSIONS.ORG_CANDIDATES_READ,
+      PERMISSIONS.ORG_EVALUATION_READ,
+      PERMISSIONS.ORG_EVALUATION_MANAGE,
+      PERMISSIONS.ORG_PROCTORING_READ,
+      '*',
+    ]);
+    const canReadExamDetails = principal.permissions.some((permission) => readable.has(permission));
+    const canReadStudentDetails = [
+      PERMISSIONS.ORG_CANDIDATES_READ,
+      PERMISSIONS.ORG_EVALUATION_READ,
+      PERMISSIONS.ORG_EVALUATION_MANAGE,
+      PERMISSIONS.ORG_PROCTORING_READ,
+      '*',
+    ].some((permission) => principal.permissions.includes(permission));
+    return this.auth.activity(principal.userId, principal.tenantId, canReadExamDetails, canReadStudentDetails);
   }
 
   @Post('me/avatar')

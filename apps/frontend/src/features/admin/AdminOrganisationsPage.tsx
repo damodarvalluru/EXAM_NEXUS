@@ -8,9 +8,9 @@ import {
   type ReviewDecision,
 } from '@examnexus/shared';
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, RotateCcw, ShieldAlert } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { hasPermission } from '../../components/auth/PermissionGate';
-import { apiDownload, apiGet, apiPost } from '../../lib/api-client';
+import { ApiError, apiDownload, apiGet, apiPost } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -166,7 +166,8 @@ export function AdminOrganisationsPage({ verificationOnly = false }: { verificat
 
 export function AdminOrganisationDetailPage() {
   const { id = '' } = useParams();
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { user, stepUp } = useAuth();
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ['admin', 'organisation', id],
@@ -187,9 +188,35 @@ export function AdminOrganisationDetailPage() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [confirmedSlug, setConfirmedSlug] = useState('');
+  const [backupReference, setBackupReference] = useState('');
+  const [backupVerified, setBackupVerified] = useState(false);
+  const [confirmationPhrase, setConfirmationPhrase] = useState('');
+  const [stepUpInput, setStepUpInput] = useState({ password: '', pin: '', code: '' });
+  const [stepUpAt, setStepUpAt] = useState<number | null>(null);
   const latestVerification = query.data?.verifications[0];
-  const manualApproval = decision === 'APPROVE' && Boolean(latestVerification?.manualReviewRequired);
+  const manualApproval =
+    decision === 'APPROVE' && Boolean(latestVerification?.manualReviewRequired);
   const requiresReason = decision === 'SUSPEND' || decision === 'REACTIVATE' || manualApproval;
+  const stepUpValid = stepUpAt !== null && Date.now() - stepUpAt < 10 * 60_000;
+  const canManageOrganisation = hasPermission(
+    user?.permissions ?? [],
+    PERMISSIONS.PLATFORM_ORGANISATIONS_MANAGE,
+  );
+  const deletionStatus = useQuery({
+    queryKey: ['admin', 'organisation-deletion-status', id],
+    queryFn: ({ signal }) =>
+      apiGet<{
+        deletionJobId: string;
+        status: string;
+        attemptCount: number;
+        lastError: string | null;
+        requestedAt: string;
+        updatedAt: string;
+        completedAt: string | null;
+      } | null>(`/organisations/${id}/deletion-status`, { signal }),
+    enabled: canManageOrganisation && Boolean(id),
+  });
 
   const review = useMutation({
     mutationFn: (input: ReviewInput) =>
@@ -212,6 +239,43 @@ export function AdminOrganisationDetailPage() {
       ]);
     },
     onError: (error) => setReviewError(error instanceof Error ? error.message : 'Review failed'),
+  });
+
+  const permanentDeletion = useMutation({
+    mutationFn: () =>
+      apiPost<{ deletionJobId: string; status: 'COMPLETED' }>(
+        `/organisations/${id}/permanent-delete`,
+        {
+          confirmedSlug,
+          backupReference,
+          backupVerified,
+          confirmationPhrase,
+        },
+      ),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin', 'organisations'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] }),
+      ]);
+      navigate('/admin/organisations', { replace: true });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === 'STEP_UP_REQUIRED') {
+        setStepUpAt(null);
+      }
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ['admin', 'organisation-deletion-status', id],
+      });
+    },
+  });
+  const verifyDeletionStepUp = useMutation({
+    mutationFn: () => stepUp(stepUpInput),
+    onSuccess: () => {
+      setStepUpAt(Date.now());
+      setStepUpInput({ password: '', pin: '', code: '' });
+    },
   });
 
   const prepareReview = (override?: ReviewDecision) => {
@@ -270,13 +334,25 @@ export function AdminOrganisationDetailPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title={organisation.name} subtitle={`${organisation.slug} · ${organisation.officialEmail}`} />
+      <PageHeader
+        title={organisation.name}
+        subtitle={`${organisation.slug} · ${organisation.officialEmail}`}
+      />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Registration">
           <dl className="grid grid-cols-2 gap-3 text-sm">
-            <Detail label="Status" value={<Badge tone={statusTone(organisation.status)}>{organisation.status}</Badge>} />
-            <Detail label="Restriction" value={<Badge tone={restriction.tone}>{restriction.label}</Badge>} />
-            <Detail label="Restriction end / duration" value={<span className="text-xs">{restriction.detail}</span>} />
+            <Detail
+              label="Status"
+              value={<Badge tone={statusTone(organisation.status)}>{organisation.status}</Badge>}
+            />
+            <Detail
+              label="Restriction"
+              value={<Badge tone={restriction.tone}>{restriction.label}</Badge>}
+            />
+            <Detail
+              label="Restriction end / duration"
+              value={<span className="text-xs">{restriction.detail}</span>}
+            />
             <Detail label="Registration number" value={organisation.registrationNumber ?? '—'} />
             <Detail label="Phone" value={organisation.contactPhone ?? '—'} />
             <Detail label="Website" value={organisation.website ?? '—'} />
@@ -286,11 +362,15 @@ export function AdminOrganisationDetailPage() {
             <Detail label="Integrations" value={String(organisation.counts.integrations)} />
           </dl>
         </Card>
-        <Card title="Review decision" subtitle="Records the reviewer, decision, reason and risk in the verification history.">
+        <Card
+          title="Review decision"
+          subtitle="Records the reviewer, decision, reason and risk in the verification history."
+        >
           <div className="space-y-3">
             {latestVerification?.manualReviewRequired && (
               <p className="rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
-                Manual review required · {latestVerification.riskLevel ?? 'UNKNOWN'} risk. A recorded reason is required to approve.
+                Manual review required · {latestVerification.riskLevel ?? 'UNKNOWN'} risk. A
+                recorded reason is required to approve.
               </p>
             )}
             <select
@@ -303,7 +383,11 @@ export function AdminOrganisationDetailPage() {
                 setReviewError(null);
               }}
             >
-              {DECISIONS.map((value) => <option key={value} value={value}>{value}</option>)}
+              {DECISIONS.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
             </select>
             {decision === 'SUSPEND' && (
               <div className="rounded-xl border border-warning/30 bg-warning/5 p-3">
@@ -318,8 +402,8 @@ export function AdminOrganisationDetailPage() {
                   onChange={(event) => setRestrictionEnd(event.target.value)}
                 />
                 <p className="mt-2 text-xs text-muted">
-                  A future end time is required. Reaching it does not restore access automatically; an authorized
-                  administrator must reinstate the organisation manually.
+                  A future end time is required. Reaching it does not restore access automatically;
+                  an authorized administrator must reinstate the organisation manually.
                 </p>
               </div>
             )}
@@ -330,9 +414,17 @@ export function AdminOrganisationDetailPage() {
               onChange={(event) => setReason(event.target.value)}
               placeholder={requiresReason ? 'Reviewer reason (required)' : 'Reason (optional)'}
             />
-            {reviewError && <p role="alert" className="text-xs text-danger">{reviewError}</p>}
+            {reviewError && (
+              <p role="alert" className="text-xs text-danger">
+                {reviewError}
+              </p>
+            )}
             {pendingReview ? (
-              <div role="alertdialog" aria-label="Confirm restriction decision" className="admin-confirm-panel">
+              <div
+                role="alertdialog"
+                aria-label="Confirm restriction decision"
+                className="admin-confirm-panel"
+              >
                 <div className="flex items-start gap-2">
                   {pendingReview.decision === 'SUSPEND' ? (
                     <ShieldAlert className="mt-0.5 shrink-0 text-warning" size={16} />
@@ -354,11 +446,12 @@ export function AdminOrganisationDetailPage() {
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    onClick={() => review.mutate(pendingReview)}
-                    disabled={review.isPending}
-                  >
-                    {review.isPending ? 'Saving…' : pendingReview.decision === 'SUSPEND' ? 'Confirm restriction' : 'Confirm reinstatement'}
+                  <Button onClick={() => review.mutate(pendingReview)} disabled={review.isPending}>
+                    {review.isPending
+                      ? 'Saving…'
+                      : pendingReview.decision === 'SUSPEND'
+                        ? 'Confirm restriction'
+                        : 'Confirm reinstatement'}
                   </Button>
                   <Button
                     variant="secondary"
@@ -399,25 +492,41 @@ export function AdminOrganisationDetailPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span className="font-medium">{verification.stage}</span>
                   <span className="flex flex-wrap items-center gap-2">
-                    {verification.riskLevel && <Badge tone="neutral">{verification.riskLevel} risk</Badge>}
-                    {verification.manualReviewRequired && <Badge tone="warning">Manual review</Badge>}
+                    {verification.riskLevel && (
+                      <Badge tone="neutral">{verification.riskLevel} risk</Badge>
+                    )}
+                    {verification.manualReviewRequired && (
+                      <Badge tone="warning">Manual review</Badge>
+                    )}
                     <Badge tone={statusTone(verification.status)}>{verification.status}</Badge>
                   </span>
                 </div>
                 {verification.decision && (
                   <p className="mt-2 text-xs text-muted">
-                    Decision: {verification.decision} · Source: {verification.decisionSource ?? '—'} · Reviewer: {verification.reviewerId ?? '—'} · {verification.reviewedAt ? new Date(verification.reviewedAt).toLocaleString() : '—'}
+                    Decision: {verification.decision} · Source: {verification.decisionSource ?? '—'}{' '}
+                    · Reviewer: {verification.reviewerId ?? '—'} ·{' '}
+                    {verification.reviewedAt
+                      ? new Date(verification.reviewedAt).toLocaleString()
+                      : '—'}
                   </p>
                 )}
                 {(verification.reason ?? verification.notes) && (
-                  <p className="mt-2 text-xs text-muted">{verification.reason ?? verification.notes}</p>
+                  <p className="mt-2 text-xs text-muted">
+                    {verification.reason ?? verification.notes}
+                  </p>
                 )}
                 {verification.criteria.length > 0 && (
                   <details className="mt-2 text-xs text-muted">
-                    <summary className="cursor-pointer">Decision criteria ({verification.criteria.filter((criterion) => criterion.passed).length}/{verification.criteria.length} passed)</summary>
+                    <summary className="cursor-pointer">
+                      Decision criteria (
+                      {verification.criteria.filter((criterion) => criterion.passed).length}/
+                      {verification.criteria.length} passed)
+                    </summary>
                     <ul className="mt-2 space-y-1">
                       {verification.criteria.map((criterion) => (
-                        <li key={criterion.key}>{criterion.passed ? '✓' : '✗'} {criterion.detail}</li>
+                        <li key={criterion.key}>
+                          {criterion.passed ? '✓' : '✗'} {criterion.detail}
+                        </li>
                       ))}
                     </ul>
                   </details>
@@ -432,7 +541,8 @@ export function AdminOrganisationDetailPage() {
                         disabled={downloadingKey === key}
                         className="flex items-center gap-2 text-xs text-brand underline disabled:cursor-wait disabled:text-muted"
                       >
-                        <Download size={13} /> {downloadingKey === key ? `Downloading ${key}…` : key}
+                        <Download size={13} />{' '}
+                        {downloadingKey === key ? `Downloading ${key}…` : key}
                       </button>
                     ))}
                   </div>
@@ -442,6 +552,169 @@ export function AdminOrganisationDetailPage() {
           </div>
         )}
       </Card>
+      {canManageOrganisation && organisation.status === 'REJECTED' && (
+        <Card
+          title="Permanently delete organisation"
+          subtitle="Irreversibly removes this organisation and its tenant data. This action requires recent step-up authentication."
+        >
+          <div className="space-y-3">
+            {deletionStatus.isError ? (
+              <ErrorBanner
+                error={deletionStatus.error}
+                onRetry={() => void deletionStatus.refetch()}
+              />
+            ) : (
+              deletionStatus.data && (
+                <div className="rounded-lg border border-line p-3 text-xs">
+                  <p className="font-medium text-ink">
+                    Deletion {deletionStatus.data.status.toLowerCase()} · attempt{' '}
+                    {deletionStatus.data.attemptCount}
+                  </p>
+                  <p className="mt-1 break-all font-mono text-muted">
+                    Job {deletionStatus.data.deletionJobId}
+                  </p>
+                  {deletionStatus.data.lastError && (
+                    <p className="mt-1 text-danger">{deletionStatus.data.lastError}</p>
+                  )}
+                </div>
+              )
+            )}
+            <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
+              This action cannot be undone. Create and verify a restorable database backup first.
+              The backup reference is recorded for audit purposes; ExamNexus does not create or
+              verify that backup.
+            </p>
+            <label className="block text-xs font-medium text-ink" htmlFor="delete-org-slug">
+              Type the organisation slug: {organisation.slug}
+            </label>
+            <input
+              id="delete-org-slug"
+              className="input"
+              autoComplete="off"
+              value={confirmedSlug}
+              onChange={(event) => setConfirmedSlug(event.target.value)}
+            />
+            <label className="block text-xs font-medium text-ink" htmlFor="delete-backup-reference">
+              Verified backup reference
+            </label>
+            <input
+              id="delete-backup-reference"
+              className="input"
+              autoComplete="off"
+              value={backupReference}
+              onChange={(event) => setBackupReference(event.target.value)}
+              placeholder="Backup identifier or approved storage reference"
+            />
+            <label className="flex items-start gap-2 text-xs text-muted">
+              <input
+                type="checkbox"
+                checked={backupVerified}
+                onChange={(event) => setBackupVerified(event.target.checked)}
+              />
+              I verified that this backup can be restored.
+            </label>
+            <label
+              className="block text-xs font-medium text-ink"
+              htmlFor="delete-confirmation-phrase"
+            >
+              Type PERMANENTLY DELETE to continue
+            </label>
+            <input
+              id="delete-confirmation-phrase"
+              className="input"
+              autoComplete="off"
+              value={confirmationPhrase}
+              onChange={(event) => setConfirmationPhrase(event.target.value)}
+            />
+            <div className="rounded-lg border border-line p-3">
+              <p className="text-xs font-medium text-ink">Verify step-up authentication</p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="current-password"
+                  aria-label="Step-up password"
+                  placeholder="Password"
+                  value={stepUpInput.password}
+                  onChange={(event) =>
+                    setStepUpInput({ ...stepUpInput, password: event.target.value, pin: '' })
+                  }
+                />
+                <input
+                  className="input"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label="Super Admin PIN"
+                  placeholder="Super Admin PIN"
+                  value={stepUpInput.pin}
+                  onChange={(event) =>
+                    setStepUpInput({ ...stepUpInput, pin: event.target.value, password: '' })
+                  }
+                />
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  aria-label="Step-up TOTP code"
+                  maxLength={6}
+                  placeholder="TOTP code"
+                  value={stepUpInput.code}
+                  onChange={(event) =>
+                    setStepUpInput({
+                      ...stepUpInput,
+                      code: event.target.value.replace(/\D/g, ''),
+                    })
+                  }
+                />
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  disabled={
+                    verifyDeletionStepUp.isPending ||
+                    (!stepUpInput.password && !stepUpInput.pin && !stepUpInput.code)
+                  }
+                  onClick={() => verifyDeletionStepUp.mutate()}
+                >
+                  {verifyDeletionStepUp.isPending ? 'Verifying…' : 'Verify'}
+                </Button>
+                <span className="text-xs text-muted">
+                  {stepUpValid
+                    ? 'Verified for up to 10 minutes.'
+                    : 'Required immediately before deletion.'}
+                </span>
+              </div>
+              {verifyDeletionStepUp.error && (
+                <p role="alert" className="mt-2 text-xs text-danger">
+                  {verifyDeletionStepUp.error.message}
+                </p>
+              )}
+            </div>
+            {permanentDeletion.error && (
+              <ErrorBanner
+                error={permanentDeletion.error}
+                onRetry={() => permanentDeletion.mutate()}
+              />
+            )}
+            <Button
+              variant="secondary"
+              className="border-danger/40 text-danger hover:border-danger/60 hover:bg-danger/5"
+              disabled={
+                permanentDeletion.isPending ||
+                confirmedSlug !== organisation.slug ||
+                backupReference.trim().length < 4 ||
+                !backupVerified ||
+                confirmationPhrase !== 'PERMANENTLY DELETE' ||
+                !stepUpValid
+              }
+              onClick={() => permanentDeletion.mutate()}
+            >
+              {permanentDeletion.isPending ? 'Deleting organisation…' : 'Permanently delete'}
+            </Button>
+          </div>
+        </Card>
+      )}
       {canReadAudit && (
         <Card
           title="Restriction audit history"
@@ -456,7 +729,10 @@ export function AdminOrganisationDetailPage() {
           ) : (
             <ul className="space-y-2">
               {audit.data.items.map((event) => (
-                <li key={event.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-xs">
+                <li
+                  key={event.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-xs"
+                >
                   <span className="min-w-0">
                     <span className="font-mono text-ink">{event.action}</span>
                     <span className="ml-2 text-muted">{event.actorEmail ?? 'system'}</span>
@@ -479,8 +755,8 @@ export function AdminOrganisationDetailPage() {
       )}
       {restriction.tone === 'danger' && (
         <p className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
-          <AlertTriangle size={14} /> The recorded restriction window has ended. Review and reinstate manually if
-          access should be restored.
+          <AlertTriangle size={14} /> The recorded restriction window has ended. Review and
+          reinstate manually if access should be restored.
         </p>
       )}
     </div>

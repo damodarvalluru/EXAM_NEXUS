@@ -27,7 +27,11 @@ export interface SubjectiveAnswerView {
   prompt: string;
   questionType: string;
   maxMarks: number;
+  hasAnswer: boolean;
   answer: unknown;
+  correctAnswer: unknown | null;
+  options: Array<{ id: string; label: string; content: string }>;
+  isCorrect: boolean | null;
   marksAwarded: number | null;
   feedback: string | null;
   evaluations: EvaluationRecordView[];
@@ -183,6 +187,34 @@ export interface ProctorAttemptView {
   events: SecurityEventView[];
   assessments: RiskAssessmentView[];
   session: ProctorSessionView | null;
+  status?: string;
+  candidateCode?: string;
+  suspendedUntil?: string | null;
+}
+
+export interface MonitoringAgentView {
+  userId: string;
+  email: string | null;
+  name: string;
+}
+
+export interface LiveMonitoringAttemptView {
+  attemptId: string;
+  candidateName: string;
+  candidateCode: string;
+  status: string;
+  riskScore: number;
+  suspendedUntil: string | null;
+  suspiciousActivities: SecurityEventView[];
+}
+
+export interface LiveMonitoringExaminationView {
+  examinationId: string;
+  title: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  monitorAgents: MonitoringAgentView[];
+  attempts: LiveMonitoringAttemptView[];
 }
 
 export interface ReviewRiskDto {

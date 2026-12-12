@@ -14,6 +14,7 @@ import {
 } from './features/auth/AccountLinkPages';
 import { AdminLoginPage } from './features/auth/AdminLoginPage';
 import { LoginPage } from './features/auth/LoginPage';
+import { OrganisationSignInPage } from './features/auth/OrganisationSignInPage';
 import { MfaPage } from './features/auth/MfaPage';
 import { AdminCredentialsPage } from './features/admin/AdminCredentialsPage';
 import {
@@ -109,6 +110,7 @@ function RoutesContent() {
         <Route path="instructions" element={<InstructionsPage />} />
         <Route path="guidelines" element={<GuidelinesPage />} />
         <Route path="login" element={<LoginPage />} />
+        <Route path="org/sign-in" element={<OrganisationSignInPage />} />
         <Route path="admin/login" element={<AdminLoginPage />} />
         <Route path="mfa" element={<MfaPage />} />
         <Route path="register" element={<OrganisationRegistrationPage />} />
@@ -421,7 +423,11 @@ function RoutesContent() {
         <Route
           path="org/results/settings"
           element={
-            <Protected permission={[PERMISSIONS.ORG_EVALUATION_MANAGE, PERMISSIONS.ORG_PROFILE_MANAGE]}>
+            <Protected permission={[
+              PERMISSIONS.ORG_EVALUATION_MANAGE,
+              PERMISSIONS.ORG_PROFILE_MANAGE,
+              PERMISSIONS.ORG_RESULTS_DISPLAY_MANAGE,
+            ]}>
               <ResultSettingsPage />
             </Protected>
           }

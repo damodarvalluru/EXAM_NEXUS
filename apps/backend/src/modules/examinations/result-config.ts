@@ -144,6 +144,15 @@ export function normalizeResultDisplayConfig(orgRaw: unknown, examRaw?: unknown)
   return examRaw ? mergeSource(orgConfig, examRaw) : orgConfig;
 }
 
+export function hasExplicitResultDisplaySetting(raw: unknown): boolean {
+  return Boolean(
+    raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      typeof (raw as Record<string, unknown>).showResultImmediately === 'boolean',
+  );
+}
+
 export function resolveResultIdentifierLabel(
   identifierType: ResultAccessIdentifierType | string,
   customLabel?: string | null,

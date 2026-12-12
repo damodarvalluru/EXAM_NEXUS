@@ -46,6 +46,7 @@ export default () => {
     app: {
       environment,
       port: Number.parseInt(process.env.API_PORT ?? process.env.PORT ?? '3000', 10),
+      webPublicUrl: process.env.WEB_PUBLIC_URL ?? (environment === 'production' ? '' : 'http://localhost:5173'),
       corsOrigin: corsOrigins[0] ?? 'http://localhost:5173',
       corsOrigins,
       jsonBodyLimit: process.env.API_JSON_BODY_LIMIT?.trim() || '25mb',

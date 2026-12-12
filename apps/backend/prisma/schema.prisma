@@ -260,6 +260,7 @@ model Organisation {
   roles               Role[]
   candidates          Candidate[]
   examinations        Examination[]
+  monitorAssignments     ExaminationMonitorAssignment[]
   questionBanks       QuestionBank[]
   questionSets        QuestionSet[]
   integrations        Integration[]
@@ -280,6 +281,25 @@ model Organisation {
 
   @@index([status, createdAt])
   @@map("organisations")
+}
+
+model OrganisationDeletionJob {
+  id               String    @id @default(uuid()) @db.VarChar(36)
+  tenantId         String    @db.VarChar(36)
+  organisationSlug String    @db.VarChar(120)
+  requestedBy      String    @db.VarChar(36)
+  backupReference  String    @db.VarChar(512)
+  status           String    @default("PENDING") @db.VarChar(30)
+  storageTargets   Json
+  attemptCount     Int       @default(0)
+  lastError        String?   @db.Text
+  requestedAt      DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  completedAt      DateTime?
+
+  @@index([tenantId, status])
+  @@index([status, updatedAt])
+  @@map("organisation_deletion_jobs")
 }
 
 model OrganisationVerification {
@@ -317,6 +337,7 @@ model User {
   phoneVerifiedAt   DateTime?
   failedLoginCount  Int         @default(0)
   lockedUntil       DateTime?
+  organisationSuspensionPreviousStatus String?     @db.VarChar(40)
   lastLoginAt       DateTime?
   lastLoginIp       String?     @db.VarChar(64)
   passwordChangedAt DateTime?
@@ -340,6 +361,7 @@ model User {
   createdExams       Examination[]            @relation("ExamCreatedBy")
   createdQuestions   Question[]               @relation("QuestionCreatedBy")
   evaluations        Evaluation[]
+  monitorAssignments ExaminationMonitorAssignment[]
   apiClients         ApiClient[]
   grantedPermissions IntegrationPermission[]
 
@@ -359,13 +381,16 @@ model UserProfile {
   avatarKey   String?  @db.VarChar(512)
   locale      String   @default("en") @db.VarChar(16)
   timezone    String   @default("UTC") @db.VarChar(64)
+  designation String?  @db.VarChar(160)
   preferences Json?
   updatedAt   DateTime @updatedAt
 
   @@map("user_profiles")
 }
 
-/** Verified external sign-in identities. A token never grants a platform role. */
+/**
+ * Verified external sign-in identities. A token never grants a platform role.
+ */
 model UserIdentity {
   id             String   @id @default(uuid()) @db.VarChar(36)
   tenantId       String?  @db.VarChar(36)
@@ -394,9 +419,12 @@ model OrganisationMembership {
   invitedBy    String?      @db.VarChar(36)
   joinedAt     DateTime?
   createdAt    DateTime     @default(now())
+  departmentId String?      @db.VarChar(36)
+  department   Department?  @relation(fields: [departmentId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, userId])
   @@index([userId, status])
+  @@index([tenantId, departmentId])
   @@map("organisation_memberships")
 }
 
@@ -554,6 +582,7 @@ model Department {
   parentId     String?      @db.VarChar(36)
   parent       Department?  @relation("DepartmentTree", fields: [parentId], references: [id])
   children     Department[] @relation("DepartmentTree")
+  memberships  OrganisationMembership[]
   headUserId   String?      @db.VarChar(36)
   createdAt    DateTime     @default(now())
 
@@ -613,6 +642,7 @@ model Examination {
   sections       ExaminationSection[]
   candidateExams CandidateExamination[]
   attempts       ExaminationAttempt[]
+  monitorAssignments    ExaminationMonitorAssignment[]
   candidateCredentials ExaminationCandidateCredential[]
   results        Result[]
   securityPolicy ExaminationSecurityPolicy?
@@ -881,6 +911,7 @@ model ExaminationAttempt {
   submittedAt   DateTime?
   score         Float?
   riskScore     Int           @default(0)
+  suspendedUntil DateTime?
   metadata      Json?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -897,6 +928,23 @@ model ExaminationAttempt {
   @@index([tenantId, status, createdAt])
   @@index([versionId])
   @@map("examination_attempts")
+}
+
+model ExaminationMonitorAssignment {
+  id            String       @id @default(uuid()) @db.VarChar(36)
+  tenantId      String       @db.VarChar(36)
+  examinationId String       @db.VarChar(36)
+  userId        String       @db.VarChar(36)
+  assignedBy    String       @db.VarChar(36)
+  assignedAt    DateTime     @default(now())
+  revokedAt     DateTime?
+  organisation  Organisation @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  examination   Examination  @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, examinationId, revokedAt])
+  @@index([tenantId, userId, revokedAt])
+  @@map("examination_monitor_assignments")
 }
 
 model CandidateAnswer {

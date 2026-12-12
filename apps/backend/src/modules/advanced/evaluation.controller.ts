@@ -16,9 +16,9 @@ export class EvaluationController {
 
   @Get('queue')
   @RequirePermissions(PERMISSIONS.ORG_EVALUATION_READ)
-  @ApiOperation({ summary: 'Submitted attempts awaiting subjective evaluation' })
+  @ApiOperation({ summary: 'Submitted attempts, student answers and evaluation queue' })
   queue(@CurrentPrincipal() principal: Principal) {
-    return this.evaluations.queue(principal.tenantId!);
+    return this.evaluations.queue(principal.tenantId!, principal);
   }
 
   @Get(':attemptId')
@@ -48,12 +48,12 @@ export class EvaluationController {
   @RequirePermissions(PERMISSIONS.ORG_EVALUATION_READ)
   @ApiOperation({ summary: 'Immutable marks-change history for an attempt' })
   history(@Param('attemptId') attemptId: string, @CurrentPrincipal() principal: Principal) {
-    return this.evaluations.markHistory(principal.tenantId!, attemptId);
+    return this.evaluations.markHistory(principal.tenantId!, attemptId, principal);
   }
 
   @Post(':attemptId/assign')
-  @RequirePermissions(PERMISSIONS.ORG_EVALUATION_MANAGE)
-  @ApiOperation({ summary: 'Assign subjective questions to evaluators, optionally blind' })
+  @RequirePermissions(PERMISSIONS.ORG_EVALUATION_ASSIGN)
+  @ApiOperation({ summary: 'Assign examination questions to evaluators, optionally blind' })
   assign(
     @Param('attemptId') attemptId: string,
     @Body() dto: AssignEvaluatorsDto,
