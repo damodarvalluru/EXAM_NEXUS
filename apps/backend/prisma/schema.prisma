@@ -942,8 +942,8 @@ model ExaminationMonitorAssignment {
   examination   Examination  @relation(fields: [examinationId], references: [id], onDelete: Cascade)
   user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([tenantId, examinationId, revokedAt])
-  @@index([tenantId, userId, revokedAt])
+  @@index([tenantId, examinationId, revokedAt], map: "exm_monitor_tenant_exam_revoked_idx")
+  @@index([tenantId, userId, revokedAt], map: "exm_monitor_tenant_user_revoked_idx")
   @@map("examination_monitor_assignments")
 }
 

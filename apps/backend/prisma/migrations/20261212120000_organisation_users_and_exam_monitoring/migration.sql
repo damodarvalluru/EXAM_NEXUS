@@ -1,6 +1,14 @@
+-- TiDB does not allow an index defined in the same ALTER statement to
+-- reference a column added by that statement (error 1072), so each schema
+-- change is applied as its own statement.
+
 ALTER TABLE `organisation_memberships`
-  ADD COLUMN `departmentId` VARCHAR(36) NULL,
-  ADD INDEX `organisation_memberships_tenantId_departmentId_idx` (`tenantId`, `departmentId`),
+  ADD COLUMN `departmentId` VARCHAR(36) NULL;
+
+ALTER TABLE `organisation_memberships`
+  ADD INDEX `organisation_memberships_tenantId_departmentId_idx` (`tenantId`, `departmentId`);
+
+ALTER TABLE `organisation_memberships`
   ADD CONSTRAINT `organisation_memberships_departmentId_fkey`
     FOREIGN KEY (`departmentId`) REFERENCES `departments`(`id`)
     ON DELETE SET NULL ON UPDATE CASCADE;
@@ -23,9 +31,10 @@ CREATE TABLE `examination_monitor_assignments` (
   `assignedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `revokedAt` DATETIME(3) NULL,
   PRIMARY KEY (`id`),
-  INDEX `examination_monitor_assignments_tenantId_examinationId_revokedAt_idx`
+  -- TiDB/MySQL identifier limit is 64 characters; keep these mapped names short.
+  INDEX `exm_monitor_tenant_exam_revoked_idx`
     (`tenantId`, `examinationId`, `revokedAt`),
-  INDEX `examination_monitor_assignments_tenantId_userId_revokedAt_idx`
+  INDEX `exm_monitor_tenant_user_revoked_idx`
     (`tenantId`, `userId`, `revokedAt`),
   CONSTRAINT `examination_monitor_assignments_tenantId_fkey`
     FOREIGN KEY (`tenantId`) REFERENCES `organisations`(`id`)
