@@ -1,11 +1,27 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ORGANISATION_DEPARTMENTS } from '@examnexus/shared';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { publicGet } from '../../lib/api-client';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { useAuth } from './AuthProvider';
+import { getIdTokenWithGoogle, isGoogleSignInConfigured } from './firebase';
 
 type LoginMode = 'ORG_ADMIN' | 'ORG_USER';
+
+interface ApprovedOrganisationOption {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+interface OrganisationDepartmentsResponse {
+  organisationId: string;
+  organisationName: string;
+  organisationSlug: string;
+  departments: Array<{ id: string; code: string | null; name: string }>;
+  roles: Array<{ id: string; name: string }>;
+}
 
 export function OrganisationSignInPage() {
   const [mode, setMode] = useState<LoginMode | null>(null);
@@ -16,8 +32,26 @@ export function OrganisationSignInPage() {
   const [departmentCode, setDepartmentCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const { login } = useAuth();
+  const [googleWorking, setGoogleWorking] = useState(false);
+  const { login, firebaseLogin } = useAuth();
   const navigate = useNavigate();
+  const googleConfigured = isGoogleSignInConfigured();
+
+  const approvedOrgs = useQuery({
+    queryKey: ['public', 'approved-organisations'],
+    queryFn: ({ signal }) => publicGet<ApprovedOrganisationOption[]>('/organisations/public/approved', { signal }),
+    enabled: mode === 'ORG_USER',
+  });
+
+  const orgCatalog = useQuery({
+    queryKey: ['public', 'organisation-departments', organisationSlug],
+    queryFn: ({ signal }) =>
+      publicGet<OrganisationDepartmentsResponse>(
+        `/organisations/public/${encodeURIComponent(organisationSlug)}/departments`,
+        { signal },
+      ),
+    enabled: mode === 'ORG_USER' && Boolean(organisationSlug),
+  });
 
   const submit = async () => {
     if (!mode) return;
@@ -46,6 +80,27 @@ export function OrganisationSignInPage() {
       setWorking(false);
     }
   };
+
+  const onGoogle = async () => {
+    setError(null);
+    setGoogleWorking(true);
+    try {
+      const idToken = await getIdTokenWithGoogle();
+      const result = await firebaseLogin(idToken);
+      if (result.status === 'MFA_REQUIRED') {
+        navigate('/mfa', { state: { from: '/org/dashboard' } });
+      } else {
+        navigate('/org/dashboard', { replace: true });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Google sign-in failed');
+    } finally {
+      setGoogleWorking(false);
+    }
+  };
+
+  const departments = orgCatalog.data?.departments ?? [];
+  const roles = orgCatalog.data?.roles ?? [];
 
   return (
     <div className="mx-auto max-w-md space-y-4 py-10">
@@ -96,53 +151,127 @@ export function OrganisationSignInPage() {
             {mode === 'ORG_USER' && (
               <>
                 <label className="block text-xs font-medium">
-                  Organisation slug
-                  <input
-                    className="input mt-1"
-                    autoComplete="organization"
-                    required
-                    value={organisationSlug}
-                    onChange={(event) => setOrganisationSlug(event.target.value)}
-                  />
-                </label>
-                <label className="block text-xs font-medium">
-                  Assigned role
-                  <input
-                    className="input mt-1"
-                    required
-                    placeholder="For example, EVALUATOR"
-                    value={roleName}
-                    onChange={(event) => setRoleName(event.target.value)}
-                  />
-                </label>
-                <label className="block text-xs font-medium">
-                  Department
+                  Approved organisation
                   <select
                     className="input mt-1"
                     required
-                    value={departmentCode}
-                    onChange={(event) => setDepartmentCode(event.target.value)}
+                    value={organisationSlug}
+                    onChange={(event) => {
+                      setOrganisationSlug(event.target.value);
+                      setDepartmentCode('');
+                      setRoleName('');
+                    }}
                   >
-                    <option value="">Select department</option>
-                    {ORGANISATION_DEPARTMENTS.map((department) => (
-                      <option key={department.code} value={department.code}>{department.name}</option>
+                    <option value="">
+                      {approvedOrgs.isLoading
+                        ? 'Loading approved organisations…'
+                        : 'Select approved organisation'}
+                    </option>
+                    {(approvedOrgs.data ?? []).map((org) => (
+                      <option key={org.id} value={org.slug}>
+                        {org.name} ({org.slug})
+                      </option>
                     ))}
                   </select>
                 </label>
+                {approvedOrgs.isError && (
+                  <p className="text-xs text-danger">
+                    Could not load approved organisations. Check backend connectivity.
+                  </p>
+                )}
+
+                {organisationSlug && (
+                  <>
+                    <label className="block text-xs font-medium">
+                      Department
+                      <select
+                        className="input mt-1"
+                        required
+                        disabled={orgCatalog.isLoading || departments.length === 0}
+                        value={departmentCode}
+                        onChange={(event) => setDepartmentCode(event.target.value)}
+                      >
+                        <option value="">
+                          {orgCatalog.isLoading
+                            ? 'Loading organisation departments…'
+                            : departments.length === 0
+                              ? 'No departments added by this organisation yet'
+                              : 'Select department'}
+                        </option>
+                        {departments
+                          .filter((department): department is { id: string; code: string; name: string } => Boolean(department.code))
+                          .map((department) => (
+                            <option key={department.id} value={department.code}>
+                              {department.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="block text-xs font-medium">
+                      Assigned role
+                      <select
+                        className="input mt-1"
+                        required
+                        disabled={orgCatalog.isLoading || roles.length === 0}
+                        value={roleName}
+                        onChange={(event) => setRoleName(event.target.value)}
+                      >
+                        <option value="">
+                          {orgCatalog.isLoading
+                            ? 'Loading assigned roles…'
+                            : 'Select assigned role'}
+                        </option>
+                        {roles.map((role) => (
+                          <option key={role.id} value={role.name}>
+                            {role.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {orgCatalog.isError && (
+                      <p className="text-xs text-danger">
+                        Could not fetch departments for the selected organisation.
+                      </p>
+                    )}
+                  </>
+                )}
               </>
             )}
-            {error && <p className="rounded-lg border border-danger/20 bg-danger/5 p-2 text-xs text-danger">{error}</p>}
-            <Button className="w-full" type="submit" disabled={working}>
-              {working ? 'Verifying…' : 'Sign in'}
+            {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={working || (mode === 'ORG_USER' && (!organisationSlug || !departmentCode || !roleName))}
+            >
+              {working ? 'Signing in…' : 'Sign in'}
             </Button>
+            {mode === 'ORG_ADMIN' && googleConfigured && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                disabled={googleWorking}
+                onClick={() => void onGoogle()}
+              >
+                {googleWorking ? 'Connecting to Google…' : 'Continue with Google'}
+              </Button>
+            )}
+            <div className="flex items-center justify-between text-xs text-muted">
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  setMode(null);
+                  setError(null);
+                }}
+              >
+                Back to login options
+              </button>
+              <Link to="/password/forgot" className="text-brand no-underline">
+                Forgot password?
+              </Link>
+            </div>
           </form>
-          <button
-            type="button"
-            className="mt-3 text-xs font-medium text-brand hover:underline"
-            onClick={() => { setMode(null); setError(null); }}
-          >
-            Back to sign-in options
-          </button>
         </Card>
       )}
     </div>

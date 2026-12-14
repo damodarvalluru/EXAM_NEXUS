@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Sparkles } from 'lucide-react';
+import { Eye, FileCheck2, Pencil, RotateCcw, Sparkles } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   PERMISSIONS,
@@ -117,6 +117,8 @@ function SuggestionCard({ suggestion, onApply }: { suggestion: AiSuggestionView;
   );
 }
 
+export type EvaluationActionMode = 'VIEW' | 'REVIEW' | 'EVALUATE' | 'REVALUATE';
+
 export function AdvancedEvaluationPage() {
   const { attemptId: paramAttemptId } = useParams();
   const navigate = useNavigate();
@@ -125,7 +127,9 @@ export function AdvancedEvaluationPage() {
   const queryClient = useQueryClient();
   const canManage = hasPermission(user?.permissions ?? [], PERMISSIONS.ORG_EVALUATION_MANAGE);
   const canAssign = hasPermission(user?.permissions ?? [], PERMISSIONS.ORG_EVALUATION_ASSIGN);
-  const [readOnly, setReadOnly] = useState(false);
+  const [actionMode, setActionMode] = useState<EvaluationActionMode>('EVALUATE');
+  const [selectedExamFilter, setSelectedExamFilter] = useState('');
+  const readOnly = actionMode === 'VIEW' || actionMode === 'REVIEW';
   const canEdit = canManage && !readOnly;
   const [drafts, setDrafts] = useState<DraftMap>({});
   const [suggestionMap, setSuggestionMap] = useState<Record<string, AiSuggestionView>>({});
@@ -145,7 +149,37 @@ export function AdvancedEvaluationPage() {
     queryFn: ({ signal }) => apiGet<EvaluationQueueItem[]>('/advanced/evaluations/queue', { signal }),
   });
 
-  const selectedAttemptId = paramAttemptId ?? queue.data?.[0]?.attemptId ?? null;
+  const queueItems = queue.data ?? [];
+  const examSummaries = useMemo(() => {
+    const grouped = new Map<string, {
+      examinationId: string;
+      title: string;
+      attendedCount: number;
+      evaluatedCount: number;
+      pendingCount: number;
+    }>();
+    for (const item of queueItems) {
+      const current = grouped.get(item.examinationId) ?? {
+        examinationId: item.examinationId,
+        title: item.examinationTitle,
+        attendedCount: 0,
+        evaluatedCount: 0,
+        pendingCount: 0,
+      };
+      current.attendedCount += 1;
+      if (item.evaluationCount > 0 || item.resultId) current.evaluatedCount += 1;
+      if (item.pendingSubjective > 0 || !item.resultId) current.pendingCount += 1;
+      grouped.set(item.examinationId, current);
+    }
+    return [...grouped.values()];
+  }, [queueItems]);
+
+  const filteredQueue = useMemo(
+    () => (selectedExamFilter ? queueItems.filter((item) => item.examinationId === selectedExamFilter) : queueItems),
+    [queueItems, selectedExamFilter],
+  );
+
+  const selectedAttemptId = paramAttemptId ?? filteredQueue[0]?.attemptId ?? queue.data?.[0]?.attemptId ?? null;
   const detail = useQuery({
     queryKey: ['advanced', 'evaluations', selectedAttemptId, blind],
     queryFn: ({ signal }) => {
@@ -179,7 +213,6 @@ export function AdvancedEvaluationPage() {
     setValidationError(null);
     setOutcome(null);
     setAssignments([]);
-    setReadOnly(false);
     setReopenReason('');
     setReopenQuestionIds([]);
   }, [detail.data]);
@@ -315,6 +348,15 @@ export function AdvancedEvaluationPage() {
     navigate(`/org/evaluation/advanced/${encodeURIComponent(attemptId)}`);
   };
 
+  const openAttemptInMode = (attemptId: string, mode: EvaluationActionMode) => {
+    setActionMode(mode);
+    setNotice(null);
+    setMutationError(null);
+    if (selectedAttemptId !== attemptId) {
+      navigate(`/org/evaluation/advanced/${encodeURIComponent(attemptId)}`);
+    }
+  };
+
   if (queue.isError) {
     return <AdvancedErrorBanner error={queue.error} onRetry={() => void queue.refetch()} />;
   }
@@ -332,34 +374,102 @@ export function AdvancedEvaluationPage() {
         Marks accept up to two decimal places; only a reviewer with evaluation management permission can submit a review.
       </AdvisoryNote>
 
+      <Card
+        title="Completed examinations & attended students"
+        subtitle="Select an examination to view attended students, inspect auto-generated marks, or launch Review, View, Evaluate, or Revaluate."
+      >
+        {queue.isLoading ? <LoadingRows count={3} /> : !examSummaries.length ? (
+          <EmptyState message="No completed student attempts have been submitted yet." />
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant={selectedExamFilter === '' ? 'primary' : 'secondary'}
+                onClick={() => setSelectedExamFilter('')}
+              >
+                All examinations ({queueItems.length} students)
+              </Button>
+              {examSummaries.map((summary) => (
+                <Button
+                  key={summary.examinationId}
+                  variant={selectedExamFilter === summary.examinationId ? 'primary' : 'secondary'}
+                  onClick={() => setSelectedExamFilter(summary.examinationId)}
+                >
+                  {summary.title} · {summary.attendedCount} attended ({summary.evaluatedCount} evaluated)
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+      </Card>
+
       <div className="grid gap-4 xl:grid-cols-3">
-        <Card title="Evaluation queue" subtitle="Submitted attempts and students are listed for review and evaluation.">
-          {queue.isLoading ? <LoadingRows count={6} /> : !queue.data?.length ? (
-            <EmptyState message="No attempts are waiting for evaluation." />
+        <Card title="Student examination attempts" subtitle="Choose Review, View, Evaluate, or Revaluate for any student attempt.">
+          {queue.isLoading ? <LoadingRows count={6} /> : !filteredQueue.length ? (
+            <EmptyState message="No attempts match the selected examination." />
           ) : (
             <div className="space-y-2">
-              {queue.data.map((item) => (
-                <button
-                  key={item.attemptId}
-                  type="button"
-                  onClick={() => selectAttempt(item.attemptId)}
-                  className={`w-full rounded-lg border p-3 text-left text-sm transition ${
-                    selectedAttemptId === item.attemptId ? 'border-brand bg-brand/5' : 'border-line hover:bg-surface-2'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium">{item.candidateName}</span>
-                    <Badge tone={statusTone(item.attemptStatus)}>{item.attemptStatus}</Badge>
+              {filteredQueue.map((item) => {
+                const canRevaluate = item.evaluationCount > 0 || Boolean(item.resultId);
+                return (
+                  <div
+                    key={item.attemptId}
+                    className={`rounded-lg border p-3 text-left text-sm transition ${
+                      selectedAttemptId === item.attemptId ? 'border-brand bg-brand/5' : 'border-line hover:bg-surface-2'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectAttempt(item.attemptId)}
+                      className="w-full text-left"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium">{item.candidateName}</span>
+                        <Badge tone={statusTone(item.attemptStatus)}>{item.attemptStatus}</Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-muted">{item.examinationTitle}</p>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                        <span>{item.pendingSubjective} subjective pending</span>
+                        <span>Auto/Current score: {item.score ?? '—'}/{item.totalMarks} marks</span>
+                        {item.resultStatus && <Badge tone={statusTone(item.resultStatus)}>{item.resultStatus}</Badge>}
+                      </div>
+                      <p className="mt-1 text-[11px] text-muted">Submitted {formatDate(item.submittedAt)}</p>
+                    </button>
+                    <div className="mt-2 flex flex-wrap gap-1.5 border-t border-line/60 pt-2">
+                      <Button
+                        variant={selectedAttemptId === item.attemptId && actionMode === 'REVIEW' ? 'primary' : 'ghost'}
+                        onClick={() => openAttemptInMode(item.attemptId, 'REVIEW')}
+                      >
+                        <FileCheck2 size={13} /> Review
+                      </Button>
+                      <Button
+                        variant={selectedAttemptId === item.attemptId && actionMode === 'VIEW' ? 'primary' : 'ghost'}
+                        onClick={() => openAttemptInMode(item.attemptId, 'VIEW')}
+                      >
+                        <Eye size={13} /> View
+                      </Button>
+                      {canManage && (
+                        <>
+                          <Button
+                            variant={selectedAttemptId === item.attemptId && actionMode === 'EVALUATE' ? 'primary' : 'secondary'}
+                            onClick={() => openAttemptInMode(item.attemptId, 'EVALUATE')}
+                          >
+                            <Pencil size={13} /> Evaluate
+                          </Button>
+                          <Button
+                            variant={selectedAttemptId === item.attemptId && actionMode === 'REVALUATE' ? 'primary' : 'secondary'}
+                            disabled={!canRevaluate}
+                            title={canRevaluate ? 'Revaluate marks and preserve history' : 'Evaluate attempt first before revaluation'}
+                            onClick={() => openAttemptInMode(item.attemptId, 'REVALUATE')}
+                          >
+                            <RotateCcw size={13} /> Revaluate
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs text-muted">{item.examinationTitle}</p>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                    <span>{item.pendingSubjective} subjective pending</span>
-                    <span>{item.score ?? '—'}/{item.totalMarks} marks</span>
-                    {item.resultStatus && <Badge tone={statusTone(item.resultStatus)}>{item.resultStatus}</Badge>}
-                  </div>
-                  <p className="mt-1 text-[11px] text-muted">Submitted {formatDate(item.submittedAt)}</p>
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>
@@ -389,6 +499,17 @@ export function AdvancedEvaluationPage() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={actionMode === 'REVALUATE' ? 'warning' : actionMode === 'EVALUATE' ? 'success' : 'neutral'}>
+                    Mode: {actionMode}
+                  </Badge>
+                  <span className="text-xs text-muted">
+                    {actionMode === 'REVIEW' && 'Review mode — inspect questions, answers, and marks without modifying scores.'}
+                    {actionMode === 'VIEW' && 'View mode — strict read-only inspection of the student examination attempt.'}
+                    {actionMode === 'EVALUATE' && 'Evaluate mode — inspect auto-generated marks and update question scores.'}
+                    {actionMode === 'REVALUATE' && 'Revaluate mode — record revised marks while preserving all prior evaluation records and audit history.'}
+                  </span>
+                </div>
                 <label className="flex items-center gap-2 text-xs">
                   <input
                     type="checkbox"
@@ -399,7 +520,11 @@ export function AdvancedEvaluationPage() {
                 </label>
                 {canManage && (
                   <label className="flex items-center gap-2 text-xs">
-                    <input type="checkbox" checked={readOnly} onChange={(event) => setReadOnly(event.target.checked)} />
+                    <input
+                      type="checkbox"
+                      checked={readOnly}
+                      onChange={(event) => setActionMode(event.target.checked ? 'VIEW' : 'EVALUATE')}
+                    />
                     View without editing marks
                   </label>
                 )}
@@ -470,23 +595,47 @@ export function AdvancedEvaluationPage() {
                             <p className="text-xs font-semibold uppercase tracking-wide text-muted">Assign this question</p>
                             <div className="mt-2 flex flex-wrap items-end gap-3">
                               <div className="min-w-[240px] flex-1">
-                                <label className="mb-1 block text-xs font-medium" htmlFor={`evaluator-${answer.questionId}`}>
-                                  Evaluator user ID
+                                <label className="mb-1 block text-xs font-medium" htmlFor={`evaluator-select-${answer.questionId}`}>
+                                  Assign evaluation agent
                                 </label>
-                                <input
-                                  id={`evaluator-${answer.questionId}`}
-                                  list="evaluator-options"
-                                  className="input"
-                                  placeholder="Select or paste a user ID"
-                                  value={assignmentDrafts[answer.questionId]?.evaluatorId ?? ''}
-                                  onChange={(event) => setAssignmentDrafts((current) => ({
-                                    ...current,
-                                    [answer.questionId]: {
-                                      evaluatorId: event.target.value,
-                                      blind: current[answer.questionId]?.blind ?? true,
-                                    },
-                                  }))}
-                                />
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  <select
+                                    id={`evaluator-select-${answer.questionId}`}
+                                    className="input"
+                                    value={assignmentDrafts[answer.questionId]?.evaluatorId ?? ''}
+                                    onChange={(event) => setAssignmentDrafts((current) => ({
+                                      ...current,
+                                      [answer.questionId]: {
+                                        evaluatorId: event.target.value,
+                                        blind: current[answer.questionId]?.blind ?? true,
+                                      },
+                                    }))}
+                                  >
+                                    <option value="">Choose organisation evaluator</option>
+                                    {(members.data?.items ?? [])
+                                      .filter((m) => m.status === 'ACTIVE')
+                                      .map((member) => (
+                                        <option key={member.userId} value={member.userId}>
+                                          {[member.firstName, member.lastName].filter(Boolean).join(' ') || member.email}
+                                          {member.departmentName ? ` (${member.departmentName})` : ''}
+                                        </option>
+                                      ))}
+                                  </select>
+                                  <input
+                                    id={`evaluator-${answer.questionId}`}
+                                    list="evaluator-options"
+                                    className="input"
+                                    placeholder="Or enter evaluator user ID"
+                                    value={assignmentDrafts[answer.questionId]?.evaluatorId ?? ''}
+                                    onChange={(event) => setAssignmentDrafts((current) => ({
+                                      ...current,
+                                      [answer.questionId]: {
+                                        evaluatorId: event.target.value,
+                                        blind: current[answer.questionId]?.blind ?? true,
+                                      },
+                                    }))}
+                                  />
+                                </div>
                               </div>
                               <label className="flex items-center gap-2 pb-2 text-xs">
                                 <input
@@ -662,19 +811,25 @@ export function AdvancedEvaluationPage() {
               {canEdit && detail.data.answers.length > 0 && (
                 <div className="space-y-3 border-t border-line pt-4">
                   <div>
-                    <label className="mb-1 block text-xs font-medium" htmlFor="review-note">Review note (optional)</label>
+                    <label className="mb-1 block text-xs font-medium" htmlFor="review-note">
+                      {actionMode === 'REVALUATE' ? 'Revaluation reason / note' : 'Review note (optional)'}
+                    </label>
                     <textarea
                       id="review-note"
                       className="input"
                       rows={2}
                       value={note}
                       onChange={(event) => setNote(event.target.value)}
-                      placeholder="Context for other reviewers"
+                      placeholder={actionMode === 'REVALUATE' ? 'Record the reason for revaluating these marks' : 'Context for other reviewers'}
                     />
                   </div>
                   {validationError && <p className="text-xs text-danger">{validationError}</p>}
                   <Button disabled={reviewMutation.isPending} onClick={submitReview}>
-                    {reviewMutation.isPending ? 'Submitting review…' : 'Submit review'}
+                    {reviewMutation.isPending
+                      ? 'Submitting…'
+                      : actionMode === 'REVALUATE'
+                        ? 'Save revaluated marks'
+                        : 'Submit review'}
                   </Button>
                   <p className="text-xs text-muted">
                     REVISION returns an answer for re-evaluation; COMPLETED records the marks shown above.

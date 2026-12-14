@@ -280,13 +280,13 @@ export function ProctoringPage() {
                             <div className="flex gap-2">
                               <Button
                                 variant="secondary"
-                                onClick={() => navigate(`/org/proctoring/${encodeURIComponent(attempt.attemptId)}`)}
+                                onClick={() => navigate(`/org/proctoring/${encodeURIComponent(attempt.attemptId)}?focus=activity`)}
                               >
                                 Review Activity
                               </Button>
                               <Button
                                 variant="ghost"
-                                onClick={() => navigate(`/org/proctoring/${encodeURIComponent(attempt.attemptId)}`)}
+                                onClick={() => navigate(`/org/proctoring/${encodeURIComponent(attempt.attemptId)}?focus=student`)}
                               >
                                 View Student Details
                               </Button>
@@ -370,29 +370,40 @@ export function ProctoringPage() {
         </Card>
 
         <div className="space-y-4 xl:col-span-2">
-          <Card title="Attempt detail">
+          <Card title="Student & attempt details">
             {!selectedAttemptId ? <EmptyState message="Select an attempt to continue." /> : detail.isError ? (
               <AdvancedErrorBanner error={detail.error} onRetry={() => void detail.refetch()} />
             ) : detail.isLoading || !detail.data ? <LoadingRows count={8} /> : (
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-lg border border-line bg-surface-2 p-3">
-                    <p className="text-xs text-muted">Candidate</p>
+                    <p className="text-xs text-muted">Student / Candidate</p>
                     <p className="mt-1 text-sm font-medium">{detail.data.candidateName}</p>
+                    <p className="mt-0.5 font-mono text-[11px] text-muted">{detail.data.candidateCode}</p>
+                  </div>
+                  <div className="rounded-lg border border-line bg-surface-2 p-3">
+                    <p className="text-xs text-muted">Examination & status</p>
+                    <p className="mt-1 text-sm font-medium">{detail.data.examinationTitle}</p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      {detail.data.status}
+                      {detail.data.suspendedUntil && Date.parse(detail.data.suspendedUntil) > Date.now()
+                        ? ` · Suspended until ${formatDate(detail.data.suspendedUntil)}`
+                        : ''}
+                    </p>
                   </div>
                   <div className="rounded-lg border border-line bg-surface-2 p-3">
                     <p className="text-xs text-muted">Attempt risk score</p>
                     <p className="mt-1 text-sm font-medium">{detail.data.riskScore} <span className="text-xs text-muted">(advisory)</span></p>
                   </div>
                   <div className="rounded-lg border border-line bg-surface-2 p-3">
-                    <p className="text-xs text-muted">Session profile</p>
+                    <p className="text-xs text-muted">Session profile & device</p>
                     <p className="mt-1 text-sm font-medium">{detail.data.session?.securityProfile ?? 'No session recorded'}</p>
-                  </div>
-                  <div className="rounded-lg border border-line bg-surface-2 p-3">
-                    <p className="text-xs text-muted">Device</p>
-                    <p className="mt-1 break-all text-sm font-medium">{detail.data.session?.deviceId ?? '—'}</p>
+                    <p className="mt-0.5 break-all text-[11px] text-muted">{detail.data.session?.deviceId ?? '—'}</p>
                   </div>
                 </div>
+                <p className="rounded-lg border border-line bg-surface-2/60 p-2.5 text-xs text-muted">
+                  Browser monitoring captures focus/visibility shifts (tab switching, window blur, fullscreen exit), clipboard/shortcut interactions, and network disconnects without video recording. OS-level external applications (e.g. external Chrome tabs or Google Lens) are recorded only as focus-loss / interaction signals unless a managed kiosk or browser extension integration supplies native telemetry.
+                </p>
 
                 {detail.data.session && (
                   <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">

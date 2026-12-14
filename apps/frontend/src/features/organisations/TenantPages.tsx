@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   DEFAULT_STUDENT_LOGIN_CONFIG,
+  ORGANISATION_DEPARTMENTS,
   PASSWORD_REQUIREMENTS,
   PERMISSIONS,
   isStrongPassword,
@@ -461,13 +462,23 @@ export function TenantUsersPage() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [departmentForm, setDepartmentForm] = useState({ name: '', code: '' });
+  const [editingDepartmentId, setEditingDepartmentId] = useState<string | null>(null);
+  const [editDepartmentDraft, setEditDepartmentDraft] = useState({ name: '', code: '' });
+  const [departmentError, setDepartmentError] = useState<string | null>(null);
+  const [departmentNotice, setDepartmentNotice] = useState<string | null>(null);
+  const [setupMode, setSetupMode] = useState<'PASSWORD' | 'INVITE'>('PASSWORD');
   const [invite, setInvite] = useState({
     email: '',
+    username: '',
     firstName: '',
     lastName: '',
     departmentCode: '',
     designation: '',
     roleNames: [] as string[],
+    password: '',
+    mustChangePassword: true,
+    status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
   });
   const [memberDrafts, setMemberDrafts] = useState<Record<string, {
     firstName: string;
@@ -496,10 +507,45 @@ export function TenantUsersPage() {
   });
   const departments = useQuery({
     queryKey: ['tenant', 'departments'],
-    queryFn: ({ signal }) => apiGet<Array<{ id: string; code: string; name: string }>>('/organisations/me/departments', { signal }),
+    queryFn: ({ signal }) =>
+      apiGet<Array<{ id: string; code: string; name: string; memberCount?: number }>>('/organisations/me/departments', { signal }),
   });
 
   const invalidate = async () => queryClient.invalidateQueries({ queryKey: ['tenant', 'users'] });
+  const invalidateDepartments = async () =>
+    queryClient.invalidateQueries({ queryKey: ['tenant', 'departments'] });
+
+  const createDepartmentMutation = useMutation({
+    mutationFn: (payload: { name: string; code?: string }) =>
+      apiPost<{ id: string; code: string; name: string }>('/organisations/me/departments', payload),
+    onSuccess: async (created) => {
+      setDepartmentError(null);
+      setDepartmentNotice(`Department "${created.name}" (${created.code}) added.`);
+      setDepartmentForm({ name: '', code: '' });
+      await invalidateDepartments();
+    },
+    onError: (cause) => setDepartmentError(cause instanceof Error ? cause.message : 'Department creation failed'),
+  });
+  const updateDepartmentMutation = useMutation({
+    mutationFn: ({ id, name, code }: { id: string; name: string; code: string }) =>
+      apiPatch<{ id: string; code: string; name: string }>(`/organisations/me/departments/${id}`, { name, code }),
+    onSuccess: async () => {
+      setDepartmentError(null);
+      setDepartmentNotice('Department updated.');
+      setEditingDepartmentId(null);
+      await Promise.all([invalidateDepartments(), invalidate()]);
+    },
+    onError: (cause) => setDepartmentError(cause instanceof Error ? cause.message : 'Department update failed'),
+  });
+  const deleteDepartmentMutation = useMutation({
+    mutationFn: (id: string) => apiDelete(`/organisations/me/departments/${id}`),
+    onSuccess: async () => {
+      setDepartmentError(null);
+      setDepartmentNotice('Department removed.');
+      await invalidateDepartments();
+    },
+    onError: (cause) => setDepartmentError(cause instanceof Error ? cause.message : 'Could not delete department'),
+  });
   useEffect(() => {
     if (!users.data) return;
     setMemberDrafts((current) => {
@@ -518,18 +564,45 @@ export function TenantUsersPage() {
     });
   }, [users.data]);
   const inviteMutation = useMutation({
-    mutationFn: () => apiPost<{
-      userId: string;
-      inviteToken?: string;
-      notificationStatus: 'SENT' | 'QUEUED' | 'FAILED';
-    }>('/organisations/me/users', invite),
+    mutationFn: () =>
+      apiPost<{
+        userId: string;
+        inviteToken?: string;
+        notificationStatus: 'SENT' | 'QUEUED' | 'FAILED';
+      }>('/organisations/me/users', {
+        email: invite.email,
+        ...(invite.username.trim() ? { username: invite.username.trim() } : {}),
+        firstName: invite.firstName,
+        lastName: invite.lastName,
+        departmentCode: invite.departmentCode,
+        designation: invite.designation,
+        roleNames: invite.roleNames,
+        ...(setupMode === 'PASSWORD'
+          ? {
+              password: invite.password,
+              mustChangePassword: invite.mustChangePassword,
+              status: invite.status,
+            }
+          : {}),
+      }),
     onSuccess: async (result) => {
       setError(null);
       setInviteResult(result);
-      setInvite({ email: '', firstName: '', lastName: '', departmentCode: '', designation: '', roleNames: [] });
-      await invalidate();
+      setInvite({
+        email: '',
+        username: '',
+        firstName: '',
+        lastName: '',
+        departmentCode: '',
+        designation: '',
+        roleNames: [],
+        password: '',
+        mustChangePassword: true,
+        status: 'ACTIVE',
+      });
+      await Promise.all([invalidate(), invalidateDepartments()]);
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Invite failed'),
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'User creation failed'),
   });
   const statusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => apiPost(`/organisations/me/users/${id}/status`, { status }),
@@ -553,39 +626,265 @@ export function TenantUsersPage() {
       void departments.refetch();
     }} />;
   }
+  const departmentList = departments.data ?? [];
+  const existingDeptCodes = new Set(departmentList.map((dept) => dept.code.toUpperCase()));
+  const missingStandardDepartments = ORGANISATION_DEPARTMENTS.filter(
+    (dept) => !existingDeptCodes.has(dept.code),
+  );
+  const directPasswordValid = setupMode !== 'PASSWORD' || isStrongPassword(invite.password);
+
   return (
     <div className="space-y-5">
-      <PageHeader title="Organisation users" subtitle="Members, invitations and role assignments in this tenant." />
-      <Card title="Invite a user">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <input className="input" placeholder="Email" value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} />
-          <input className="input" placeholder="First name" value={invite.firstName} onChange={(event) => setInvite({ ...invite, firstName: event.target.value })} />
-          <input className="input" placeholder="Last name" value={invite.lastName} onChange={(event) => setInvite({ ...invite, lastName: event.target.value })} />
-          <input className="input" placeholder="Designation" value={invite.designation} onChange={(event) => setInvite({ ...invite, designation: event.target.value })} />
-          <select className="input" value={invite.departmentCode} onChange={(event) => setInvite({ ...invite, departmentCode: event.target.value })}>
-            <option value="">Select department</option>
-            {(departments.data ?? []).map((department) => <option key={department.id} value={department.code}>{department.name}</option>)}
-          </select>
-          <select
-            className="input"
-            multiple
-            value={invite.roleNames}
-            onChange={(event) => setInvite({ ...invite, roleNames: Array.from(event.target.selectedOptions).map((option) => option.value) })}
-          >
-            {(roles.data ?? []).map((role) => <option key={role.id} value={role.name}>{role.name}</option>)}
-          </select>
+      <PageHeader
+        title="Add Users & Departments"
+        subtitle="Step 1: Add your organisation departments. Step 2: Add and manage users under those departments."
+      />
+
+      <Card
+        title="Step 1 — Add & manage departments"
+        subtitle="Create departments for your organisation first so users can be assigned to them."
+      >
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <input
+              className="input sm:col-span-2"
+              placeholder="Department name (e.g. Evaluation Department)"
+              value={departmentForm.name}
+              onChange={(event) => setDepartmentForm({ ...departmentForm, name: event.target.value })}
+            />
+            <input
+              className="input"
+              placeholder="Code (optional, e.g. EVALUATION)"
+              value={departmentForm.code}
+              onChange={(event) => setDepartmentForm({ ...departmentForm, code: event.target.value })}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={createDepartmentMutation.isPending || !departmentForm.name.trim()}
+              onClick={() =>
+                createDepartmentMutation.mutate({
+                  name: departmentForm.name.trim(),
+                  ...(departmentForm.code.trim() ? { code: departmentForm.code.trim() } : {}),
+                })
+              }
+            >
+              <Plus size={15} /> Add department
+            </Button>
+            {missingStandardDepartments.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-muted">Quick-add standard department:</span>
+                {missingStandardDepartments.map((dept) => (
+                  <Button
+                    key={dept.code}
+                    variant="secondary"
+                    disabled={createDepartmentMutation.isPending}
+                    onClick={() => createDepartmentMutation.mutate({ name: dept.name, code: dept.code })}
+                  >
+                    + {dept.name}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          {departmentNotice && <p className="text-xs text-success">{departmentNotice}</p>}
+          {departmentError && <p className="text-xs text-danger">{departmentError}</p>}
+
+          {departmentList.length === 0 ? (
+            <EmptyState message="No departments configured yet. Add your first department above before adding users." />
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-line">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line bg-surface-2 uppercase tracking-wide text-muted">
+                    <th className="p-2.5">Department name</th>
+                    <th className="p-2.5">Code</th>
+                    <th className="p-2.5">Members</th>
+                    <th className="p-2.5">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {departmentList.map((dept) => (
+                    <tr key={dept.id} className="border-b border-line/60 last:border-0">
+                      <td className="p-2.5">
+                        {editingDepartmentId === dept.id ? (
+                          <input
+                            className="input py-1 text-xs"
+                            value={editDepartmentDraft.name}
+                            onChange={(e) => setEditDepartmentDraft({ ...editDepartmentDraft, name: e.target.value })}
+                          />
+                        ) : (
+                          <span className="font-medium">{dept.name}</span>
+                        )}
+                      </td>
+                      <td className="p-2.5 font-mono">
+                        {editingDepartmentId === dept.id ? (
+                          <input
+                            className="input py-1 text-xs"
+                            value={editDepartmentDraft.code}
+                            onChange={(e) => setEditDepartmentDraft({ ...editDepartmentDraft, code: e.target.value })}
+                          />
+                        ) : (
+                          dept.code
+                        )}
+                      </td>
+                      <td className="p-2.5">{dept.memberCount ?? 0}</td>
+                      <td className="p-2.5">
+                        {editingDepartmentId === dept.id ? (
+                          <div className="flex gap-1.5">
+                            <Button
+                              variant="secondary"
+                              disabled={updateDepartmentMutation.isPending}
+                              onClick={() => updateDepartmentMutation.mutate({ id: dept.id, ...editDepartmentDraft })}
+                            >
+                              Save
+                            </Button>
+                            <Button variant="ghost" onClick={() => setEditingDepartmentId(null)}>Cancel</Button>
+                          </div>
+                        ) : (
+                          <div className="flex gap-1.5">
+                            <Button
+                              variant="ghost"
+                              onClick={() => {
+                                setEditingDepartmentId(dept.id);
+                                setEditDepartmentDraft({ name: dept.name, code: dept.code });
+                              }}
+                            >
+                              <Pencil size={13} /> Edit
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              disabled={deleteDepartmentMutation.isPending || (dept.memberCount ?? 0) > 0}
+                              title={(dept.memberCount ?? 0) > 0 ? 'Reassign users before deleting' : 'Delete department'}
+                              onClick={() => deleteDepartmentMutation.mutate(dept.id)}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
+      </Card>
+
+      <Card
+        title="Step 2 — Add user under an organisation department"
+        subtitle="Assign a department added in Step 1, designation, role/permissions, and credentials or invitation link."
+      >
+        {departmentList.length === 0 && (
+          <p className="mb-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
+            Add at least one department in Step 1 before creating or inviting department users.
+          </p>
+        )}
+        <div className="mb-3 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant={setupMode === 'PASSWORD' ? 'primary' : 'secondary'}
+            onClick={() => setSetupMode('PASSWORD')}
+          >
+            Create active user with password
+          </Button>
+          <Button
+            type="button"
+            variant={setupMode === 'INVITE' ? 'primary' : 'secondary'}
+            onClick={() => setSetupMode('INVITE')}
+          >
+            Send account invitation link
+          </Button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <input className="input" placeholder="Email *" value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} />
+          <input className="input" placeholder="Username (optional)" value={invite.username} onChange={(event) => setInvite({ ...invite, username: event.target.value })} />
+          <input className="input" placeholder="First name *" value={invite.firstName} onChange={(event) => setInvite({ ...invite, firstName: event.target.value })} />
+          <input className="input" placeholder="Last name *" value={invite.lastName} onChange={(event) => setInvite({ ...invite, lastName: event.target.value })} />
+          <input className="input" placeholder="Designation *" value={invite.designation} onChange={(event) => setInvite({ ...invite, designation: event.target.value })} />
+          <select className="input" value={invite.departmentCode} onChange={(event) => setInvite({ ...invite, departmentCode: event.target.value })}>
+            <option value="">Select organisation department *</option>
+            {departmentList.map((department) => <option key={department.id} value={department.code}>{department.name}</option>)}
+          </select>
+          {setupMode === 'PASSWORD' && (
+            <>
+              <input
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Initial password *"
+                value={invite.password}
+                onChange={(event) => setInvite({ ...invite, password: event.target.value })}
+              />
+              <select
+                className="input"
+                value={invite.status}
+                onChange={(event) => setInvite({ ...invite, status: event.target.value as 'ACTIVE' | 'INACTIVE' })}
+              >
+                <option value="ACTIVE">Account status: ACTIVE</option>
+                <option value="INACTIVE">Account status: INACTIVE</option>
+              </select>
+            </>
+          )}
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs text-muted">Assigned role(s) & permissions (Ctrl/Cmd + click for multiple)</label>
+            <select
+              className="input min-h-24 w-full"
+              multiple
+              value={invite.roleNames}
+              onChange={(event) => setInvite({ ...invite, roleNames: Array.from(event.target.selectedOptions).map((option) => option.value) })}
+            >
+              {(roles.data ?? [])
+                .filter((role) => role.name !== 'CANDIDATE')
+                .map((role) => (
+                  <option key={role.id} value={role.name}>
+                    {role.name} ({role.permissions.length} permissions)
+                  </option>
+                ))}
+            </select>
+          </div>
+        </div>
+        {setupMode === 'PASSWORD' && (
+          <div className="mt-2 space-y-1">
+            <p className="text-[11px] text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={invite.mustChangePassword}
+                onChange={(event) => setInvite({ ...invite, mustChangePassword: event.target.checked })}
+              />
+              Require user to change password on first login
+            </label>
+          </div>
+        )}
         {error && <p className="mt-2 text-xs text-danger">{error}</p>}
         {inviteResult && (
           <div className="mt-2 rounded-lg border border-success/30 bg-success/10 p-2 text-xs text-success">
-            Invitation {inviteResult.notificationStatus.toLowerCase()} for user <code className="font-mono">{inviteResult.userId}</code>.
-            {inviteResult.inviteToken && (
-              <span> Accept link: <Link className="underline" to={`/invitations/accept?token=${encodeURIComponent(inviteResult.inviteToken)}`}>/invitations/accept?token={inviteResult.inviteToken}</Link></span>
-            )}
+            {setupMode === 'PASSWORD'
+              ? <>User created (<code className="font-mono">{inviteResult.userId}</code>). They can now sign in via User Login under your selected organisation and department.</>
+              : <>Invitation {inviteResult.notificationStatus.toLowerCase()} for user <code className="font-mono">{inviteResult.userId}</code>.
+                {inviteResult.inviteToken && (
+                  <span> Accept link: <Link className="underline" to={`/invitations/accept?token=${encodeURIComponent(inviteResult.inviteToken)}`}>/invitations/accept?token={inviteResult.inviteToken}</Link></span>
+                )}</>}
           </div>
         )}
-        <Button className="mt-3" disabled={inviteMutation.isPending || !invite.email || !invite.designation.trim() || !invite.departmentCode || invite.roleNames.length === 0} onClick={() => inviteMutation.mutate()}>
-          <Plus size={15} /> Send invitation
+        <Button
+          className="mt-3"
+          disabled={
+            inviteMutation.isPending ||
+            departmentList.length === 0 ||
+            !invite.email ||
+            !invite.firstName.trim() ||
+            !invite.lastName.trim() ||
+            !invite.designation.trim() ||
+            !invite.departmentCode ||
+            invite.roleNames.length === 0 ||
+            !directPasswordValid
+          }
+          onClick={() => inviteMutation.mutate()}
+        >
+          <Plus size={15} /> {setupMode === 'PASSWORD' ? 'Add user' : 'Send invitation'}
         </Button>
       </Card>
       <Card>

@@ -16,6 +16,7 @@ import {
   CandidateImportDto,
   CandidateImportPreviewDto,
   CreateCandidateDto,
+  CreateDepartmentDto,
   CreateRoleDto,
   DocumentUploadDto,
   InviteUserDto,
@@ -24,6 +25,7 @@ import {
   RegisterOrganisationDto,
   ReviewOrganisationDto,
   UpdateCandidateStatusDto,
+  UpdateDepartmentDto,
   UpdateOrganisationUserDto,
   UpdateOrganisationDto,
   UpdateResultDisplayConfigDto,
@@ -51,6 +53,20 @@ export class OrganisationsController {
   @ApiOperation({ summary: 'Accept an organisation invitation and set a password' })
   acceptInvitation(@Body() dto: AcceptInvitationDto) {
     return this.organisations.acceptInvitation(dto);
+  }
+
+  @Public()
+  @Get('public/approved')
+  @ApiOperation({ summary: 'Public list of approved organisations for user login selection' })
+  listPublicApproved() {
+    return this.organisations.listPublicApprovedOrganisations();
+  }
+
+  @Public()
+  @Get('public/:slug/departments')
+  @ApiOperation({ summary: 'Public list of departments and staff roles for a selected approved organisation' })
+  listPublicDepartments(@Param('slug') slug: string) {
+    return this.organisations.listPublicOrganisationDepartments(slug);
   }
 
   @Public()
@@ -158,6 +174,49 @@ export class OrganisationsController {
   @ApiOperation({ summary: 'List the organisation department catalogue' })
   listDepartments(@CurrentPrincipal() principal: Principal) {
     return this.organisations.listDepartments(principal.tenantId!);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_USERS_MANAGE)
+  @Post('me/departments')
+  @ApiOperation({ summary: 'Create a department inside the current organisation' })
+  createDepartment(
+    @Body() dto: CreateDepartmentDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.createDepartment(principal.tenantId!, dto, principal, request);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_USERS_MANAGE)
+  @Patch('me/departments/:departmentId')
+  @ApiOperation({ summary: 'Update an organisation department' })
+  updateDepartment(
+    @Param('departmentId') departmentId: string,
+    @Body() dto: UpdateDepartmentDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.updateDepartment(
+      principal.tenantId!,
+      departmentId,
+      dto,
+      principal,
+      request,
+    );
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_USERS_MANAGE)
+  @Delete('me/departments/:departmentId')
+  @ApiOperation({ summary: 'Delete an unused organisation department' })
+  deleteDepartment(
+    @Param('departmentId') departmentId: string,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.organisations.deleteDepartment(principal.tenantId!, departmentId, principal, request);
   }
 
   @TenantScoped()

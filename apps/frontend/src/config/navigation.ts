@@ -72,7 +72,7 @@ export const NAV_ITEMS: NavItem[] = [
 export const TENANT_NAV_ITEMS: NavItem[] = [
   { slug: 'tenant-dashboard', label: 'Organisation Dashboard', phase: 3, icon: LayoutDashboard, path: '/org/dashboard', tenant: true },
   { slug: 'tenant-profile', label: 'Organisation Profile', phase: 3, icon: Building2, path: '/org/profile', tenant: true },
-  { slug: 'tenant-users', label: 'Organisation Users', phase: 3, icon: Users, path: '/org/users', tenant: true },
+  { slug: 'tenant-users', label: 'Add Users', phase: 3, icon: Users, path: '/org/users', tenant: true },
   { slug: 'tenant-roles', label: 'Organisation Roles', phase: 3, icon: Shield, path: '/org/roles', tenant: true },
   { slug: 'tenant-candidates', label: 'Candidates', phase: 3, icon: UserCheck, path: '/org/candidates', tenant: true },
   { slug: 'tenant-notifications', label: 'Student Notifications', phase: 3, icon: Bell, path: '/org/notifications', tenant: true },

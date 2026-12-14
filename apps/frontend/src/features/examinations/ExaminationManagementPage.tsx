@@ -15,6 +15,7 @@ import {
   type ExaminationAccessLinkView,
   type QuestionBankItemView,
   type QuestionBankView,
+  type ResultDisplayConfig,
   type ResultLinkView,
 } from '@examnexus/shared';
 import { apiGet, apiPatch, apiPost } from '../../lib/api-client';
@@ -214,6 +215,10 @@ export function ExaminationManagementPage() {
     queryKey: ['examinations', 'candidates'],
     queryFn: ({ signal }) => apiGet<{ items: CandidateView[]; total: number }>('/organisations/me/candidates?pageSize=200', { signal }),
   });
+  const resultSettings = useQuery({
+    queryKey: ['tenant', 'result-settings'],
+    queryFn: ({ signal }) => apiGet<ResultDisplayConfig>('/organisations/me/result-settings', { signal }),
+  });
   const eligibility = useQuery({
     queryKey: ['examinations', 'eligibility', selectedExamId],
     enabled: Boolean(selectedExamId),
@@ -288,6 +293,22 @@ export function ExaminationManagementPage() {
     onSuccess: async (updated) => {
       setNotice(`Student login configuration saved for "${updated.title}".`);
       await refreshExams();
+    },
+  });
+
+  const saveResultDisplayMode = useMutation({
+    mutationFn: (showResultImmediately: boolean) =>
+      apiPatch<ResultDisplayConfig>('/organisations/me/result-settings', {
+        ...(resultSettings.data ?? {}),
+        showResultImmediately,
+      }),
+    onSuccess: async (updated) => {
+      setNotice(
+        updated.showResultImmediately
+          ? 'Result display configured: scores will be shown immediately after examination submission.'
+          : 'Result display configured: scores will NOT be shown immediately after submission.',
+      );
+      await queryClient.invalidateQueries({ queryKey: ['tenant', 'result-settings'] });
     },
   });
 
@@ -384,7 +405,9 @@ export function ExaminationManagementPage() {
     setStatus.error ??
     saveEligibility.error ??
     saveLoginConfig.error ??
+    saveResultDisplayMode.error ??
     createCredentials.error;
+  const resultDisplayConfigured = typeof resultSettings.data?.showResultImmediately === 'boolean';
 
   const selectedCandidate = (candidates.data?.items ?? []).find((c) => c.id === credentials.candidateId);
   const selectedCreateMarks = allQuestions
@@ -494,6 +517,42 @@ export function ExaminationManagementPage() {
       )}
       {(exams.isLoading || banks.isLoading || questions.isLoading || candidates.isLoading) ? <LoadingRows count={8} /> : (
         <>
+          <Card
+            title="Mandatory pre-publication result display setting"
+            subtitle="Configure whether student scores are displayed immediately upon submission before publishing any examination."
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant={resultSettings.data?.showResultImmediately === true ? 'primary' : 'secondary'}
+                  disabled={saveResultDisplayMode.isPending}
+                  onClick={() => saveResultDisplayMode.mutate(true)}
+                >
+                  Display scores immediately after submission
+                </Button>
+                <Button
+                  type="button"
+                  variant={resultSettings.data?.showResultImmediately === false ? 'primary' : 'secondary'}
+                  disabled={saveResultDisplayMode.isPending}
+                  onClick={() => saveResultDisplayMode.mutate(false)}
+                >
+                  Do not display scores immediately after submission
+                </Button>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <Badge tone={resultDisplayConfigured ? 'success' : 'warning'}>
+                  {resultDisplayConfigured
+                    ? resultSettings.data?.showResultImmediately
+                      ? 'Immediate scores: ON'
+                      : 'Immediate scores: HELD'
+                    : 'Not configured'}
+                </Badge>
+                <Link to="/org/results/settings" className="text-brand underline">All result visibility settings ↗</Link>
+              </div>
+            </div>
+          </Card>
+
           <Card title="Create examination draft">
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -828,8 +887,22 @@ export function ExaminationManagementPage() {
                               </Button>
                               <Button
                                 variant="secondary"
-                                disabled={publishExam.isPending || exam.status !== ExamStatus.DRAFT || exam.questionCount === 0 || !exam.studentLoginConfig}
-                                title={!exam.studentLoginConfig ? 'Configure the student identifier and password first' : exam.questionCount === 0 ? 'Add at least one question before publishing' : undefined}
+                                disabled={
+                                  publishExam.isPending ||
+                                  exam.status !== ExamStatus.DRAFT ||
+                                  exam.questionCount === 0 ||
+                                  !exam.studentLoginConfig ||
+                                  !resultDisplayConfigured
+                                }
+                                title={
+                                  !resultDisplayConfigured
+                                    ? 'Configure the mandatory score-display setting above before publishing'
+                                    : !exam.studentLoginConfig
+                                      ? 'Configure the student identifier and password first'
+                                      : exam.questionCount === 0
+                                        ? 'Add at least one question before publishing'
+                                        : undefined
+                                }
                                 onClick={() => publishExam.mutate(exam.id)}
                               >
                                 Publish

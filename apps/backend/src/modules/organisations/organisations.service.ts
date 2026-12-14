@@ -54,6 +54,7 @@ import type {
   CandidateImportDto,
   CandidateImportPreviewDto,
   CreateCandidateDto,
+  CreateDepartmentDto,
   CreateRoleDto,
   DocumentUploadDto,
   InviteUserDto,
@@ -62,6 +63,7 @@ import type {
   RegisterDocumentDto,
   RegisterOrganisationDto,
   ReviewOrganisationDto,
+  UpdateDepartmentDto,
   UpdateOrganisationDto,
   UpdateResultDisplayConfigDto,
   UpdateStudentLoginConfigDto,
@@ -578,6 +580,66 @@ export class OrganisationsService {
         message: 'Organisation not found',
       });
     return this.toOrganisationView(organisation);
+  }
+
+  async listPublicApprovedOrganisations(): Promise<Array<{ id: string; name: string; slug: string }>> {
+    return this.prisma.withElevated((tx) =>
+      tx.organisation.findMany({
+        where: { status: 'APPROVED', deletedAt: null },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, slug: true },
+      }),
+    );
+  }
+
+  async listPublicOrganisationDepartments(slugOrId: string): Promise<{
+    organisationId: string;
+    organisationName: string;
+    organisationSlug: string;
+    departments: Array<{ id: string; code: string | null; name: string }>;
+    roles: Array<{ id: string; name: string }>;
+  }> {
+    const clean = slugOrId.trim();
+    const organisation = await this.prisma.withElevated((tx) =>
+      tx.organisation.findFirst({
+        where: {
+          status: 'APPROVED',
+          deletedAt: null,
+          OR: [{ slug: clean.toLowerCase() }, { id: clean }],
+        },
+        select: { id: true, name: true, slug: true },
+      }),
+    );
+    if (!organisation) {
+      throw new NotFoundException({
+        code: ERROR_CODES.NOT_FOUND,
+        message: 'Approved organisation not found',
+      });
+    }
+    const [departments, roles] = await this.prisma.withTenant(organisation.id, (tx) =>
+      Promise.all([
+        tx.department.findMany({
+          where: { tenantId: organisation.id },
+          orderBy: { name: 'asc' },
+          select: { id: true, code: true, name: true },
+        }),
+        tx.role.findMany({
+          where: {
+            tenantId: organisation.id,
+            name: { notIn: ['CANDIDATE', 'ORG_ADMIN'] },
+          },
+          orderBy: { name: 'asc' },
+          select: { id: true, name: true },
+        }),
+      ]),
+    );
+    return {
+      organisationId: organisation.id,
+      organisationName: organisation.name,
+      organisationSlug: organisation.slug,
+      departments,
+      roles,
+    };
   }
 
   async list(
@@ -1887,6 +1949,7 @@ export class OrganisationsService {
           id: row.id,
           userId: row.userId,
           email: row.user.email,
+          username: row.user.username ?? null,
           firstName: row.user.profile?.firstName ?? null,
           lastName: row.user.profile?.lastName ?? null,
           designation: row.user.profile?.designation ?? null,
@@ -1904,13 +1967,172 @@ export class OrganisationsService {
 
   async listDepartments(tenantId: string) {
     await this.ensureOrganisationDefaults(tenantId);
-    return this.prisma.withTenant(tenantId, (tx) =>
+    const rows = await this.prisma.withTenant(tenantId, (tx) =>
       tx.department.findMany({
         where: { tenantId },
         orderBy: { name: 'asc' },
-        select: { id: true, code: true, name: true },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          _count: { select: { memberships: true } },
+        },
       }),
     );
+    return rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      memberCount: row._count?.memberships ?? 0,
+    }));
+  }
+
+  private normaliseDepartmentCode(name: string, explicitCode?: string): string {
+    const source = explicitCode?.trim() || name.trim();
+    const cleaned = source
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+    if (!cleaned) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Provide a valid department name or code',
+      });
+    }
+    return cleaned;
+  }
+
+  async createDepartment(
+    tenantId: string,
+    dto: CreateDepartmentDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{ id: string; code: string | null; name: string; memberCount: number }> {
+    const name = dto.name.trim();
+    const code = this.normaliseDepartmentCode(name, dto.code);
+    try {
+      const created = await this.prisma.withTenant(tenantId, (tx) =>
+        tx.department.create({
+          data: { tenantId, name, code },
+          select: { id: true, code: true, name: true },
+        }),
+      );
+      await this.audit.record({
+        actorUserId: principal?.userId,
+        actorEmail: principal?.email,
+        tenantId,
+        action: 'department.create',
+        resourceType: 'department',
+        resourceId: created.id,
+        newValues: { code: created.code, name: created.name },
+        request,
+      });
+      return { ...created, memberCount: 0 };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: `Department code "${code}" already exists in this organisation`,
+        });
+      }
+      throw error;
+    }
+  }
+
+  async updateDepartment(
+    tenantId: string,
+    departmentId: string,
+    dto: UpdateDepartmentDto,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{ id: string; code: string | null; name: string }> {
+    const name = dto.name?.trim();
+    const code = dto.code ? this.normaliseDepartmentCode(name ?? dto.code, dto.code) : undefined;
+    if (!name && !code) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Provide a department name or code to update',
+      });
+    }
+    try {
+      const updated = await this.prisma.withTenant(tenantId, async (tx) => {
+        const existing = await tx.department.findFirst({
+          where: { id: departmentId, tenantId },
+          select: { id: true, code: true, name: true },
+        });
+        if (!existing) {
+          throw new NotFoundException({
+            code: ERROR_CODES.NOT_FOUND,
+            message: 'Department not found',
+          });
+        }
+        return tx.department.update({
+          where: { id: existing.id },
+          data: {
+            ...(name ? { name } : {}),
+            ...(code ? { code } : {}),
+          },
+          select: { id: true, code: true, name: true },
+        });
+      });
+      await this.audit.record({
+        actorUserId: principal?.userId,
+        actorEmail: principal?.email,
+        tenantId,
+        action: 'department.update',
+        resourceType: 'department',
+        resourceId: updated.id,
+        newValues: { code: updated.code, name: updated.name },
+        request,
+      });
+      return updated;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: `Department code "${code}" already exists in this organisation`,
+        });
+      }
+      throw error;
+    }
+  }
+
+  async deleteDepartment(
+    tenantId: string,
+    departmentId: string,
+    principal: RequestWithContext['principal'],
+    request: RequestWithContext,
+  ): Promise<{ deleted: true; id: string }> {
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      const existing = await tx.department.findFirst({
+        where: { id: departmentId, tenantId },
+        include: { _count: { select: { memberships: true } } },
+      });
+      if (!existing) {
+        throw new NotFoundException({
+          code: ERROR_CODES.NOT_FOUND,
+          message: 'Department not found',
+        });
+      }
+      if ((existing._count?.memberships ?? 0) > 0) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'Reassign or remove members in this department before deleting it',
+        });
+      }
+      await tx.department.delete({ where: { id: existing.id } });
+    });
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'department.delete',
+      resourceType: 'department',
+      resourceId: departmentId,
+      request,
+    });
+    return { deleted: true, id: departmentId };
   }
 
   async inviteUser(
@@ -1926,7 +2148,8 @@ export class OrganisationsService {
     await this.ensureOrganisationDefaults(tenantId);
     const dev = this.config.get<string>('app.environment') !== 'production';
     const webPublicUrl = this.config.get<string>('app.webPublicUrl') ?? '';
-    if (!webPublicUrl) {
+    const directPassword = dto.password?.trim() ? dto.password : null;
+    if (!directPassword && !webPublicUrl) {
       throw new ServiceUnavailableException({
         code: ERROR_CODES.INTERNAL_ERROR,
         message: 'WEB_PUBLIC_URL must be configured before organisation invitations can be sent',
@@ -1935,11 +2158,12 @@ export class OrganisationsService {
     if (!dto.roleNames.length) {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
-        message: 'Assign at least one role to the invited user',
+        message: 'Assign at least one role to the user',
       });
     }
     const email = dto.email.toLowerCase().trim();
-    // users.email is globally unique; a tenant-scoped duplicate check cannot
+    const username = dto.username?.trim().toLowerCase() || null;
+    // users.email / users.username are globally unique; a tenant-scoped duplicate check cannot
     // see an account owned by another organisation and would surface as a 500.
     const duplicate = await this.prisma.withElevated((tx) =>
       tx.user.findUnique({ where: { email }, select: { id: true } }),
@@ -1951,7 +2175,20 @@ export class OrganisationsService {
           'A user with this email already exists. Use a different address or ask the existing account holder to join.',
       });
     }
+    if (username) {
+      const usernameDuplicate = await this.prisma.withElevated((tx) =>
+        tx.user.findUnique({ where: { username }, select: { id: true } }),
+      );
+      if (usernameDuplicate) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'A user with this username already exists.',
+        });
+      }
+    }
 
+    const rawDeptCode = dto.departmentCode.trim();
+    const upperDeptCode = rawDeptCode.toUpperCase();
     let user: { id: string };
     try {
       user = await this.prisma.withTenant(tenantId, async (tx) => {
@@ -1963,7 +2200,10 @@ export class OrganisationsService {
           });
         }
         const department = await tx.department.findFirst({
-          where: { tenantId, code: dto.departmentCode },
+          where: {
+            tenantId,
+            OR: [{ code: rawDeptCode }, { code: upperDeptCode }],
+          },
           select: { id: true },
         });
         if (!department) {
@@ -1976,8 +2216,14 @@ export class OrganisationsService {
           data: {
             tenantId,
             email,
-            passwordHash: await this.crypto.hashSecret(this.crypto.randomToken(32)),
-            status: 'PENDING_VERIFICATION',
+            ...(username ? { username } : {}),
+            passwordHash: await this.crypto.hashSecret(
+              directPassword ?? this.crypto.randomToken(32),
+            ),
+            status: directPassword ? (dto.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE') : 'PENDING_VERIFICATION',
+            ...(directPassword && dto.mustChangePassword !== undefined
+              ? { mustChangePassword: dto.mustChangePassword }
+              : {}),
           },
         });
         await tx.userProfile.create({
@@ -1994,6 +2240,7 @@ export class OrganisationsService {
             tenantId,
             userId: created.id,
             status: 'ACTIVE',
+            joinedAt: directPassword ? new Date() : null,
             invitedBy: principal?.userId ?? null,
             departmentId: department.id,
           },
@@ -2009,10 +2256,27 @@ export class OrganisationsService {
         throw new ConflictException({
           code: ERROR_CODES.CONFLICT,
           message:
-            'A user with this email already exists. Use a different address or ask the existing account holder to join.',
+            'A user with this email or username already exists. Use a different credential.',
         });
       }
       throw error;
+    }
+
+    if (directPassword) {
+      await this.audit.record({
+        actorUserId: principal?.userId,
+        actorEmail: principal?.email,
+        tenantId,
+        action: 'user.create',
+        resourceType: 'user',
+        resourceId: user.id,
+        newValues: { email, username, departmentCode: upperDeptCode, roles: dto.roleNames },
+        request,
+      });
+      return {
+        userId: user.id,
+        notificationStatus: 'QUEUED',
+      };
     }
 
     const token = this.crypto.randomToken(32);
@@ -3598,12 +3862,18 @@ export class OrganisationsService {
     tx: Prisma.TransactionClient,
     tenantId: string,
   ): Promise<Map<string, string>> {
+    const management = ORGANISATION_DEPARTMENTS.find((d) => d.code === 'MANAGEMENT') ?? {
+      code: 'MANAGEMENT',
+      name: 'Management Department',
+    };
     await tx.department.createMany({
-      data: ORGANISATION_DEPARTMENTS.map((department) => ({
-        tenantId,
-        code: department.code,
-        name: department.name,
-      })),
+      data: [
+        {
+          tenantId,
+          code: management.code,
+          name: management.name,
+        },
+      ],
       skipDuplicates: true,
     });
     const departments = await tx.department.findMany({
@@ -3622,7 +3892,6 @@ export class OrganisationsService {
 
   private async ensureOrganisationDefaults(tenantId: string): Promise<void> {
     await this.prisma.withTenant(tenantId, async (tx) => {
-      await this.seedDepartments(tx, tenantId);
       const existing = await tx.role.findMany({
         where: { tenantId, isSystem: true },
         select: { name: true },

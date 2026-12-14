@@ -80,12 +80,28 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
     };
     const onOffline = () => void sendEvent('DISCONNECTED');
     const onOnline = () => void sendEvent('RECONNECTED');
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      void sendEvent('SUSPICIOUS_INTERACTION', { action: 'context_menu' });
+    };
+    const onCopyOrPaste = (event: ClipboardEvent) => {
+      void sendEvent('SUSPICIOUS_INTERACTION', { action: event.type });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && ['u', 's', 'p', 'c', 'v'].includes(event.key.toLowerCase())) {
+        void sendEvent('SUSPICIOUS_INTERACTION', { action: 'shortcut_key', key: event.key.toLowerCase() });
+      }
+    };
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
     document.addEventListener('fullscreenchange', onFullscreen);
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('copy', onCopyOrPaste);
+    document.addEventListener('paste', onCopyOrPaste);
+    window.addEventListener('keydown', onKeyDown);
 
     const heartbeat = window.setInterval(async () => {
       const session = sessionRef.current;
@@ -127,6 +143,10 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
       document.removeEventListener('fullscreenchange', onFullscreen);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('copy', onCopyOrPaste);
+      document.removeEventListener('paste', onCopyOrPaste);
+      window.removeEventListener('keydown', onKeyDown);
       sessionRef.current = null;
     };
   }, [attemptId, active]);

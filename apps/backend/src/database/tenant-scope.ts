@@ -32,22 +32,25 @@ const TENANT_MODELS = new Set([
   'Role', 'RolePermission', 'UserRole', 'Examination', 'ExaminationVersion',
   'ExaminationSection', 'ExaminationSecurityPolicy', 'QuestionBank', 'Question',
   'QuestionOption', 'QuestionSet', 'QuestionSetItem', 'Candidate',
-  'CandidateExamination', 'ExaminationAttempt', 'CandidateAnswer', 'Submission',
+  'CandidateExamination', 'ExaminationCandidateCredential', 'ExaminationAttempt',
+  'ExaminationMonitorAssignment', 'CandidateAnswer', 'Submission',
   'Evaluation', 'Result', 'Certificate', 'Integration', 'IntegrationCredential',
   'IntegrationPermission', 'WebhookEndpoint', 'WebhookEvent',
   'ExaminationSecurityEvent', 'ExaminationAccessLink', 'RiskAssessment', 'ExamSession',
-  'DeviceRegistration', 'Subscription', 'Payment', 'FileObject', 'ResultLink',
+  'DeviceRegistration', 'StudentPortalRequest', 'Subscription', 'Payment', 'FileObject', 'ResultLink',
 ]);
 
 /** Models with a nullable tenantId: platform rows are only visible when elevated. */
 const NULLABLE_TENANT_MODELS = new Set([
-  'User', 'UserProfile', 'UserSession', 'AuthenticationEvent', 'MfaMethod',
+  'User', 'UserProfile', 'UserIdentity', 'UserSession', 'AuthenticationEvent', 'MfaMethod',
   'RecoveryCode', 'AuditLog', 'SecurityAlert', 'SecurityIncident', 'Notification',
   'NotificationTemplate', 'ApiClient', 'ApiKey', 'SupportTicket', 'ApiRequestLog',
 ]);
 
 /** Platform-only tables (RLS previously required an elevated context). */
-const PLATFORM_ONLY_MODELS = new Set(['SuperAdminCredential', 'SystemHealthEvent', 'PlatformSetting']);
+const PLATFORM_ONLY_MODELS = new Set([
+  'SuperAdminCredential', 'SystemHealthEvent', 'PlatformSetting', 'OrganisationDeletionJob',
+]);
 
 const READ_OPERATIONS = new Set([
   'findFirst', 'findFirstOrThrow', 'findMany', 'findUnique', 'findUniqueOrThrow',

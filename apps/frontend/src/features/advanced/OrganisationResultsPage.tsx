@@ -8,6 +8,7 @@ import {
   Link2,
   Pencil,
   RefreshCw,
+  Share2,
   ShieldOff,
 } from 'lucide-react';
 import {
@@ -218,6 +219,75 @@ export function OrganisationResultsPage() {
     setTimeout(() => setCopiedId((prev) => (prev === link.id ? null : prev)), 2500);
   };
 
+  const handleShare = async (link: ResultLinkView) => {
+    const fullUrl = `${window.location.origin}${link.accessPath}`;
+    const title = `${link.examinationTitle ?? 'Examination'} Student Results`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, url: fullUrl });
+        setNotice(`Shared result link for "${link.examinationTitle ?? 'examination'}".`);
+        return;
+      } catch {
+        // Fall through to clipboard copy if user dismissed or platform rejected share sheet.
+      }
+    }
+    await handleCopy(link);
+  };
+
+  const handleDownloadFailureReport = () => {
+    const failedRows = rows.filter((r) => !r.passed);
+    if (!failedRows.length) {
+      setNotice('No failed student records match the current filter.');
+      return;
+    }
+    const escapeCell = (value: string | number | null | undefined) => {
+      const text = value === null || value === undefined ? '' : String(value);
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      'Student Name',
+      'Email',
+      'Candidate Code',
+      'Roll Number',
+      'Student ID',
+      'Registration Number',
+      'Department',
+      'Examination',
+      'Score',
+      'Max Score',
+      'Passing Marks',
+      'Percentage',
+      'Grade',
+      'Result Status',
+    ];
+    const lines = [
+      headers.map(escapeCell).join(','),
+      ...failedRows.map((row) =>
+        [
+          row.candidateName,
+          row.candidateEmail,
+          row.candidateCode,
+          row.rollNumber,
+          row.studentId,
+          row.registrationNumber,
+          row.departmentName,
+          row.examinationTitle,
+          row.score,
+          row.maxScore,
+          row.passingMarks,
+          `${row.percentage}%`,
+          row.grade,
+          row.status,
+        ]
+          .map(escapeCell)
+          .join(','),
+      ),
+    ];
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    saveBlobAsFile(blob, `examnexus-failure-report${examinationId ? `-${examinationId}` : ''}.csv`);
+    setNotice(`Downloaded failure report (${failedRows.length} student record${failedRows.length === 1 ? '' : 's'}).`);
+  };
+
   const openEditor = (row: OrganisationResultRow) => {
     setEditingRow(row);
     setEditForm({
@@ -239,17 +309,43 @@ export function OrganisationResultsPage() {
   const activeLinksCount = linkRows.filter((l) => l.status === 'ACTIVE').length;
   const publishedRowsCount = rows.filter((r) => r.status === 'PUBLISHED').length;
   const passedCount = rows.filter((r) => r.passed).length;
+  const failedCount = rows.length - passedCount;
   const passRate = rows.length ? Math.round((passedCount / rows.length) * 100) : 0;
+
+  const examSummaries = allExams.map((exam) => {
+    const examRows = rows.filter((r) => r.examinationId === exam.id);
+    const examPassed = examRows.filter((r) => r.passed).length;
+    return {
+      id: exam.id,
+      title: exam.title,
+      status: exam.status,
+      studentCount: examRows.length,
+      passedCount: examPassed,
+      failedCount: examRows.length - examPassed,
+      passPercentage: examRows.length ? Math.round((examPassed / examRows.length) * 100) : 0,
+    };
+  });
+
+  const scoreBands = [
+    { label: '0–39%', count: rows.filter((r) => r.percentage < 40).length },
+    { label: '40–59%', count: rows.filter((r) => r.percentage >= 40 && r.percentage < 60).length },
+    { label: '60–79%', count: rows.filter((r) => r.percentage >= 60 && r.percentage < 80).length },
+    { label: '80–100%', count: rows.filter((r) => r.percentage >= 80).length },
+  ];
+  const maxBandCount = Math.max(...scoreBands.map((b) => b.count), 1);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Results & Student Result Links"
-        subtitle="View complete examination results, edit authorised scores, export Excel workbooks, and monitor 27-day student result links."
+        subtitle="Select an examination first to view student counts, pass percentages, graphical reports, failure downloads, Excel exports, and 27-day links."
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" disabled={exporting} onClick={() => void handleExportExcel()}>
               <Download size={15} /> {exporting ? 'Exporting Excel…' : 'Export Excel (.xlsx)'}
+            </Button>
+            <Button variant="secondary" disabled={failedCount === 0} onClick={handleDownloadFailureReport}>
+              <Download size={15} /> Failure report (.csv)
             </Button>
             <Link to="/org/results/approval" className="text-sm text-brand no-underline">Result Approval ↗</Link>
             <Link to="/org/results/settings" className="text-sm text-brand no-underline">Result Settings ↗</Link>
@@ -266,6 +362,79 @@ export function OrganisationResultsPage() {
         <Card><p className="text-xs uppercase tracking-wide text-muted">Passed</p><p className="mt-1 text-2xl font-semibold">{passedCount}</p></Card>
         <Card><p className="text-xs uppercase tracking-wide text-muted">Pass rate</p><p className="mt-1 text-2xl font-semibold">{passRate}%</p></Card>
         <Card><p className="text-xs uppercase tracking-wide text-muted">Active result links</p><p className="mt-1 text-2xl font-semibold">{activeLinksCount}</p></Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card
+          title="Examinations overview"
+          subtitle="Click an examination first to view its student results, failure list, and result links."
+        >
+          {examSummaries.length === 0 ? (
+            <EmptyState message="No examinations found in this organisation." />
+          ) : (
+            <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+              <button
+                type="button"
+                onClick={() => setExaminationId('')}
+                className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition ${
+                  examinationId === '' ? 'border-brand bg-brand/5 font-medium' : 'border-line hover:bg-surface-2'
+                }`}
+              >
+                All examinations ({allExams.length})
+              </button>
+              {examSummaries.map((exam) => (
+                <button
+                  key={exam.id}
+                  type="button"
+                  onClick={() => setExaminationId(exam.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
+                    examinationId === exam.id ? 'border-brand bg-brand/5' : 'border-line hover:bg-surface-2'
+                  }`}
+                >
+                  <div>
+                    <p className="font-medium text-ink">{exam.title}</p>
+                    <p className="text-[11px] text-muted">
+                      {exam.studentCount} students · {exam.passedCount} passed · {exam.failedCount} failed
+                    </p>
+                  </div>
+                  <Badge tone={exam.passPercentage >= 50 ? 'success' : 'neutral'}>
+                    {exam.passPercentage}% pass
+                  </Badge>
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card title="Graphical performance report" subtitle="Score distribution and pass/fail summary for the current scope.">
+          {rows.length === 0 ? (
+            <EmptyState message="No scored results to chart." />
+          ) : (
+            <svg
+              viewBox="0 0 420 180"
+              className="h-44 w-full"
+              role="img"
+              aria-label="Graphical score band distribution for current examination results"
+            >
+              <line x1="28" y1="145" x2="392" y2="145" stroke="currentColor" opacity="0.2" />
+              {scoreBands.map((band, idx) => {
+                const barHeight = (110 * band.count) / maxBandCount;
+                const x = 44 + idx * 88;
+                return (
+                  <g key={band.label}>
+                    <rect x={x} y={145 - barHeight} width="48" height={barHeight} rx="5" fill="var(--color-brand)" />
+                    <text x={x + 24} y={Math.max(14, 145 - barHeight - 6)} textAnchor="middle" fontSize="11" fill="var(--color-ink)">
+                      {band.count}
+                    </text>
+                    <text x={x + 24} y="164" textAnchor="middle" fontSize="10" fill="var(--color-muted)">
+                      {band.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+        </Card>
       </div>
 
       <Card title="Filter & Export" subtitle="Filters apply to both the live table below and the downloaded Excel (.xlsx) workbook.">
@@ -556,6 +725,9 @@ export function OrganisationResultsPage() {
 
                     <Button variant="secondary" onClick={() => void handleCopy(link)}>
                       <Copy size={13} /> {copiedId === link.id ? 'Copied' : 'Copy link'}
+                    </Button>
+                    <Button variant="ghost" onClick={() => void handleShare(link)}>
+                      <Share2 size={13} /> Share
                     </Button>
                     <Link
                       to={link.accessPath}

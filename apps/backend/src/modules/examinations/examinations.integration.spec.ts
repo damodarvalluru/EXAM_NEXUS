@@ -121,6 +121,25 @@ describeLive('examination flow (live database)', () => {
       sections: [{ name: 'Main', marks: 10, questionIds: [questionId] }],
     } as CreateExaminationDto, principal, request);
     examId = exam.id;
+    await examinations.updateStudentLoginConfig(
+      tenantId,
+      examId,
+      {
+        identifierType: 'CANDIDATE_CODE',
+        passwordMode: 'CUSTOM_PATTERN',
+        passwordPattern: '{CANDIDATE_CODE}',
+        passwordRule: {
+          minLength: 8,
+          requireUppercase: false,
+          requireLowercase: false,
+          requireNumber: false,
+          requireSymbol: false,
+        },
+        requirePasswordChangeOnFirstLogin: false,
+      },
+      principal,
+      request,
+    );
   }, 180_000);
 
   afterAll(async () => {
@@ -180,6 +199,25 @@ describeLive('examination flow (live database)', () => {
       passingMarks: 0,
       sections: [{ name: 'Main', marks: options.totalMarks, questionIds: options.questionIds }],
     } as CreateExaminationDto, options.candidatePrincipal, request);
+    await examinations.updateStudentLoginConfig(
+      tenantId,
+      exam.id,
+      {
+        identifierType: 'CANDIDATE_CODE',
+        passwordMode: 'CUSTOM_PATTERN',
+        passwordPattern: '{CANDIDATE_CODE}',
+        passwordRule: {
+          minLength: 8,
+          requireUppercase: false,
+          requireLowercase: false,
+          requireNumber: false,
+          requireSymbol: false,
+        },
+        requirePasswordChangeOnFirstLogin: false,
+      },
+      options.candidatePrincipal,
+      request,
+    );
     await examinations.publish(tenantId, exam.id, options.candidatePrincipal, request);
     await examinations.setEligibility(
       tenantId,

@@ -155,6 +155,25 @@ describeLive('phase 7 flow (live database)', () => {
       sections: [{ name: 'Main', marks: 10, questionIds: [questionId] }],
     } as CreateExaminationDto, evaluatorPrincipal, request);
     examId = exam.id;
+    await examinations.updateStudentLoginConfig(
+      tenantId,
+      examId,
+      {
+        identifierType: 'CANDIDATE_CODE',
+        passwordMode: 'CUSTOM_PATTERN',
+        passwordPattern: '{CANDIDATE_CODE}',
+        passwordRule: {
+          minLength: 8,
+          requireUppercase: false,
+          requireLowercase: false,
+          requireNumber: false,
+          requireSymbol: false,
+        },
+        requirePasswordChangeOnFirstLogin: false,
+      },
+      evaluatorPrincipal,
+      request,
+    );
     await examinations.publish(tenantId, examId, evaluatorPrincipal, request);
     await examinations.setEligibility(
       tenantId,

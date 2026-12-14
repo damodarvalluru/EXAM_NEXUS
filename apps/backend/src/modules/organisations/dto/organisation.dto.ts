@@ -19,7 +19,7 @@ import {
 } from 'class-validator';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
-import { ORGANISATION_DEPARTMENTS, type ReviewDecision } from '@examnexus/shared';
+import type { ReviewDecision } from '@examnexus/shared';
 
 /** Only these values may become part of a verification document object key. */
 export const VERIFICATION_DOCUMENT_TYPES = [
@@ -245,29 +245,85 @@ export class DocumentUploadDto {
   contentBase64!: string;
 }
 
+export class CreateDepartmentDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(200)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(40)
+  @Matches(/^[A-Za-z0-9_-]+$/, {
+    message: 'Department code may only contain letters, numbers, hyphens and underscores',
+  })
+  code?: string;
+}
+
+export class UpdateDepartmentDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(200)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(40)
+  @Matches(/^[A-Za-z0-9_-]+$/, {
+    message: 'Department code may only contain letters, numbers, hyphens and underscores',
+  })
+  code?: string;
+}
+
 export class InviteUserDto {
   @IsEmail()
   @MaxLength(320)
   email!: string;
 
+  @IsOptional()
   @IsString()
+  @MinLength(3)
+  @MaxLength(64)
+  username?: string;
+
+  @IsString()
+  @MinLength(1)
   @MaxLength(120)
   firstName!: string;
 
   @IsString()
+  @MinLength(1)
   @MaxLength(120)
   lastName!: string;
 
-  @IsIn(ORGANISATION_DEPARTMENTS.map((department) => department.code))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
   departmentCode!: string;
 
   @IsString()
+  @MinLength(1)
   @MaxLength(160)
   designation!: string;
 
   @IsArray()
   @IsString({ each: true })
   roleNames!: string[];
+
+  @IsOptional()
+  @IsStrongPassword()
+  password?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  mustChangePassword?: boolean;
+
+  @IsOptional()
+  @IsIn(['ACTIVE', 'INACTIVE'])
+  status?: 'ACTIVE' | 'INACTIVE';
 }
 
 export class UpdateOrganisationUserDto {
@@ -282,7 +338,9 @@ export class UpdateOrganisationUserDto {
   lastName?: string;
 
   @IsOptional()
-  @IsIn(ORGANISATION_DEPARTMENTS.map((department) => department.code))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
   departmentCode?: string;
 
   @IsOptional()

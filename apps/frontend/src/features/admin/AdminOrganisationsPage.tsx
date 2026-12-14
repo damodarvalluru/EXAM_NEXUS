@@ -552,6 +552,29 @@ export function AdminOrganisationDetailPage() {
           </div>
         )}
       </Card>
+      {canManageOrganisation && organisation.status !== 'REJECTED' && (
+        <Card
+          title="Permanent organisation deletion"
+          subtitle="Reject this organisation first to unlock irreversible deletion of all organisation records."
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+            <p>
+              To permanently remove all users, examinations, questions, results, evaluations, and monitoring logs for{' '}
+              <strong className="text-ink">{organisation.name}</strong>, submit a <strong className="text-ink">REJECT</strong> review decision above first.
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setDecision('REJECT');
+                setPendingReview(null);
+                setReviewError(null);
+              }}
+            >
+              Prepare rejection
+            </Button>
+          </div>
+        </Card>
+      )}
       {canManageOrganisation && organisation.status === 'REJECTED' && (
         <Card
           title="Permanently delete organisation"

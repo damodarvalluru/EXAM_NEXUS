@@ -1084,3 +1084,101 @@ describe('OrganisationsService reactivation', () => {
     });
   });
 });
+
+
+describe('OrganisationsService departments and public user login discovery', () => {
+  it('lists only APPROVED non-deleted organisations and fetches org-specific departments/roles', async () => {
+    const { service, tx } = buildService('/unused');
+    (tx as Record<string, unknown>).organisation = {
+      findMany: jest.fn(async () => [{ id: 'org-1', name: 'Apex Institute', slug: 'apex-institute' }]),
+      findFirst: jest.fn(async () => ({ id: 'org-1', name: 'Apex Institute', slug: 'apex-institute' })),
+    };
+    (tx as Record<string, unknown>).department = {
+      findMany: jest.fn(async () => [{ id: 'dept-1', code: 'BIO_EVAL', name: 'Biology Evaluation' }]),
+    };
+    (tx as Record<string, unknown>).role = {
+      findMany: jest.fn(async () => [{ id: 'role-eval', name: 'EVALUATION_DEPARTMENT' }]),
+    };
+
+    const approved = await service.listPublicApprovedOrganisations();
+    expect(approved).toEqual([{ id: 'org-1', name: 'Apex Institute', slug: 'apex-institute' }]);
+
+    const catalog = await service.listPublicOrganisationDepartments('apex-institute');
+    expect(catalog.organisationId).toBe('org-1');
+    expect(catalog.departments).toEqual([{ id: 'dept-1', code: 'BIO_EVAL', name: 'Biology Evaluation' }]);
+    expect(catalog.roles).toEqual([{ id: 'role-eval', name: 'EVALUATION_DEPARTMENT' }]);
+  });
+
+  it('creates custom departments, rejects deletion when members remain, and supports direct user creation with password', async () => {
+    const departmentRow = { id: 'dept-custom', code: 'CYBER_CELL', name: 'Cyber Cell' };
+    const tx: Record<string, unknown> = {
+      department: {
+        create: jest.fn(async () => departmentRow),
+        findFirst: jest.fn(async () => ({ ...departmentRow, _count: { memberships: 1 } })),
+        delete: jest.fn(async () => departmentRow),
+      },
+      role: { findMany: jest.fn(async () => [{ id: 'r1', name: 'EVALUATOR' }]) },
+      user: {
+        findUnique: jest.fn(async () => null),
+        create: jest.fn(async () => ({ id: 'user-direct-1' })),
+      },
+      userProfile: { create: jest.fn(async () => ({})) },
+      organisationMembership: { create: jest.fn(async () => ({})) },
+      userRole: { createMany: jest.fn(async () => ({ count: 1 })) },
+    };
+    const prisma = {
+      withElevated: jest.fn(async (work: (c: unknown) => Promise<unknown>) => work(tx)),
+      withTenant: jest.fn(async (_tenantId: string, work: (c: unknown) => Promise<unknown>) => work(tx)),
+    };
+    const crypto = {
+      hashSecret: jest.fn(async (s: string) => `hashed:${s}`),
+      randomToken: jest.fn(() => 'tok'),
+      sha256: jest.fn(() => 'sha'),
+    };
+    const service = new OrganisationsService(
+      prisma as never,
+      { client: { set: jest.fn() } } as never,
+      crypto as never,
+      { record: jest.fn(async () => undefined) } as never,
+      {} as never,
+      { get: jest.fn(() => 'production') } as never,
+    );
+    Object.assign(service, { ensureOrganisationDefaults: jest.fn() });
+
+    const created = await service.createDepartment(TENANT, { name: 'Cyber Cell' }, principal, request);
+    expect(created).toEqual({ id: 'dept-custom', code: 'CYBER_CELL', name: 'Cyber Cell', memberCount: 0 });
+
+    await expect(service.deleteDepartment(TENANT, 'dept-custom', principal, request)).rejects.toMatchObject({
+      status: 409,
+    });
+
+    const userCreated = await service.inviteUser(
+      TENANT,
+      {
+        email: 'deptuser@example.invalid',
+        username: 'dept.user',
+        firstName: 'Sam',
+        lastName: 'Lee',
+        departmentCode: 'CYBER_CELL',
+        designation: 'Analyst',
+        roleNames: ['EVALUATOR'],
+        password: 'StrongPass123!',
+        mustChangePassword: true,
+        status: 'ACTIVE',
+      },
+      principal,
+      request,
+    );
+    expect(userCreated).toEqual({ userId: 'user-direct-1', notificationStatus: 'QUEUED' });
+    expect((tx.user as { create: jest.Mock }).create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          username: 'dept.user',
+          status: 'ACTIVE',
+          mustChangePassword: true,
+          passwordHash: 'hashed:StrongPass123!',
+        }),
+      }),
+    );
+  });
+});
