@@ -100,6 +100,11 @@ export function OrganisationResultsPage() {
       apiGet<OrganisationResultRow[]>(`/advanced/results${qs ? `?${qs}` : ''}`, { signal }),
   });
 
+  const allResultsSummary = useQuery({
+    queryKey: ['advanced', 'results', 'org-hub-summary'],
+    queryFn: ({ signal }) => apiGet<OrganisationResultRow[]>('/advanced/results', { signal }),
+  });
+
   const exams = useQuery({
     queryKey: ['examinations', 'results-hub'],
     queryFn: ({ signal }) => apiGet<{ items: ExamView[] }>('/examinations?pageSize=100', { signal }),
@@ -312,8 +317,9 @@ export function OrganisationResultsPage() {
   const failedCount = rows.length - passedCount;
   const passRate = rows.length ? Math.round((passedCount / rows.length) * 100) : 0;
 
+  const summaryRows = allResultsSummary.data ?? rows;
   const examSummaries = allExams.map((exam) => {
-    const examRows = rows.filter((r) => r.examinationId === exam.id);
+    const examRows = summaryRows.filter((r) => r.examinationId === exam.id);
     const examPassed = examRows.filter((r) => r.passed).length;
     return {
       id: exam.id,

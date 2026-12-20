@@ -99,7 +99,9 @@ export function OrganisationSignInPage() {
     }
   };
 
-  const departments = orgCatalog.data?.departments ?? [];
+  const departments = (orgCatalog.data?.departments ?? []).filter(
+    (department): department is { id: string; code: string; name: string } => Boolean(department.code),
+  );
   const roles = orgCatalog.data?.roles ?? [];
 
   return (
@@ -198,9 +200,7 @@ export function OrganisationSignInPage() {
                               ? 'No departments added by this organisation yet'
                               : 'Select department'}
                         </option>
-                        {departments
-                          .filter((department): department is { id: string; code: string; name: string } => Boolean(department.code))
-                          .map((department) => (
+                        {departments.map((department) => (
                             <option key={department.id} value={department.code}>
                               {department.name}
                             </option>

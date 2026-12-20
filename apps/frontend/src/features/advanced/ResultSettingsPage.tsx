@@ -41,6 +41,7 @@ export function ResultSettingsPage() {
   const canManage = hasPermission(user?.permissions ?? [], [
     PERMISSIONS.ORG_EVALUATION_MANAGE,
     PERMISSIONS.ORG_PROFILE_MANAGE,
+    PERMISSIONS.ORG_RESULTS_DISPLAY_MANAGE,
   ]);
   const [form, setForm] = useState<ResultDisplayConfig>(DEFAULT_RESULT_DISPLAY_CONFIG);
   const [notice, setNotice] = useState<string | null>(null);

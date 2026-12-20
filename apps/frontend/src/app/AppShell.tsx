@@ -44,8 +44,6 @@ const NAV_PERMISSIONS: Record<string, readonly string[]> = {
   results: [
     PERMISSIONS.ORG_EVALUATION_READ,
     PERMISSIONS.ORG_EVALUATION_MANAGE,
-    PERMISSIONS.ORG_REPORTS_READ,
-    PERMISSIONS.ORG_RESULTS_DISPLAY_MANAGE,
   ],
   'results-approval': [PERMISSIONS.ORG_EVALUATION_MANAGE],
   'result-settings': [

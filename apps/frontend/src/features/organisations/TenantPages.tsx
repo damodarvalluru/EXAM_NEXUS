@@ -606,11 +606,19 @@ export function TenantUsersPage() {
   });
   const statusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => apiPost(`/organisations/me/users/${id}/status`, { status }),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setError(null);
+      await invalidate();
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Status update failed'),
   });
   const rolesMutation = useMutation({
     mutationFn: ({ id, roleNames }: { id: string; roleNames: string[] }) => apiPost(`/organisations/me/users/${id}/roles`, { roleNames }),
-    onSuccess: invalidate,
+    onSuccess: async () => {
+      setError(null);
+      await invalidate();
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Role assignment failed'),
   });
   const profileMutation = useMutation({
     mutationFn: ({ id, values }: { id: string; values: typeof memberDrafts[string] }) =>
