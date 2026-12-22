@@ -157,12 +157,32 @@ export class RegisterOrganisationDto {
 
 export class OrganisationQueryDto extends PaginationDto {
   @IsOptional()
-  @IsIn(['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'VERIFICATION_REQUIRED', 'APPROVED', 'REJECTED', 'SUSPENDED'])
+  @IsIn([
+    'DRAFT',
+    'SUBMITTED',
+    'UNDER_REVIEW',
+    'VERIFICATION_REQUIRED',
+    'APPROVED',
+    'REJECTED',
+    'SUSPENDED',
+    'DISABLED',
+    'BLACKLISTED',
+    'RE_REGISTRATION_REQUIRED',
+  ])
   status?: string;
 }
 
 export class ReviewOrganisationDto {
-  @IsIn(['APPROVE', 'REJECT', 'REQUEST_INFO', 'SUSPEND', 'REACTIVATE'])
+  @IsIn([
+    'APPROVE',
+    'REJECT',
+    'REQUEST_INFO',
+    'SUSPEND',
+    'REACTIVATE',
+    'RE_REGISTER',
+    'BLACKLIST',
+    'DISABLE',
+  ])
   decision!: ReviewDecision;
 
   @IsOptional()
@@ -299,6 +319,18 @@ export class InviteUserDto {
   @MaxLength(120)
   lastName!: string;
 
+  /** Mandatory mobile number for OTP recovery and admin communications. */
+  @IsString()
+  @MinLength(6)
+  @MaxLength(32)
+  phone!: string;
+
+  /** Optional dial code (`+91`) or ISO region (`IN`) used to normalise `phone` to E.164. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\+?[0-9]{1,4}|[A-Za-z]{2})$/)
+  phoneCountryCode?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(40)
@@ -336,6 +368,17 @@ export class UpdateOrganisationUserDto {
   @IsString()
   @MaxLength(120)
   lastName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(32)
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^(\+?[0-9]{1,4}|[A-Za-z]{2})$/)
+  phoneCountryCode?: string;
 
   @IsOptional()
   @IsString()

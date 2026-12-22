@@ -158,6 +158,52 @@ export function GuidelinesPage() {
         </Item>
       </Section>
 
+      <Section
+        icon={<ShieldCheck size={19} />}
+        title="Organisation lifecycle & user access governance"
+        subtitle="How organisation-level decisions differ from individual-user restrictions"
+      >
+        <Item title="Organisation lifecycle decisions">
+          Platform administrators review organisations using Approve, Request Information, Reject,
+          Suspend, Reactivate, Re-register, Disable, Blacklist, and Delete. Every decision is
+          stored in the organisation status history and triggers notifications across Email, SMS,
+          and WhatsApp (where configured) with the organisation name, decision, reason, next steps,
+          and application link.
+        </Item>
+        <Item title="Organisation disablement, blacklisting & re-registration">
+          When an organisation is disabled, blacklisted, suspended, rejected, or marked for
+          re-registration, all associated organisation admin and staff accounts lose access
+          immediately and active sessions are revoked. Organisation data is preserved until an
+          authorised permanent deletion workflow is completed with backup verification and step-up
+          authentication.
+        </Item>
+        <Item title="Individual user restriction (non-removable duration)">
+          When the platform admin restricts an individual user, the specified duration must be
+          confirmed before applying. Once active, neither the user nor the application admin can
+          remove or shorten the restriction; both must wait until the expiry time passes. Access
+          is restored automatically upon expiry provided no other restriction or organisation block
+          applies.
+        </Item>
+        <Item title="Six-month user disablement & early re-enablement">
+          Disabling an individual user revokes access for exactly six (6) months from the effective
+          date and may notify the user via Email and SMS. Unlike a restriction, the platform admin
+          can re-enable a disabled user at any time before the six-month period ends; otherwise
+          access restores automatically on expiry if no other restriction applies.
+        </Item>
+        <Item title="User blacklisting & removal">
+          A blacklisted user loses ExamNexus access indefinitely until the platform admin explicitly
+          removes them from the blacklist. Upon removal, access is restored only if no active
+          restriction, disablement, or organisation-level block remains in effect.
+        </Item>
+        <Item title="Strict separation of scope">
+          Individual-user restrictions, disablements, and blacklists affect only the targeted user.
+          Even if an organisation admin is individually restricted, disabled, or blacklisted, other
+          authorised users of that organisation continue working normally. Conversely,
+          organisation-level disablement or blacklisting blocks the entire organisation without
+          overwriting individual user restriction records.
+        </Item>
+      </Section>
+
       <footer className="home-panel flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted">
           Source: the workflows and controls currently implemented in ExamNexus.

@@ -1,5 +1,18 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsDateString,
+  IsEmail,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { PIN_PATTERN } from '@examnexus/shared';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
@@ -40,8 +53,83 @@ export class AdminQueryDto extends PaginationDto {
 }
 
 export class UpdatePlatformUserStatusDto {
-  @IsIn(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'LOCKED'])
+  @IsIn(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'LOCKED', 'RESTRICTED', 'DISABLED', 'BLACKLISTED'])
   status!: string;
+}
+
+export class RestrictUserDto {
+  @IsOptional()
+  @IsDateString()
+  restrictedUntil?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  @Type(() => Number)
+  durationValue?: number;
+
+  @IsOptional()
+  @IsIn(['MINUTES', 'HOURS', 'DAYS', 'MONTHS'])
+  durationUnit?: 'MINUTES' | 'HOURS' | 'DAYS' | 'MONTHS';
+
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  reason!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyEmail?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notifySms?: boolean;
+}
+
+export class DisableUserDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  reason!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyEmail?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notifySms?: boolean;
+}
+
+export class BlacklistUserDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(2000)
+  reason!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyEmail?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notifySms?: boolean;
+}
+
+export class UserLifecycleActionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  reason?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyEmail?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notifySms?: boolean;
 }
 
 export class RotatePinDto {

@@ -14,6 +14,7 @@ import { ApiError, apiDownload, apiGet, apiPost } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { CodeBoxInput } from '../../components/ui/CodeBoxInput';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, Pagination, statusTone } from '../../components/ui/DataState';
 import { useAuth } from '../auth/AuthProvider';
 
@@ -36,8 +37,27 @@ interface RestrictionSummary {
   detail: string;
 }
 
-const STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'VERIFICATION_REQUIRED', 'APPROVED', 'REJECTED', 'SUSPENDED'];
-const DECISIONS: ReviewDecision[] = ['APPROVE', 'REQUEST_INFO', 'REJECT', 'SUSPEND', 'REACTIVATE'];
+const STATUSES = [
+  'SUBMITTED',
+  'UNDER_REVIEW',
+  'VERIFICATION_REQUIRED',
+  'APPROVED',
+  'REJECTED',
+  'SUSPENDED',
+  'DISABLED',
+  'BLACKLISTED',
+  'RE_REGISTRATION_REQUIRED',
+];
+const DECISIONS: ReviewDecision[] = [
+  'APPROVE',
+  'REQUEST_INFO',
+  'REJECT',
+  'SUSPEND',
+  'REACTIVATE',
+  'RE_REGISTER',
+  'DISABLE',
+  'BLACKLIST',
+];
 
 function formatDuration(milliseconds: number): string {
   const minutes = Math.max(0, Math.round(milliseconds / 60_000));
@@ -197,7 +217,13 @@ export function AdminOrganisationDetailPage() {
   const latestVerification = query.data?.verifications[0];
   const manualApproval =
     decision === 'APPROVE' && Boolean(latestVerification?.manualReviewRequired);
-  const requiresReason = decision === 'SUSPEND' || decision === 'REACTIVATE' || manualApproval;
+  const requiresReason =
+    decision === 'SUSPEND' ||
+    decision === 'REACTIVATE' ||
+    decision === 'DISABLE' ||
+    decision === 'BLACKLIST' ||
+    decision === 'RE_REGISTER' ||
+    manualApproval;
   const stepUpValid = stepUpAt !== null && Date.now() - stepUpAt < 10 * 60_000;
   const canManageOrganisation = hasPermission(
     user?.permissions ?? [],
@@ -281,9 +307,16 @@ export function AdminOrganisationDetailPage() {
   const prepareReview = (override?: ReviewDecision) => {
     const target = override ?? decision;
     setReviewError(null);
-    if (requiresReason || target === 'SUSPEND' || target === 'REACTIVATE') {
+    if (
+      requiresReason ||
+      target === 'SUSPEND' ||
+      target === 'REACTIVATE' ||
+      target === 'DISABLE' ||
+      target === 'BLACKLIST' ||
+      target === 'RE_REGISTER'
+    ) {
       if (!reason.trim()) {
-        setReviewError('Record a reviewer reason before changing this organisation’s restriction status.');
+        setReviewError('Record a reviewer reason before changing this organisation’s status.');
         return;
       }
     }
@@ -302,7 +335,13 @@ export function AdminOrganisationDetailPage() {
       suspendedUntil,
     };
     if (override) setDecision(target);
-    if (target === 'SUSPEND' || target === 'REACTIVATE') {
+    if (
+      target === 'SUSPEND' ||
+      target === 'REACTIVATE' ||
+      target === 'DISABLE' ||
+      target === 'BLACKLIST' ||
+      target === 'RE_REGISTER'
+    ) {
       setPendingReview(input);
       return;
     }
@@ -435,12 +474,24 @@ export function AdminOrganisationDetailPage() {
                     <p className="text-sm font-medium text-ink">
                       {pendingReview.decision === 'SUSPEND'
                         ? 'Confirm temporary restriction'
-                        : 'Confirm manual reinstatement'}
+                        : pendingReview.decision === 'DISABLE'
+                          ? 'Confirm organisation disablement'
+                          : pendingReview.decision === 'BLACKLIST'
+                            ? 'Confirm organisation blacklist'
+                            : pendingReview.decision === 'RE_REGISTER'
+                              ? 'Confirm re-registration requirement'
+                              : 'Confirm manual reinstatement'}
                     </p>
                     <p className="mt-1 text-xs text-muted">
                       {pendingReview.decision === 'SUSPEND'
-                        ? `Status becomes SUSPENDED until ${pendingReview.suspendedUntil ? new Date(pendingReview.suspendedUntil).toLocaleString() : '—'}. Tenant sessions will be revoked.`
-                        : 'Status becomes APPROVED and the recorded restriction window is cleared. This is a manual action.'}
+                        ? `Status becomes SUSPENDED until ${pendingReview.suspendedUntil ? new Date(pendingReview.suspendedUntil).toLocaleString() : '—'}. All organisation sessions will be revoked.`
+                        : pendingReview.decision === 'DISABLE'
+                          ? 'Status becomes DISABLED. All organisation admin and staff accounts lose access; all data is preserved.'
+                          : pendingReview.decision === 'BLACKLIST'
+                            ? 'Status becomes BLACKLISTED. All organisation admin and staff accounts lose access until reinstated by the app admin.'
+                            : pendingReview.decision === 'RE_REGISTER'
+                              ? 'Status becomes RE_REGISTRATION_REQUIRED. Organisation must re-register; existing sessions are revoked.'
+                              : 'Status becomes APPROVED and organisation access is restored (individual user restrictions remain unaffected).'}
                     </p>
                     <p className="mt-1 text-xs text-muted">Reason: {pendingReview.reason}</p>
                   </div>
@@ -552,10 +603,11 @@ export function AdminOrganisationDetailPage() {
           </div>
         )}
       </Card>
-      {canManageOrganisation && organisation.status !== 'REJECTED' && (
+      {canManageOrganisation &&
+        !['REJECTED', 'BLACKLISTED', 'DISABLED', 'RE_REGISTRATION_REQUIRED'].includes(organisation.status) && (
         <Card
           title="Permanent organisation deletion"
-          subtitle="Reject this organisation first to unlock irreversible deletion of all organisation records."
+          subtitle="Reject, disable, blacklist, or mark the organisation for re-registration first to unlock irreversible deletion."
         >
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
             <p>
@@ -575,7 +627,8 @@ export function AdminOrganisationDetailPage() {
           </div>
         </Card>
       )}
-      {canManageOrganisation && organisation.status === 'REJECTED' && (
+      {canManageOrganisation &&
+        ['REJECTED', 'BLACKLISTED', 'DISABLED', 'RE_REGISTRATION_REQUIRED'].includes(organisation.status) && (
         <Card
           title="Permanently delete organisation"
           subtitle="Irreversibly removes this organisation and its tenant data. This action requires recent step-up authentication."
@@ -675,21 +728,23 @@ export function AdminOrganisationDetailPage() {
                     setStepUpInput({ ...stepUpInput, pin: event.target.value, password: '' })
                   }
                 />
-                <input
-                  className="input"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  aria-label="Step-up TOTP code"
-                  maxLength={6}
-                  placeholder="TOTP code"
-                  value={stepUpInput.code}
-                  onChange={(event) =>
-                    setStepUpInput({
-                      ...stepUpInput,
-                      code: event.target.value.replace(/\D/g, ''),
-                    })
-                  }
-                />
+                <div className="sm:col-span-3">
+                  <CodeBoxInput
+                    length={6}
+                    variant="mfa"
+                    idPrefix="org-delete-mfa"
+                    label="Step-up 6-digit authenticator code"
+                    value={stepUpInput.code}
+                    onChange={(next) =>
+                      setStepUpInput({
+                        ...stepUpInput,
+                        code: next,
+                      })
+                    }
+                    disabled={verifyDeletionStepUp.isPending}
+                    autoFocus={false}
+                  />
+                </div>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button
@@ -736,6 +791,28 @@ export function AdminOrganisationDetailPage() {
               {permanentDeletion.isPending ? 'Deleting organisation…' : 'Permanently delete'}
             </Button>
           </div>
+        </Card>
+      )}
+      {canManageOrganisation && (
+        <Card title="Organisation status history" subtitle="Separate lifecycle history maintained independently of individual user restrictions.">
+          {!organisation.statusHistory?.length ? (
+            <EmptyState message="No organisation status transitions recorded yet." />
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {organisation.statusHistory.map((entry) => (
+                <li key={entry.id} className="rounded-lg border border-line bg-surface-2/60 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">
+                      {entry.decision} ({entry.previousStatus ?? '—'} → {entry.newStatus})
+                    </span>
+                    <span className="text-muted">{new Date(entry.createdAt).toLocaleString()}</span>
+                  </div>
+                  {entry.reason && <p className="mt-1 text-muted">Reason: {entry.reason}</p>}
+                  {entry.actorEmail && <p className="mt-0.5 text-[11px] text-muted">By: {entry.actorEmail}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       )}
       {canReadAudit && (

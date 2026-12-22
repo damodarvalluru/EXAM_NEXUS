@@ -9,6 +9,7 @@ import { apiDelete, apiGet, apiPost, apiUrl } from '../../lib/api-client';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { CodeBoxInput } from '../../components/ui/CodeBoxInput';
 import { ErrorBanner, LoadingRows, PageHeader } from '../../components/ui/DataState';
 
 const STEP_UP_WINDOW_MS = 10 * 60 * 1000;
@@ -217,8 +218,18 @@ export function ProfilePage() {
                 <p className="font-medium">Add this secret to your authenticator app</p>
                 <code className="mt-1 block break-all">{enrollment.secret}</code>
                 <p className="mt-2 break-all">URI: {enrollment.otpauthUri}</p>
-                <div className="mt-3 flex gap-2">
-                  <input className="input max-w-[180px]" inputMode="numeric" maxLength={6} value={confirmCode} onChange={(event) => setConfirmCode(event.target.value.replace(/\D/g, ''))} placeholder="6-digit code" />
+                <div className="mt-3 space-y-3">
+                  <CodeBoxInput
+                    length={6}
+                    variant="mfa"
+                    idPrefix="enroll-mfa"
+                    label="Confirm 6-digit authenticator code"
+                    value={confirmCode}
+                    onChange={setConfirmCode}
+                    onComplete={() => { if (!confirm.isPending) confirm.mutate(); }}
+                    disabled={confirm.isPending}
+                    autoFocus={false}
+                  />
                   <Button disabled={confirm.isPending || confirmCode.length !== 6} onClick={() => confirm.mutate()}>Confirm</Button>
                 </div>
               </div>
@@ -227,14 +238,34 @@ export function ProfilePage() {
         )}
         {profile?.mfaEnabled && (
           <div className="space-y-3">
-            <div className="flex gap-2">
-              <input className="input max-w-[180px]" inputMode="numeric" maxLength={6} value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value.replace(/\D/g, ''))} placeholder="Current TOTP code" />
+            <div className="space-y-3">
+              <CodeBoxInput
+                length={6}
+                variant="mfa"
+                idPrefix="regen-mfa"
+                label="Current 6-digit authenticator code"
+                value={recoveryCode}
+                onChange={setRecoveryCode}
+                onComplete={() => { if (!regenerate.isPending) regenerate.mutate(); }}
+                disabled={regenerate.isPending}
+                autoFocus={false}
+              />
               <Button disabled={regenerate.isPending || recoveryCode.length !== 6} onClick={() => regenerate.mutate()}>Regenerate recovery codes</Button>
             </div>
-            <div className="flex gap-2">
-              <Button variant="secondary" disabled={requestPhone.isPending} onClick={() => requestPhone.mutate()}><Smartphone size={15} /> Send phone code</Button>
-              <input className="input max-w-[180px]" inputMode="numeric" maxLength={6} value={phoneCode} onChange={(event) => setPhoneCode(event.target.value.replace(/\D/g, ''))} placeholder="Phone code" />
-              <Button variant="secondary" disabled={verifyPhone.isPending || phoneCode.length !== 6} onClick={() => verifyPhone.mutate()}>Verify phone</Button>
+            <div className="space-y-3 border-t border-line/60 pt-3">
+              <Button variant="secondary" disabled={requestPhone.isPending} onClick={() => requestPhone.mutate()}><Smartphone size={15} /> Send 5-digit phone OTP</Button>
+              <CodeBoxInput
+                length={5}
+                variant="otp"
+                idPrefix="phone-otp"
+                label="5-digit phone OTP"
+                value={phoneCode}
+                onChange={setPhoneCode}
+                onComplete={() => { if (!verifyPhone.isPending) verifyPhone.mutate(); }}
+                disabled={verifyPhone.isPending}
+                autoFocus={false}
+              />
+              <Button variant="secondary" disabled={verifyPhone.isPending || phoneCode.length !== 5} onClick={() => verifyPhone.mutate()}>Verify phone</Button>
             </div>
           </div>
         )}
@@ -270,7 +301,16 @@ export function ProfilePage() {
             <p className="flex items-center gap-2 text-sm font-medium"><KeyRound size={15} /> Step-up verification</p>
             <input className="input" type="password" placeholder="Password (or PIN)" value={stepUpInput.password} onChange={(event) => setStepUpInput({ ...stepUpInput, password: event.target.value, pin: '' })} />
             <input className="input" type="password" placeholder="Super Admin PIN" value={stepUpInput.pin} onChange={(event) => setStepUpInput({ ...stepUpInput, pin: event.target.value, password: '' })} />
-            <input className="input" inputMode="numeric" maxLength={6} placeholder="TOTP code" value={stepUpInput.code} onChange={(event) => setStepUpInput({ ...stepUpInput, code: event.target.value.replace(/\D/g, '') })} />
+            <CodeBoxInput
+              length={6}
+              variant="mfa"
+              idPrefix="stepup-mfa"
+              label="6-digit authenticator code (optional)"
+              value={stepUpInput.code}
+              onChange={(next) => setStepUpInput({ ...stepUpInput, code: next })}
+              disabled={performStepUp.isPending}
+              autoFocus={false}
+            />
             <Button disabled={performStepUp.isPending || (!stepUpInput.password && !stepUpInput.pin && !stepUpInput.code)} onClick={() => performStepUp.mutate()}>
               {performStepUp.isPending ? 'Verifying…' : 'Verify step-up'}
             </Button>

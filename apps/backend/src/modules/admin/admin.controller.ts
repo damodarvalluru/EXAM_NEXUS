@@ -8,10 +8,14 @@ import type { RequestWithContext } from '../../common/middleware/request-context
 import { AdminService } from './admin.service';
 import {
   AdminQueryDto,
+  BlacklistUserDto,
   CreatePlatformUserDto,
+  DisableUserDto,
+  RestrictUserDto,
   RotatePinDto,
   UpdatePlatformUserRoleDto,
   UpdatePlatformUserStatusDto,
+  UserLifecycleActionDto,
 } from './dto/admin.dto';
 
 @ApiTags('admin')
@@ -28,9 +32,83 @@ export class AdminController {
 
   @Get('users')
   @RequirePermissions(PERMISSIONS.PLATFORM_USERS_READ)
-  @ApiOperation({ summary: 'List platform users with filters and pagination' })
+  @ApiOperation({ summary: 'List platform and organisation users with filters and pagination' })
   users(@Query() query: AdminQueryDto) {
     return this.admin.listUsers(query);
+  }
+
+  @Get('users/:id')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_READ)
+  @ApiOperation({ summary: 'Detailed profile, organisation, roles, restrictions, and history for a user' })
+  userDetail(@Param('id') id: string) {
+    return this.admin.getUserDetail(id);
+  }
+
+  @Get('users/:id/activity')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_READ)
+  @ApiOperation({ summary: 'Login history, actions, and examination activity for a user' })
+  userActivity(@Param('id') id: string) {
+    return this.admin.getUserActivity(id);
+  }
+
+  @Post('users/:id/restrict')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_MANAGE)
+  @ApiOperation({ summary: 'Restrict an individual user for a non-removable specified duration' })
+  restrictUser(
+    @Param('id') id: string,
+    @Body() dto: RestrictUserDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.admin.restrictUser(id, dto, principal, request);
+  }
+
+  @Post('users/:id/disable')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_MANAGE)
+  @ApiOperation({ summary: 'Disable an individual user for exactly six months (early re-enable allowed)' })
+  disableUser(
+    @Param('id') id: string,
+    @Body() dto: DisableUserDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.admin.disableUser(id, dto, principal, request);
+  }
+
+  @Post('users/:id/enable')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_MANAGE)
+  @ApiOperation({ summary: 'Enable a disabled/inactive/suspended user (blocked during active restriction)' })
+  enableUser(
+    @Param('id') id: string,
+    @Body() dto: UserLifecycleActionDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.admin.enableUser(id, dto, principal, request);
+  }
+
+  @Post('users/:id/blacklist')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_MANAGE)
+  @ApiOperation({ summary: 'Blacklist an individual user until explicitly removed by the app admin' })
+  blacklistUser(
+    @Param('id') id: string,
+    @Body() dto: BlacklistUserDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.admin.blacklistUser(id, dto, principal, request);
+  }
+
+  @Post('users/:id/unblacklist')
+  @RequirePermissions(PERMISSIONS.PLATFORM_USERS_MANAGE)
+  @ApiOperation({ summary: 'Remove an individual user from the blacklist' })
+  unblacklistUser(
+    @Param('id') id: string,
+    @Body() dto: UserLifecycleActionDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.admin.unblacklistUser(id, dto, principal, request);
   }
 
   @Post('users')

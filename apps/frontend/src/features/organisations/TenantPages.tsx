@@ -113,19 +113,19 @@ export function TenantDashboardPage() {
   if (query.isError) return <ErrorBanner error={query.error} onRetry={() => void query.refetch()} />;
   if (query.isLoading || !query.data) return <LoadingRows count={8} />;
   const { organisation, counts, roleDistribution, recentExaminations } = query.data;
-  const metrics = [
-    ['Active users', counts.activeUsers],
-    ['Candidates', counts.candidates],
-    ['Examinations', counts.examinations],
-    ['Live examinations', counts.liveExaminations],
-    ['Question banks', counts.questionBanks ?? 0],
-    ['Active questions', counts.questions ?? 0],
-    ['Attempts', counts.attempts],
-    ['Published results', counts.publishedResults ?? 0],
-    ['Pending evaluation', counts.pendingEvaluations ?? 0],
-    ['Active result links', counts.activeResultLinks ?? 0],
-    ['Connected integrations', counts.connectedIntegrations],
-  ] as const;
+  const metrics: Array<{ label: string; value: number; to: string; perm: string | string[] }> = [
+    { label: 'Active users', value: counts.activeUsers, to: '/org/users', perm: PERMISSIONS.ORG_USERS_READ },
+    { label: 'Candidates', value: counts.candidates, to: '/org/candidates', perm: PERMISSIONS.ORG_CANDIDATES_READ },
+    { label: 'Examinations', value: counts.examinations, to: '/org/examinations', perm: PERMISSIONS.ORG_EXAMINATIONS_MANAGE },
+    { label: 'Live examinations', value: counts.liveExaminations, to: '/org/live-monitoring', perm: PERMISSIONS.ORG_LIVE_MONITORING },
+    { label: 'Question banks', value: counts.questionBanks ?? 0, to: '/org/question-bank', perm: PERMISSIONS.ORG_QUESTION_BANK_READ },
+    { label: 'Active questions', value: counts.questions ?? 0, to: '/org/question-bank', perm: PERMISSIONS.ORG_QUESTION_BANK_READ },
+    { label: 'Attempts', value: counts.attempts, to: '/org/live-monitoring', perm: PERMISSIONS.ORG_LIVE_MONITORING },
+    { label: 'Published results', value: counts.publishedResults ?? 0, to: '/org/results', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE] },
+    { label: 'Pending evaluation', value: counts.pendingEvaluations ?? 0, to: '/org/evaluation/advanced', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE] },
+    { label: 'Active result links', value: counts.activeResultLinks ?? 0, to: '/org/results', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE] },
+    { label: 'Connected integrations', value: counts.connectedIntegrations, to: '/org/integrations', perm: PERMISSIONS.ORG_INTEGRATIONS_READ },
+  ].filter((item) => hasPermission(permissions, item.perm));
 
   const moduleLinks: Array<{ label: string; to: string; perm: string | string[]; desc: string }> = [
     { label: 'Results & Excel Export', to: '/org/results', perm: [PERMISSIONS.ORG_EVALUATION_READ, PERMISSIONS.ORG_EVALUATION_MANAGE], desc: 'View all results, export .xlsx & manage 27-day links' },
@@ -158,11 +158,13 @@ export function TenantDashboardPage() {
         ) : undefined}
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        {metrics.map(([label, value]) => (
-          <Card key={label}>
-            <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
-            <p className="mt-2 text-2xl font-semibold">{value}</p>
-          </Card>
+        {metrics.map((item) => (
+          <Link key={item.label} to={item.to} className="block no-underline">
+            <Card className="h-full transition-all duration-200 hover:-translate-y-0.5 hover:border-brand/40">
+              <p className="text-xs uppercase tracking-wide text-muted">{item.label}</p>
+              <p className="mt-2 text-2xl font-semibold text-ink">{item.value}</p>
+            </Card>
+          </Link>
         ))}
       </div>
 
@@ -468,11 +470,13 @@ export function TenantUsersPage() {
   const [departmentError, setDepartmentError] = useState<string | null>(null);
   const [departmentNotice, setDepartmentNotice] = useState<string | null>(null);
   const [setupMode, setSetupMode] = useState<'PASSWORD' | 'INVITE'>('PASSWORD');
+  const [invitePhoneCountry, setInvitePhoneCountry] = useState<CountryCode>(() => detectCountry());
   const [invite, setInvite] = useState({
     email: '',
     username: '',
     firstName: '',
     lastName: '',
+    phone: '',
     departmentCode: '',
     designation: '',
     roleNames: [] as string[],
@@ -483,6 +487,7 @@ export function TenantUsersPage() {
   const [memberDrafts, setMemberDrafts] = useState<Record<string, {
     firstName: string;
     lastName: string;
+    phone: string;
     departmentCode: string;
     designation: string;
   }>>({});
@@ -555,6 +560,7 @@ export function TenantUsersPage() {
           next[member.userId] = {
             firstName: member.firstName ?? '',
             lastName: member.lastName ?? '',
+            phone: member.phone ?? '',
             departmentCode: member.departmentCode ?? '',
             designation: member.designation ?? '',
           };
@@ -564,8 +570,12 @@ export function TenantUsersPage() {
     });
   }, [users.data]);
   const inviteMutation = useMutation({
-    mutationFn: () =>
-      apiPost<{
+    mutationFn: () => {
+      const normalisedPhone = normaliseMobile(invitePhoneCountry, invite.phone);
+      if (!normalisedPhone) {
+        throw new Error('Enter a valid mandatory mobile number for the selected country code.');
+      }
+      return apiPost<{
         userId: string;
         inviteToken?: string;
         notificationStatus: 'SENT' | 'QUEUED' | 'FAILED';
@@ -574,6 +584,8 @@ export function TenantUsersPage() {
         ...(invite.username.trim() ? { username: invite.username.trim() } : {}),
         firstName: invite.firstName,
         lastName: invite.lastName,
+        phone: normalisedPhone,
+        phoneCountryCode: countryDialCode(invitePhoneCountry),
         departmentCode: invite.departmentCode,
         designation: invite.designation,
         roleNames: invite.roleNames,
@@ -584,7 +596,8 @@ export function TenantUsersPage() {
               status: invite.status,
             }
           : {}),
-      }),
+      });
+    },
     onSuccess: async (result) => {
       setError(null);
       setInviteResult(result);
@@ -593,6 +606,7 @@ export function TenantUsersPage() {
         username: '',
         firstName: '',
         lastName: '',
+        phone: '',
         departmentCode: '',
         designation: '',
         roleNames: [],
@@ -621,9 +635,20 @@ export function TenantUsersPage() {
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'Role assignment failed'),
   });
   const profileMutation = useMutation({
-    mutationFn: ({ id, values }: { id: string; values: typeof memberDrafts[string] }) =>
-      apiPatch(`/organisations/me/users/${id}`, values),
-    onSuccess: invalidate,
+    mutationFn: ({ id, values }: { id: string; values: typeof memberDrafts[string] }) => {
+      const payload = {
+        firstName: values.firstName,
+        lastName: values.lastName,
+        departmentCode: values.departmentCode,
+        designation: values.designation,
+        ...(values.phone.trim() ? { phone: values.phone.trim() } : {}),
+      };
+      return apiPatch(`/organisations/me/users/${id}`, payload);
+    },
+    onSuccess: async () => {
+      setError(null);
+      await invalidate();
+    },
     onError: (cause) => setError(cause instanceof Error ? cause.message : 'User update failed'),
   });
 
@@ -810,6 +835,26 @@ export function TenantUsersPage() {
           <input className="input" placeholder="Username (optional)" value={invite.username} onChange={(event) => setInvite({ ...invite, username: event.target.value })} />
           <input className="input" placeholder="First name *" value={invite.firstName} onChange={(event) => setInvite({ ...invite, firstName: event.target.value })} />
           <input className="input" placeholder="Last name *" value={invite.lastName} onChange={(event) => setInvite({ ...invite, lastName: event.target.value })} />
+          <div className="grid gap-2 sm:col-span-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <select
+              aria-label="User mobile country code"
+              className="input"
+              value={invitePhoneCountry}
+              onChange={(event) => setInvitePhoneCountry(event.target.value as CountryCode)}
+            >
+              {COUNTRY_OPTIONS.map((option) => (
+                <option key={option.code} value={option.code}>{option.label}</option>
+              ))}
+            </select>
+            <input
+              className="input"
+              type="tel"
+              required
+              placeholder="Mobile number * (required for OTP & notifications)"
+              value={invite.phone}
+              onChange={(event) => setInvite({ ...invite, phone: event.target.value })}
+            />
+          </div>
           <input className="input" placeholder="Designation *" value={invite.designation} onChange={(event) => setInvite({ ...invite, designation: event.target.value })} />
           <select className="input" value={invite.departmentCode} onChange={(event) => setInvite({ ...invite, departmentCode: event.target.value })}>
             <option value="">Select organisation department *</option>
@@ -885,6 +930,7 @@ export function TenantUsersPage() {
             !invite.email ||
             !invite.firstName.trim() ||
             !invite.lastName.trim() ||
+            !invite.phone.trim() ||
             !invite.designation.trim() ||
             !invite.departmentCode ||
             invite.roleNames.length === 0 ||
@@ -904,12 +950,13 @@ export function TenantUsersPage() {
               <tbody>
                 {users.data.items.map((member) => (
                   <tr key={member.id} className="border-b border-line/60 last:border-0">
-                    <td className="py-3"><p className="font-medium">{member.email ?? member.userId}</p><p className="text-xs text-muted">{member.firstName} {member.lastName}</p></td>
+                    <td className="py-3"><p className="font-medium">{member.email ?? member.userId}</p><p className="text-xs text-muted">{member.firstName} {member.lastName}</p>{member.phone && <p className="font-mono text-[11px] text-muted">{member.phone}</p>}</td>
                     <td className="py-3">
                       {(() => {
                         const draft = memberDrafts[member.userId] ?? {
                           firstName: member.firstName ?? '',
                           lastName: member.lastName ?? '',
+                          phone: member.phone ?? '',
                           departmentCode: member.departmentCode ?? '',
                           designation: member.designation ?? '',
                         };
@@ -925,6 +972,7 @@ export function TenantUsersPage() {
                               {(departments.data ?? []).map((department) => <option key={department.id} value={department.code}>{department.name}</option>)}
                             </select>
                             <input className="input max-w-[220px] py-1 text-xs" aria-label={`Designation for ${member.email}`} value={draft.designation} onChange={(event) => updateDraft({ designation: event.target.value })} />
+                            <input className="input max-w-[220px] py-1 text-xs" type="tel" placeholder="Mobile (+91...)" aria-label={`Mobile for ${member.email}`} value={draft.phone} onChange={(event) => updateDraft({ phone: event.target.value })} />
                             <div className="flex gap-1">
                               <input className="input max-w-[105px] py-1 text-xs" aria-label={`First name for ${member.email}`} value={draft.firstName} onChange={(event) => updateDraft({ firstName: event.target.value })} />
                               <input className="input max-w-[105px] py-1 text-xs" aria-label={`Last name for ${member.email}`} value={draft.lastName} onChange={(event) => updateDraft({ lastName: event.target.value })} />

@@ -1,6 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Activity, BookOpen, House, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, X } from 'lucide-react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  BookOpen,
+  ChevronRight,
+  House,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  ShieldCheck,
+  Sun,
+  X,
+} from 'lucide-react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { PERMISSIONS } from '@examnexus/shared';
 import { NAV_ITEMS, TENANT_NAV_ITEMS, type NavItem } from '../config/navigation';
 import { useAuth } from '../features/auth/AuthProvider';
@@ -67,9 +81,22 @@ function useTheme() {
 
 export function AppShell() {
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('examnexus-sidebar-collapsed') === 'true');
   const { dark, toggle } = useTheme();
   const { user, status, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    localStorage.setItem('examnexus-sidebar-collapsed', collapsed ? 'true' : 'false');
+  }, [collapsed]);
+
+  const isExamScreen = location.pathname.startsWith('/candidate/exams');
+  const breadcrumbs = location.pathname
+    .split('/')
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((segment) => segment.replace(/[-_]/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()));
 
   const isPlatform = Boolean(user?.globalRole);
   const isTenant = Boolean(user?.tenantId);
@@ -105,11 +132,12 @@ export function AppShell() {
         <li key={item.slug}>
           <button
             type="button"
+            title={collapsed ? item.label : undefined}
             onClick={() => void logout().then(() => navigate('/login'))}
-            className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] text-muted transition-all duration-200 hover:bg-danger/[0.06] hover:text-danger"
+            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] text-muted transition-all duration-150 hover:bg-danger/[0.07] hover:text-danger ${collapsed ? 'lg:justify-center lg:px-2' : ''}`}
           >
-            <Icon size={16} className="shrink-0 transition-transform duration-200 group-hover:scale-110" />
-            <span className="flex-1 text-left">{item.label}</span>
+            <Icon size={17} className="shrink-0 transition-transform duration-150 group-hover:scale-105" />
+            <span className={`flex-1 text-left ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
           </button>
         </li>
       );
@@ -118,18 +146,19 @@ export function AppShell() {
       <li key={`${item.slug}-${item.path}`}>
         <NavLink
           to={item.path!}
+          title={collapsed ? item.label : undefined}
           onClick={() => setOpen(false)}
           className={({ isActive }) =>
-            `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-200 ${
+            `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-150 ${collapsed ? 'lg:justify-center lg:px-2' : ''} ${
               isActive
-                ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgba(37,99,235,1)]'
-                : 'text-muted hover:bg-surface-2 hover:text-ink'
+                ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgb(var(--color-brand-rgb))]'
+                : 'text-muted hover:bg-surface-2/85 hover:text-ink'
             }`
           }
         >
-          <Icon size={16} className="shrink-0 transition-transform duration-200 group-hover:scale-110" />
-          <span className="flex-1">{item.label}</span>
-          <span className={`text-[10px] ${item.path ? '' : ''} opacity-70`}>P{item.phase}</span>
+          <Icon size={17} className="shrink-0 transition-transform duration-150 group-hover:scale-105" />
+          <span className={`flex-1 truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+          <span className={`text-[10px] opacity-65 ${collapsed ? 'lg:hidden' : ''}`}>P{item.phase}</span>
         </NavLink>
       </li>
     );
@@ -155,15 +184,33 @@ export function AppShell() {
           >
             {open ? <X size={20} /> : <Menu size={20} />}
           </button>
+          <button
+            type="button"
+            className="hidden rounded-xl p-2 text-muted transition hover:bg-surface-2 hover:text-ink lg:inline-flex"
+            onClick={() => setCollapsed((value) => !value)}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          </button>
           <Link to="/" className="group flex items-center gap-2.5 no-underline">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[linear-gradient(135deg,#2563eb_0%,#4f46e5_100%)] text-sm font-bold text-white shadow-[0_6px_16px_rgba(37,99,235,0.35)] transition-transform duration-200 group-hover:scale-[1.03]">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[linear-gradient(135deg,#2563eb_0%,#4f46e5_100%)] text-sm font-bold text-white shadow-[0_6px_16px_rgba(37,99,235,0.32)] transition-transform duration-200 group-hover:scale-[1.04]">
               EX
             </span>
-            <span className="text-base font-bold tracking-tight text-ink">ExamNexus</span>
+            <span className="font-display text-base font-bold tracking-tight text-ink">ExamNexus</span>
           </Link>
-          <span className="ml-2 hidden rounded-full border border-brand/15 bg-brand/[0.06] px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-brand sm:inline">
-            Phases 2-7 delivered
-          </span>
+          {breadcrumbs.length > 0 && (
+            <nav aria-label="Breadcrumb" className="ml-2 hidden items-center gap-1.5 border-l border-line pl-3 text-xs text-muted md:flex">
+              {breadcrumbs.map((crumb, idx) => (
+                <span key={`${crumb}-${idx}`} className="flex items-center gap-1.5">
+                  {idx > 0 && <ChevronRight size={12} className="opacity-50" aria-hidden="true" />}
+                  <span className={idx === breadcrumbs.length - 1 ? 'font-medium text-ink' : ''}>
+                    {crumb}
+                  </span>
+                </span>
+              ))}
+            </nav>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -207,14 +254,21 @@ export function AppShell() {
         </div>
       </header>
 
-      <div className="flex">
+      <div className="relative flex">
+        {open && (
+          <div
+            className="fixed inset-0 top-16 z-20 bg-slate-950/40 backdrop-blur-[2px] lg:hidden"
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+          />
+        )}
         <aside
-          className={`${open ? 'block' : 'hidden'} lg:sticky lg:top-16 lg:block lg:h-[calc(100vh-4rem)] lg:w-72 lg:shrink-0`}
+          className={`${open ? 'fixed inset-y-0 left-0 top-16 z-30 block w-72 shadow-2xl' : 'hidden'} transition-[width] duration-200 ease-out lg:sticky lg:top-16 lg:block lg:h-[calc(100vh-4rem)] lg:shrink-0 lg:shadow-none ${collapsed ? 'lg:w-[76px]' : 'lg:w-72'}`}
         >
-          <nav className="h-full overflow-y-auto border-b border-line/70 bg-surface/60 p-3 backdrop-blur-md lg:border-b-0 lg:border-r">
+          <nav className="h-full overflow-y-auto border-r border-line/80 bg-surface/95 p-3 backdrop-blur-md lg:bg-surface/75">
             {workspace.length > 0 && (
               <>
-                <p className="px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90">
+                <p className={`px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90 ${collapsed ? 'lg:hidden' : ''}`}>
                   Workspace
                 </p>
                 <ul className="space-y-0.5">{workspace.map(renderLink)}</ul>
@@ -222,7 +276,7 @@ export function AppShell() {
             )}
             {planned.length > 0 && (
               <>
-                <p className="mt-5 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90">
+                <p className={`mt-5 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90 ${collapsed ? 'lg:hidden' : ''}`}>
                   Planned
                 </p>
                 <ul className="space-y-0.5">
@@ -230,18 +284,19 @@ export function AppShell() {
                     <li key={item.slug}>
                       <NavLink
                         to={`/module/${item.slug}`}
+                        title={collapsed ? item.label : undefined}
                         onClick={() => setOpen(false)}
                         className={({ isActive }) =>
-                          `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-200 ${
+                          `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-150 ${collapsed ? 'lg:justify-center lg:px-2' : ''} ${
                             isActive
-                              ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgba(37,99,235,1)]'
+                              ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgb(var(--color-brand-rgb))]'
                               : 'text-muted hover:bg-surface-2 hover:text-ink'
                           }`
                         }
                       >
-                        <item.icon size={16} className="shrink-0 transition-transform duration-200 group-hover:scale-110" />
-                        <span className="flex-1">{item.label}</span>
-                        <span className="text-[10px] opacity-70">P{item.phase}</span>
+                        <item.icon size={17} className="shrink-0 transition-transform duration-150 group-hover:scale-105" />
+                        <span className={`flex-1 truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+                        <span className={`text-[10px] opacity-65 ${collapsed ? 'lg:hidden' : ''}`}>P{item.phase}</span>
                       </NavLink>
                     </li>
                   ))}
@@ -252,7 +307,9 @@ export function AppShell() {
         </aside>
 
         <main className="min-w-0 flex-1 p-4 pb-28 lg:p-8 lg:pb-28">
-          <Outlet />
+          <div key={isExamScreen ? 'exam-static' : location.pathname} className={isExamScreen ? '' : 'page-enter'}>
+            <Outlet />
+          </div>
         </main>
       </div>
 

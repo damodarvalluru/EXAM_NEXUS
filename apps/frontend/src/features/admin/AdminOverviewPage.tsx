@@ -10,11 +10,9 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Building2,
-  Clock3,
   FileCheck2,
   Gauge,
   KeyRound,
-  PlugZap,
   Radio,
   ShieldAlert,
   Users,
@@ -48,7 +46,7 @@ export function AdminOverviewPage() {
 
   return (
     <div className="admin-dashboard-enter space-y-6">
-      <PageHeader title="Platform overview" subtitle="Live counts computed from the database on every request." />
+      <PageHeader title="Platform overview" subtitle="Live counts computed from the database on every request. Click any card to open its management page." />
       {canReadOrganisations && (
         <Card className="admin-panel admin-alert-card">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -60,8 +58,7 @@ export function AdminOverviewPage() {
                 <h2 className="text-sm font-semibold tracking-wide text-ink">Organisation review alerts</h2>
               </div>
               <p className="mt-2 text-xs text-muted">
-                Advisory only. These are unresolved manual-review signals recorded from verification evidence;
-                no organisation status has been changed automatically.
+                Only organisations currently awaiting human review appear here. Approved organisations are removed immediately.
               </p>
             </div>
             {!alerts.isLoading && !alerts.isError && Boolean(alerts.data?.length) && (
@@ -77,41 +74,41 @@ export function AdminOverviewPage() {
           )}
         </Card>
       )}
-      {query.isLoading || !query.data ? <LoadingRows count={8} /> : <Overview data={query.data} />}
+      {query.isLoading || !query.data ? <LoadingRows count={7} /> : <Overview data={query.data} />}
     </div>
   );
 }
 
 function AlertList({ items }: { items: OrganisationReviewAlertView[] }) {
   if (items.length === 0) {
-    return <p className="py-3 text-sm text-muted">No unresolved manual-review signals recorded.</p>;
+    return <p className="py-3 text-sm text-muted">No organisations currently require review.</p>;
   }
   return (
     <ul className="space-y-3">
       {items.map((alert) => {
         const failedChecks = alert.criteria.filter((criterion) => !criterion.passed).length;
         return (
-          <li key={alert.id}>
-            <Link
-              className="admin-alert-link flex items-start gap-3 rounded-xl border border-line bg-surface-2 p-3 no-underline"
-              to={`/admin/organisations/${alert.organisationId}`}
-            >
-              <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
-                <AlertTriangle size={14} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-medium text-ink">{alert.organisationName}</span>
-                  <Badge tone={alert.riskLevel === 'HIGH' ? 'danger' : 'warning'}>
-                    {alert.riskLevel ?? 'UNKNOWN'} risk
-                  </Badge>
-                </span>
-                <span className="mt-1 block text-xs text-muted">
-                  {alert.organisationStatus} · {alert.verificationStatus} · {failedChecks} unmet evidence checks ·{' '}
-                  {new Date(alert.createdAt).toLocaleString()}
-                </span>
-              </span>
-              <ArrowUpRight className="mt-1 shrink-0 text-muted" size={15} />
+          <li
+            key={alert.id}
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface-2 p-3.5 transition-all duration-200 hover:border-warning/45"
+          >
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
+              <AlertTriangle size={16} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-semibold text-ink">{alert.organisationName}</span>
+                <Badge tone={alert.riskLevel === 'HIGH' ? 'danger' : 'warning'}>
+                  {alert.riskLevel ?? 'UNKNOWN'} risk
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs text-muted">
+                {alert.organisationStatus} · {alert.verificationStatus} · {failedChecks} unmet evidence checks ·{' '}
+                {new Date(alert.createdAt).toLocaleString()}
+              </p>
+            </div>
+            <Link className="admin-review-btn shrink-0" to={`/admin/organisations/${alert.organisationId}`}>
+              Review <ArrowUpRight size={14} />
             </Link>
           </li>
         );
@@ -121,51 +118,46 @@ function AlertList({ items }: { items: OrganisationReviewAlertView[] }) {
 }
 
 function Overview({ data }: { data: PlatformOverview }) {
-  const metrics: Array<{ label: string; value: number; icon: ReactNode; tone: string }> = [
-    { label: 'Organisations', value: data.organisations.total, icon: <Building2 size={18} />, tone: 'brand' },
-    { label: 'Pending verification', value: data.organisations.pending, icon: <FileCheck2 size={18} />, tone: 'warning' },
-    { label: 'Users', value: data.users.total, icon: <Users size={18} />, tone: 'brand' },
-    { label: 'Super Admins', value: data.users.superAdmins, icon: <KeyRound size={18} />, tone: 'success' },
-    { label: 'Examinations', value: data.examinations.total, icon: <Gauge size={18} />, tone: 'brand' },
-    { label: 'Live exams', value: data.examinations.live, icon: <Radio size={18} />, tone: 'success' },
-    { label: 'Integrations', value: data.integrations.total, icon: <PlugZap size={18} />, tone: 'brand' },
-    { label: 'Auth events (24h)', value: data.authentication.last24Hours, icon: <Activity size={18} />, tone: 'warning' },
+  const metrics: Array<{ label: string; value: number; icon: ReactNode; tone: string; to: string }> = [
+    { label: 'Organisations', value: data.organisations.total, icon: <Building2 size={18} />, tone: 'brand', to: '/admin/organisations' },
+    { label: 'Pending verification', value: data.organisations.pending, icon: <FileCheck2 size={18} />, tone: 'warning', to: '/admin/verification' },
+    { label: 'Users', value: data.users.total, icon: <Users size={18} />, tone: 'brand', to: '/admin/users' },
+    { label: 'Super Admins', value: data.users.superAdmins, icon: <KeyRound size={18} />, tone: 'success', to: '/admin/users' },
+    { label: 'Examinations', value: data.examinations.total, icon: <Gauge size={18} />, tone: 'brand', to: '/admin/reports' },
+    { label: 'Live exams', value: data.examinations.live, icon: <Radio size={18} />, tone: 'success', to: '/admin/live-attempts' },
+    { label: 'Auth events (24h)', value: data.authentication.last24Hours, icon: <Activity size={18} />, tone: 'warning', to: '/admin/auth-logs' },
   ];
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {metrics.map((metric, index) => (
-          <article
+          <Link
             key={metric.label}
-            className="admin-metric-card"
+            to={metric.to}
+            className="admin-metric-card group block no-underline"
             style={{ animationDelay: `${index * 45}ms` }}
           >
             <div className="flex items-start justify-between gap-3">
               <p className="text-xs font-medium uppercase tracking-wide text-muted">{metric.label}</p>
               <span className={`admin-metric-icon admin-metric-icon-${metric.tone}`}>{metric.icon}</span>
             </div>
-            <p className="mt-2 text-2xl font-semibold tabular-nums">{metric.value.toLocaleString()}</p>
-          </article>
+            <div className="mt-2 flex items-end justify-between">
+              <p className="text-2xl font-semibold tabular-nums text-ink">{metric.value.toLocaleString()}</p>
+              <ArrowUpRight size={15} className="text-muted transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-brand" />
+            </div>
+          </Link>
         ))}
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="admin-panel">
           <PanelTitle icon={<Building2 size={16} />} title="Organisations by status" />
-          <Breakdown rows={data.organisations.byStatus} />
+          <Breakdown rows={data.organisations.byStatus} linkBase="/admin/organisations" />
         </Card>
         <Card className="admin-panel">
           <PanelTitle icon={<ShieldAlert size={16} />} title="Authentication outcomes (24h)" />
-          <Breakdown rows={data.authentication.byOutcome} />
+          <Breakdown rows={data.authentication.byOutcome} linkBase="/admin/auth-logs" />
         </Card>
       </div>
-      <Card className="admin-panel">
-        <PanelTitle icon={<Clock3 size={16} />} title="Operational signals" />
-        <div className="grid gap-3 text-sm sm:grid-cols-3">
-          <Signal label="Failed logins (24h)" value={data.authentication.failedLast24Hours} />
-          <Signal label="Audit events (24h)" value={data.audit.last24Hours} />
-          <Signal label="Exam attempts" value={data.examinations.attempts} />
-        </div>
-      </Card>
     </>
   );
 }
@@ -179,25 +171,20 @@ function PanelTitle({ icon, title }: { icon: ReactNode; title: string }) {
   );
 }
 
-function Breakdown({ rows }: { rows: Array<{ status?: string; outcome?: string; count: number }> }) {
+function Breakdown({ rows, linkBase }: { rows: Array<{ status?: string; outcome?: string; count: number }>; linkBase: string }) {
   if (!rows.length) return <p className="py-4 text-sm text-muted">No data recorded.</p>;
   return (
     <div className="space-y-2">
       {rows.map((row, index) => (
-        <div key={`${row.status ?? row.outcome}-${index}`} className="flex items-center justify-between gap-3 text-sm">
+        <Link
+          key={`${row.status ?? row.outcome}-${index}`}
+          to={linkBase}
+          className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-sm no-underline transition hover:bg-surface-2"
+        >
           <Badge tone="neutral">{row.status ?? row.outcome}</Badge>
-          <span className="font-medium tabular-nums">{row.count}</span>
-        </div>
+          <span className="font-medium tabular-nums text-ink">{row.count}</span>
+        </Link>
       ))}
-    </div>
-  );
-}
-
-function Signal({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-lg border border-line bg-surface-2 p-3">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 text-lg font-semibold tabular-nums">{value.toLocaleString()}</p>
     </div>
   );
 }

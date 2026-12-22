@@ -81,6 +81,69 @@ export interface PlatformUserView {
   globalRole: string | null;
   status: string;
   tenantId: string | null;
+  organisationName?: string | null;
+  organisationSlug?: string | null;
+  organisationStatus?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
+  designation?: string | null;
+  departmentName?: string | null;
+  tenantRoles?: string[];
+  mfaEnabled?: boolean;
+  restrictedUntil?: string | null;
+  restrictionReason?: string | null;
+  disabledUntil?: string | null;
+  disableReason?: string | null;
+  blacklistedAt?: string | null;
+  blacklistReason?: string | null;
   lastLoginAt: string | null;
   createdAt: string;
+}
+
+export interface UserStatusHistoryView {
+  id: string;
+  action: string;
+  previousStatus: string | null;
+  newStatus: string;
+  reason: string | null;
+  effectiveFrom: string;
+  effectiveUntil: string | null;
+  notifyEmail: boolean;
+  notifySms: boolean;
+  actorEmail: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserDetailView extends PlatformUserView {
+  emailVerifiedAt: string | null;
+  phoneVerifiedAt: string | null;
+  lastLoginIp: string | null;
+  restrictedAt: string | null;
+  disabledAt: string | null;
+  failedLoginCount: number;
+  lockedUntil: string | null;
+  history: UserStatusHistoryView[];
+}
+
+export interface AdminUserActivityView {
+  authEvents: Array<{
+    id: string;
+    method: string;
+    outcome: string;
+    ip: string | null;
+    location: string | null;
+    createdAt: string;
+  }>;
+  auditLogs: Array<{
+    id: string;
+    action: string;
+    resourceType: string;
+    resourceId: string | null;
+    outcome: string;
+    examTitle?: string | null;
+    studentName?: string | null;
+    studentCode?: string | null;
+    createdAt: string;
+  }>;
 }

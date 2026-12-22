@@ -58,6 +58,11 @@ const envSchema = z.object({
   BILLING_PROVIDER_KEY_ID: z.string().optional(),
   BILLING_PROVIDER_KEY_SECRET: z.string().optional(),
   BILLING_WEBHOOK_SECRET: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_MODEL: z.string().optional(),
+  OPENAI_BASE_URL: z.string().optional(),
 });
 
 export function validateEnv(config: Record<string, unknown>): Record<string, unknown> {

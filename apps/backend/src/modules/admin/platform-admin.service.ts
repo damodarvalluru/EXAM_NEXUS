@@ -220,7 +220,10 @@ export class PlatformAdminService {
           decision: null,
           reviewedAt: null,
           OR: [{ manualReviewRequired: true }, { riskLevel: 'MODERATE' }, { riskLevel: 'HIGH' }],
-          organisation: { deletedAt: null },
+          organisation: {
+            deletedAt: null,
+            status: { in: ['SUBMITTED', 'UNDER_REVIEW', 'VERIFICATION_REQUIRED'] },
+          },
         },
         include: { organisation: { select: { name: true, slug: true, status: true } } },
         orderBy: { createdAt: 'desc' },

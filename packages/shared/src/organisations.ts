@@ -122,6 +122,9 @@ export interface OrganisationView {
   suspendedAt: string | null;
   /** Authoritative end of a temporary restriction; never applied automatically. */
   suspendedUntil: string | null;
+  disabledAt?: string | null;
+  blacklistedAt?: string | null;
+  statusReason?: string | null;
   createdAt: string;
 }
 
@@ -168,8 +171,20 @@ export interface OrganisationReviewAlertView {
   reviewedAt: string | null;
 }
 
+export interface OrganisationStatusHistoryView {
+  id: string;
+  decision: string;
+  previousStatus: string | null;
+  newStatus: string;
+  reason: string | null;
+  suspendedUntil: string | null;
+  actorEmail: string | null;
+  createdAt: string;
+}
+
 export interface OrganisationDetail extends OrganisationView {
   verifications: VerificationView[];
+  statusHistory?: OrganisationStatusHistoryView[];
   counts: {
     users: number;
     members: number;
@@ -179,7 +194,15 @@ export interface OrganisationDetail extends OrganisationView {
   };
 }
 
-export type ReviewDecision = 'APPROVE' | 'REJECT' | 'REQUEST_INFO' | 'SUSPEND' | 'REACTIVATE';
+export type ReviewDecision =
+  | 'APPROVE'
+  | 'REJECT'
+  | 'REQUEST_INFO'
+  | 'SUSPEND'
+  | 'REACTIVATE'
+  | 'RE_REGISTER'
+  | 'BLACKLIST'
+  | 'DISABLE';
 
 export interface RegisterOrganisationResult {
   organisationId: string;
@@ -226,6 +249,7 @@ export interface MemberView {
   username?: string | null;
   firstName: string | null;
   lastName: string | null;
+  phone?: string | null;
   designation: string | null;
   departmentCode: OrganisationDepartmentCode | string | null;
   departmentName: string | null;

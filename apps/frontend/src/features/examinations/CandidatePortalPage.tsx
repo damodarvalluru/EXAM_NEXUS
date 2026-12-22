@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Eraser,
+  Flag,
+  LayoutGrid,
+  List,
+  Send,
+  X,
+} from 'lucide-react';
 import type {
   AttemptSummaryView,
   AttemptView,
@@ -241,6 +253,11 @@ export function CandidatePortalPage() {
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [visited, setVisited] = useState<Record<string, boolean>>({});
+  const [markedForReview, setMarkedForReview] = useState<Record<string, boolean>>({});
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [receipt, setReceipt] = useState<SubmitReceipt | null>(null);
   const expiredSettledRef = useRef<string | null>(null);
@@ -275,7 +292,21 @@ export function CandidatePortalPage() {
     if (!attempt.data) return;
     setAnswers(attempt.data.answers);
     setDirty({});
+    setMarkedForReview({});
+    setCurrentIndex(0);
+    setConfirmSubmitOpen(false);
+    const firstId = attempt.data.questions[0]?.id;
+    setVisited(firstId ? { [firstId]: true } : {});
   }, [attempt.data?.id]);
+
+  useEffect(() => {
+    if (!confirmSubmitOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConfirmSubmitOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmSubmitOpen]);
 
   const start = useMutation({
     mutationFn: (examId: string) => apiPost<AttemptView>(`/candidate/exams/${examId}/start`),
@@ -331,6 +362,7 @@ export function CandidatePortalPage() {
     },
     onSuccess: (value) => {
       setDirty({});
+      setConfirmSubmitOpen(false);
       setReceipt(value);
       void attempt.refetch();
       void result.refetch();
@@ -374,18 +406,42 @@ export function CandidatePortalPage() {
   }
 
   if (!attemptId) {
+    const examList = exams.data ?? [];
+    const historyList = history.data ?? [];
+    const activeCount = examList.filter((e) => Boolean(e.inProgressAttemptId)).length;
+    const availableCount = examList.filter((e) => e.available && !e.inProgressAttemptId).length;
+    const completedCount = historyList.filter((h) => h.status === 'SUBMITTED' || h.status === 'AUTO_SUBMITTED').length;
+
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         <PageHeader title="Candidate portal" subtitle="Examinations assigned to your account, active attempts, and published results." />
-        {exams.isLoading ? <LoadingRows count={5} /> : (exams.data?.length ?? 0) === 0 ? <EmptyState message="No examinations have been assigned to you." /> : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card>
+            <p className="text-xs font-medium uppercase tracking-wide text-muted">Assigned examinations</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-ink">{examList.length}</p>
+          </Card>
+          <Card>
+            <p className="text-xs font-medium uppercase tracking-wide text-muted">Available to start</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-brand">{availableCount}</p>
+          </Card>
+          <Card>
+            <p className="text-xs font-medium uppercase tracking-wide text-muted">Active attempts</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-warning">{activeCount}</p>
+          </Card>
+          <Card>
+            <p className="text-xs font-medium uppercase tracking-wide text-muted">Completed attempts</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums text-success">{completedCount}</p>
+          </Card>
+        </div>
+        {exams.isLoading ? <LoadingRows count={5} /> : examList.length === 0 ? <EmptyState message="No examinations have been assigned to you." /> : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {exams.data?.map((exam) => (
-              <Card key={exam.id} title={exam.title}>
-                <p className="text-sm text-muted">{exam.description ?? exam.instructions ?? 'No instructions supplied.'}</p>
-                <div className="mt-3 space-y-1 text-xs text-muted">
-                  <p>{exam.durationMinutes} minutes · {exam.totalMarks} marks</p>
+            {examList.map((exam) => (
+              <Card key={exam.id} title={exam.title} className="flex flex-col hover:border-brand/35 hover:shadow-card-hover">
+                <p className="flex-1 text-sm leading-relaxed text-muted">{exam.description ?? exam.instructions ?? 'No instructions supplied.'}</p>
+                <div className="mt-4 space-y-1.5 rounded-xl bg-surface-2/70 p-3 text-xs text-muted">
+                  <p className="font-medium text-ink">{exam.durationMinutes} minutes · {exam.totalMarks} marks</p>
                   <p>Attempts used: {exam.attemptsUsed} / {exam.maxAttempts}</p>
-                  {!exam.available && <p className="text-danger">{exam.reason}</p>}
+                  {!exam.available && <p className="font-medium text-danger">{exam.reason}</p>}
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {exam.inProgressAttemptId ? (
@@ -459,27 +515,77 @@ export function CandidatePortalPage() {
   const resultError = result.error as ApiError | null;
   const resultPending = resultError?.status === 404;
 
+  const isAnswered = (questionId: string) => {
+    const val = answers[questionId];
+    if (val === undefined || val === null || val === '') return false;
+    if (Array.isArray(val)) return val.length > 0;
+    return true;
+  };
+  const paletteState = (questionId: string): 'unvisited' | 'unanswered' | 'answered' | 'review' | 'answered-review' => {
+    const answered = isAnswered(questionId);
+    const flagged = Boolean(markedForReview[questionId]);
+    if (answered && flagged) return 'answered-review';
+    if (flagged) return 'review';
+    if (answered) return 'answered';
+    if (visited[questionId]) return 'unanswered';
+    return 'unvisited';
+  };
+  const jumpToQuestion = (idx: number) => {
+    const bounded = Math.max(0, Math.min(view.questions.length - 1, idx));
+    setCurrentIndex(bounded);
+    const q = view.questions[bounded];
+    if (q) setVisited((curr) => (curr[q.id] ? curr : { ...curr, [q.id]: true }));
+  };
+  const answeredCount = view.questions.filter((q) => isAnswered(q.id)).length;
+  const reviewCount = view.questions.filter((q) => Boolean(markedForReview[q.id])).length;
+  const unansweredCount = view.questions.length - answeredCount;
+  const hasUnsaved = Object.values(dirty).some(Boolean);
+  const lowTime = isActive && remaining > 0 && remaining <= 300;
+  const activeQuestions = isActive && viewMode === 'single' && view.questions[currentIndex]
+    ? [{ question: view.questions[currentIndex]!, index: currentIndex }]
+    : view.questions.map((question, index) => ({ question, index }));
+
   return (
     <div className="space-y-5">
-      <PageHeader
-        title={view.title}
-        subtitle={`Attempt ${view.attemptNumber} · server-controlled timer · status ${view.status}`}
-        action={
-          <div className="flex items-center gap-2">
-            <Badge tone={statusTone(view.status)}>{view.status}</Badge>
-            <Button variant="secondary" onClick={() => { setAttemptId(null); setReceipt(null); }}>
-              Back to examinations
-            </Button>
+      {/* Distraction-free sticky examination header */}
+      <div className="sticky top-16 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 px-4 py-3 shadow-card backdrop-blur-md">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="truncate text-lg font-bold tracking-tight text-ink sm:text-xl">{view.title}</h1>
+            <Badge tone={statusTone(view.status)} dot>{view.status}</Badge>
           </div>
-        }
-      />
-      {view.instructions && <Card title="Instructions"><p className="whitespace-pre-wrap text-sm text-muted">{view.instructions}</p></Card>}
-      <Card title="Attempt clock">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-3xl font-semibold tabular-nums">{formatDuration(remaining)}</p>
-          <p className="text-xs text-muted">The server end time is authoritative: {view.serverEndAt ? new Date(view.serverEndAt).toLocaleString() : 'not set'}</p>
+          <p className="mt-0.5 text-xs text-muted">
+            Attempt {view.attemptNumber} · {answeredCount}/{view.questions.length} answered
+            {hasUnsaved ? ' · Saving changes…' : save.isPending ? ' · Syncing…' : isActive ? ' · All saved' : ''}
+          </p>
         </div>
-      </Card>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isActive && (
+            <div
+              aria-live="polite"
+              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold tabular-nums ${
+                lowTime
+                  ? 'border-danger/40 bg-danger/10 text-danger'
+                  : 'border-line bg-surface-2 text-ink'
+              }`}
+              title={view.serverEndAt ? `Server deadline: ${new Date(view.serverEndAt).toLocaleString()}` : undefined}
+            >
+              <Clock size={15} className={lowTime ? 'text-danger' : 'text-brand'} aria-hidden="true" />
+              <span>{formatDuration(remaining)}</span>
+            </div>
+          )}
+          <Button variant="secondary" onClick={() => { setAttemptId(null); setReceipt(null); }}>
+            Back to exams
+          </Button>
+        </div>
+      </div>
+
+      {view.instructions && (
+        <details className="rounded-2xl border border-line bg-surface p-4 text-sm shadow-xs">
+          <summary className="cursor-pointer font-semibold text-ink">Examination instructions</summary>
+          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-muted">{view.instructions}</p>
+        </details>
+      )}
       {isSuspended && (
         <Card title="Temporary examination suspension">
           <p className="text-sm text-muted">
@@ -490,36 +596,219 @@ export function CandidatePortalPage() {
       {save.error && <ErrorBanner error={save.error} />}
       {submit.error && <ErrorBanner error={submit.error} />}
 
-      {view.questions.map((question, index) => (
-        <Card key={question.id} title={`${index + 1}. ${question.prompt}`}>
-          <p className="mb-3 text-xs text-muted">{question.type} · {question.marks} marks{question.negativeMarks ? ` · -${question.negativeMarks} for wrong answer` : ''}</p>
-          <AnswerInput
-            question={question}
-            value={answers[question.id]}
-            disabled={!isActive || isSuspended}
-            onChange={(value) => updateAnswer(question.id, value)}
-          />
-          {isActive && (
-            <div className="mt-3 flex items-center gap-2">
-              <Button
-                variant="secondary"
-                disabled={isSuspended || save.isPending || !dirty[question.id]}
-                onClick={() => save.mutate({ questionId: question.id, value: answers[question.id] })}
-              >
-                Save answer
-              </Button>
-              {dirty[question.id] && <span className="text-xs text-muted">Saving shortly…</span>}
+      <div className={isActive ? 'grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]' : 'space-y-4'}>
+        <div className="space-y-4">
+          {isActive && view.questions.length > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-muted">
+                {viewMode === 'single'
+                  ? `Question ${currentIndex + 1} of ${view.questions.length}`
+                  : `Showing all ${view.questions.length} questions`}
+              </span>
+              <div className="inline-flex rounded-xl border border-line bg-surface p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('single')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+                    viewMode === 'single' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  <LayoutGrid size={13} /> Focused
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('all')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
+                    viewMode === 'all' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  <List size={13} /> All
+                </button>
+              </div>
             </div>
           )}
-        </Card>
-      ))}
 
-      {isActive && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={isSuspended || submit.isPending} onClick={() => submit.mutate()}>
-            {submit.isPending ? 'Submitting…' : 'Submit examination'}
-          </Button>
-          <Button variant="secondary" onClick={() => { setAttemptId(null); setReceipt(null); }}>Back to my examinations</Button>
+          {activeQuestions.map(({ question, index }) => {
+            const flagged = Boolean(markedForReview[question.id]);
+            return (
+              <Card
+                key={question.id}
+                title={`Question ${index + 1}`}
+                subtitle={`${question.type.replace(/_/g, ' ')} · ${question.marks} mark${question.marks === 1 ? '' : 's'}${question.negativeMarks ? ` · -${question.negativeMarks} negative` : ''}`}
+                action={
+                  isActive ? (
+                    <Badge tone={flagged ? 'warning' : isAnswered(question.id) ? 'success' : 'neutral'} dot>
+                      {flagged ? 'Marked for review' : isAnswered(question.id) ? 'Answered' : 'Unanswered'}
+                    </Badge>
+                  ) : undefined
+                }
+              >
+                <p className="mb-4 whitespace-pre-wrap text-[15px] font-medium leading-relaxed text-ink">{question.prompt}</p>
+                <AnswerInput
+                  question={question}
+                  value={answers[question.id]}
+                  disabled={!isActive || isSuspended}
+                  onChange={(value) => {
+                    updateAnswer(question.id, value);
+                    setVisited((curr) => (curr[question.id] ? curr : { ...curr, [question.id]: true }));
+                  }}
+                />
+                {isActive && (
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        disabled={isSuspended || save.isPending || !dirty[question.id]}
+                        onClick={() => save.mutate({ questionId: question.id, value: answers[question.id] })}
+                      >
+                        <CheckCircle2 size={14} /> Save answer
+                      </Button>
+                      <Button
+                        variant={flagged ? 'outline' : 'ghost'}
+                        disabled={isSuspended}
+                        onClick={() => setMarkedForReview((curr) => ({ ...curr, [question.id]: !curr[question.id] }))}
+                      >
+                        <Flag size={14} /> {flagged ? 'Unmark review' : 'Mark for review'}
+                      </Button>
+                      {isAnswered(question.id) && (
+                        <Button
+                          variant="ghost"
+                          disabled={isSuspended}
+                          onClick={() => updateAnswer(question.id, '')}
+                        >
+                          <Eraser size={14} /> Clear response
+                        </Button>
+                      )}
+                    </div>
+                    {dirty[question.id] && <span className="text-xs text-muted">Saving shortly…</span>}
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+
+          {isActive && viewMode === 'single' && view.questions.length > 1 && (
+            <div className="flex items-center justify-between gap-2">
+              <Button variant="secondary" disabled={currentIndex <= 0} onClick={() => jumpToQuestion(currentIndex - 1)}>
+                <ChevronLeft size={16} /> Previous
+              </Button>
+              <Button variant="secondary" disabled={currentIndex >= view.questions.length - 1} onClick={() => jumpToQuestion(currentIndex + 1)}>
+                Next <ChevronRight size={16} />
+              </Button>
+            </div>
+          )}
+
+          {isActive && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button disabled={isSuspended || submit.isPending} onClick={() => setConfirmSubmitOpen(true)}>
+                <Send size={15} /> {submit.isPending ? 'Submitting…' : 'Submit examination'}
+              </Button>
+              <Button variant="secondary" onClick={() => { setAttemptId(null); setReceipt(null); }}>Back to my examinations</Button>
+            </div>
+          )}
+        </div>
+
+        {/* Question navigation palette */}
+        {isActive && (
+          <aside className="lg:sticky lg:top-36 lg:self-start">
+            <Card title="Question palette" subtitle="Select any question to jump directly">
+              <div className="grid grid-cols-5 gap-2">
+                {view.questions.map((question, idx) => {
+                  const st = paletteState(question.id);
+                  const current = viewMode === 'single' && idx === currentIndex;
+                  return (
+                    <button
+                      key={question.id}
+                      type="button"
+                      onClick={() => {
+                        setViewMode('single');
+                        jumpToQuestion(idx);
+                      }}
+                      aria-label={`Question ${idx + 1}, ${st.replace('-', ' ')}`}
+                      className={`exam-palette-btn exam-palette-${st} ${current ? 'exam-palette-current' : ''}`}
+                    >
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+              <dl className="mt-4 space-y-1.5 border-t border-line pt-3 text-[11px] text-muted">
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm border border-success/50 bg-success/20" /> Answered</dt>
+                  <dd className="font-semibold tabular-nums text-ink">{answeredCount}</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm border border-danger/50 bg-danger/15" /> Not answered / Unvisited</dt>
+                  <dd className="font-semibold tabular-nums text-ink">{unansweredCount}</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm border border-warning/60 bg-warning/20" /> Marked for review</dt>
+                  <dd className="font-semibold tabular-nums text-ink">{reviewCount}</dd>
+                </div>
+              </dl>
+              <Button
+                className="mt-4 w-full"
+                disabled={isSuspended || submit.isPending}
+                onClick={() => setConfirmSubmitOpen(true)}
+              >
+                <Send size={14} /> Finish & submit
+              </Button>
+            </Card>
+          </aside>
+        )}
+      </div>
+
+      {/* Submission confirmation modal */}
+      {confirmSubmitOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="submit-exam-modal-title"
+          onClick={() => setConfirmSubmitOpen(false)}
+        >
+          <div className="modal-panel space-y-4" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="submit-exam-modal-title" className="text-lg font-bold text-ink">Submit examination?</h2>
+                <p className="mt-1 text-xs text-muted">Once submitted, answers cannot be edited for this attempt.</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close confirmation dialog"
+                onClick={() => setConfirmSubmitOpen(false)}
+                className="rounded-lg p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="rounded-xl border border-success/25 bg-success/10 p-3">
+                <p className="text-lg font-bold tabular-nums text-success">{answeredCount}</p>
+                <p className="text-[11px] font-medium text-muted">Answered</p>
+              </div>
+              <div className="rounded-xl border border-danger/25 bg-danger/10 p-3">
+                <p className="text-lg font-bold tabular-nums text-danger">{unansweredCount}</p>
+                <p className="text-[11px] font-medium text-muted">Unanswered</p>
+              </div>
+              <div className="rounded-xl border border-warning/25 bg-warning/10 p-3">
+                <p className="text-lg font-bold tabular-nums text-warning">{reviewCount}</p>
+                <p className="text-[11px] font-medium text-muted">For review</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setConfirmSubmitOpen(false)}>
+                Continue examination
+              </Button>
+              <Button
+                loading={submit.isPending}
+                disabled={isSuspended || submit.isPending}
+                onClick={() => submit.mutate()}
+              >
+                {submit.isPending ? 'Submitting…' : 'Confirm submit'}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

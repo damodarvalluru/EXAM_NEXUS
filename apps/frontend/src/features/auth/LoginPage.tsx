@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Eye, EyeOff } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
@@ -29,10 +30,12 @@ function destination(user: {
 export function LoginPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [googleWorking, setGoogleWorking] = useState(false);
-  const { login, firebaseLogin } = useAuth();
+  const [showPassword, setShowPassword] = useState(false);
+  const { user, status: authStatus, logout, login, firebaseLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const googleConfigured = isGoogleSignInConfigured();
+  const isLoggedInAsAppAdmin = authStatus === 'authenticated' && Boolean(user?.globalRole);
   const from = (location.state as { from?: string } | null)?.from;
 
   const {
@@ -97,6 +100,17 @@ export function LoginPage() {
       </div>
       <Card title="Sign in" subtitle="Organisation and candidate portal" className="relative overflow-hidden shadow-[0_18px_50px_rgba(15,23,42,0.10)]">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-brand/10 blur-2xl" />
+        {isLoggedInAsAppAdmin && (
+          <div role="alert" className="relative mb-4 rounded-xl border border-warning/35 bg-warning/10 p-3.5 text-xs text-ink">
+            <p className="font-semibold text-warning">Already signed in as App Admin</p>
+            <p className="mt-1 text-muted">
+              Log out of your app admin session ({user?.email}) before signing in as an organisation admin or user.
+            </p>
+            <Button type="button" variant="secondary" className="mt-2.5 w-full" onClick={() => void logout()}>
+              Logout App Admin to Continue
+            </Button>
+          </div>
+        )}
         <form onSubmit={onSubmit} className="relative space-y-4" noValidate>
           <div>
             <label htmlFor="identifier" className="mb-1.5 block text-xs font-medium text-ink">
@@ -115,17 +129,27 @@ export function LoginPage() {
             <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-ink">
               Password
             </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              className="input"
-              {...register('password')}
-            />
+            <div className="relative">
+              <input
+                id="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                className="input pr-10"
+                {...register('password')}
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword((value) => !value)}
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-muted transition hover:text-ink"
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
             {errors.password && <p className="mt-1 text-xs text-danger">{errors.password.message}</p>}
           </div>
           {submitError && <p className="rounded-lg border border-danger/20 bg-danger/[0.06] px-3 py-2 text-xs text-danger">{submitError}</p>}
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
+          <Button type="submit" className="w-full" disabled={isSubmitting || isLoggedInAsAppAdmin}>
             {isSubmitting ? 'Verifying...' : 'Sign in'}
           </Button>
         </form>
@@ -138,7 +162,7 @@ export function LoginPage() {
           variant="secondary"
           className="w-full"
           onClick={onGoogle}
-          disabled={!googleConfigured || googleWorking || isSubmitting}
+          disabled={!googleConfigured || googleWorking || isSubmitting || isLoggedInAsAppAdmin}
         >
           {googleWorking ? 'Opening Google...' : 'Continue with Google'}
         </Button>

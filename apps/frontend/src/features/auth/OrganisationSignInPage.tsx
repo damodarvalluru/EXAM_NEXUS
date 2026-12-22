@@ -33,9 +33,10 @@ export function OrganisationSignInPage() {
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [googleWorking, setGoogleWorking] = useState(false);
-  const { login, firebaseLogin } = useAuth();
+  const { user, status: authStatus, logout, login, firebaseLogin } = useAuth();
   const navigate = useNavigate();
   const googleConfigured = isGoogleSignInConfigured();
+  const isLoggedInAsAppAdmin = authStatus === 'authenticated' && Boolean(user?.globalRole);
 
   const approvedOrgs = useQuery({
     queryKey: ['public', 'approved-organisations'],
@@ -110,17 +111,39 @@ export function OrganisationSignInPage() {
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">Organisation access</p>
         <h1 className="mt-2 text-2xl font-semibold">Sign in</h1>
       </div>
+      {isLoggedInAsAppAdmin && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-warning/35 bg-warning/10 p-4 text-sm text-ink shadow-sm"
+        >
+          <p className="font-semibold text-warning">Already signed in as App Admin</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            You are currently logged in as <strong>{user?.email ?? 'Application Admin'}</strong> ({user?.globalRole}).
+            Please log out of the app admin session before signing in as an organisation admin or staff member.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-3 w-full"
+            onClick={() => {
+              void logout();
+            }}
+          >
+            Logout App Admin to Continue
+          </Button>
+        </div>
+      )}
       {!mode ? (
         <div className="grid gap-3">
           <Card>
-            <Button className="w-full" onClick={() => setMode('ORG_ADMIN')}>Admin Login</Button>
+            <Button className="w-full" disabled={isLoggedInAsAppAdmin} onClick={() => setMode('ORG_ADMIN')}>Admin Login</Button>
           </Card>
           <Card>
-            <Button className="w-full" variant="secondary" onClick={() => setMode('ORG_USER')}>User Login</Button>
+            <Button className="w-full" variant="secondary" disabled={isLoggedInAsAppAdmin} onClick={() => setMode('ORG_USER')}>Staff Login</Button>
           </Card>
         </div>
       ) : (
-        <Card title={mode === 'ORG_ADMIN' ? 'Admin Login' : 'User Login'}>
+        <Card title={mode === 'ORG_ADMIN' ? 'Admin Login' : 'Staff Login'}>
           <form
             className="space-y-3"
             onSubmit={(event) => {
@@ -241,7 +264,7 @@ export function OrganisationSignInPage() {
             <Button
               type="submit"
               className="w-full"
-              disabled={working || (mode === 'ORG_USER' && (!organisationSlug || !departmentCode || !roleName))}
+              disabled={isLoggedInAsAppAdmin || working || (mode === 'ORG_USER' && (!organisationSlug || !departmentCode || !roleName))}
             >
               {working ? 'Signing in…' : 'Sign in'}
             </Button>

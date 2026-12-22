@@ -24,6 +24,9 @@ enum OrganisationStatus {
   APPROVED
   REJECTED
   SUSPENDED
+  DISABLED
+  BLACKLISTED
+  RE_REGISTRATION_REQUIRED
 }
 
 enum UserStatus {
@@ -32,6 +35,9 @@ enum UserStatus {
   INACTIVE
   SUSPENDED
   LOCKED
+  RESTRICTED
+  DISABLED
+  BLACKLISTED
 }
 
 enum GlobalRole {
@@ -249,11 +255,15 @@ model Organisation {
   approvedAt              DateTime?
   suspendedAt             DateTime?
   suspendedUntil          DateTime?
+  disabledAt              DateTime?
+  blacklistedAt           DateTime?
+  statusReason            String?            @db.Text
   createdAt               DateTime           @default(now())
   updatedAt               DateTime           @updatedAt
   deletedAt               DateTime?
 
   verifications       OrganisationVerification[]
+  statusHistories     OrganisationStatusHistory[]
   memberships         OrganisationMembership[]
   departments         Department[]
   branches            Branch[]
@@ -325,6 +335,23 @@ model OrganisationVerification {
   @@map("organisation_verifications")
 }
 
+model OrganisationStatusHistory {
+  id             String       @id @default(uuid()) @db.VarChar(36)
+  tenantId       String       @db.VarChar(36)
+  organisation   Organisation @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  decision       String       @db.VarChar(40)
+  previousStatus String?      @db.VarChar(40)
+  newStatus      String       @db.VarChar(40)
+  reason         String?      @db.Text
+  suspendedUntil DateTime?
+  actorUserId    String?      @db.VarChar(36)
+  actorEmail     String?      @db.VarChar(320)
+  createdAt      DateTime     @default(now())
+
+  @@index([tenantId, createdAt])
+  @@map("organisation_status_history")
+}
+
 model User {
   id                String      @id @default(uuid()) @db.VarChar(36)
   tenantId          String?     @db.VarChar(36)
@@ -338,6 +365,17 @@ model User {
   failedLoginCount  Int         @default(0)
   lockedUntil       DateTime?
   organisationSuspensionPreviousStatus String?     @db.VarChar(40)
+  restrictedAt      DateTime?
+  restrictedUntil   DateTime?
+  restrictionReason String?     @db.Text
+  restrictedBy      String?     @db.VarChar(36)
+  disabledAt        DateTime?
+  disabledUntil     DateTime?
+  disableReason     String?     @db.Text
+  disabledBy        String?     @db.VarChar(36)
+  blacklistedAt     DateTime?
+  blacklistReason   String?     @db.Text
+  blacklistedBy     String?     @db.VarChar(36)
   lastLoginAt       DateTime?
   lastLoginIp       String?     @db.VarChar(64)
   passwordChangedAt DateTime?
@@ -364,10 +402,33 @@ model User {
   monitorAssignments ExaminationMonitorAssignment[]
   apiClients         ApiClient[]
   grantedPermissions IntegrationPermission[]
+  statusHistories    UserStatusHistory[]
 
   @@index([status])
   @@index([globalRole])
   @@map("users")
+}
+
+model UserStatusHistory {
+  id             String    @id @default(uuid()) @db.VarChar(36)
+  userId         String    @db.VarChar(36)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId       String?   @db.VarChar(36)
+  action         String    @db.VarChar(60)
+  previousStatus String?   @db.VarChar(40)
+  newStatus      String    @db.VarChar(40)
+  reason         String?   @db.Text
+  effectiveFrom  DateTime  @default(now())
+  effectiveUntil DateTime?
+  notifyEmail    Boolean   @default(false)
+  notifySms      Boolean   @default(false)
+  actorUserId    String?   @db.VarChar(36)
+  actorEmail     String?   @db.VarChar(320)
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("user_status_history")
 }
 
 model UserProfile {

@@ -32,6 +32,9 @@ export default () => {
   const firebaseProjectId =
     process.env.FIREBASE_PROJECT_ID ?? process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? '';
   const resendApiKey = process.env.RESEND_API_KEY ?? '';
+  const geminiApiKey = process.env.GEMINI_API_KEY ?? '';
+  const openAiApiKey = process.env.OPENAI_API_KEY ?? '';
+  const openAiBaseUrl = process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
   const twilioConfigured = Boolean(
     process.env.TWILIO_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE,
   );
@@ -41,6 +44,14 @@ export default () => {
   if (firebaseProjectId) outboundAllowlist.push('www.googleapis.com');
   if (resendApiKey) outboundAllowlist.push('api.resend.com');
   if (twilioConfigured) outboundAllowlist.push('api.twilio.com');
+  if (geminiApiKey) outboundAllowlist.push('generativelanguage.googleapis.com');
+  if (openAiApiKey) {
+    try {
+      outboundAllowlist.push(new URL(openAiBaseUrl).hostname.toLowerCase());
+    } catch {
+      outboundAllowlist.push('api.openai.com');
+    }
+  }
 
   return {
     app: {
@@ -135,6 +146,13 @@ export default () => {
     keyId: process.env.BILLING_PROVIDER_KEY_ID ?? '',
     keySecret: process.env.BILLING_PROVIDER_KEY_SECRET ?? '',
     webhookSecret: process.env.BILLING_WEBHOOK_SECRET ?? '',
+  },
+  ai: {
+    geminiApiKey,
+    geminiModel: process.env.GEMINI_MODEL?.trim() || 'gemini-2.0-flash',
+    openAiApiKey,
+    openAiModel: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+    openAiBaseUrl,
   },
   };
 };

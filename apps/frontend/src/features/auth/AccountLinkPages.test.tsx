@@ -47,8 +47,8 @@ describe('mobile password reset screens', () => {
         countryCode: '+91',
       }),
     );
-    expect(await screen.findByLabelText('Verification code')).toBeInTheDocument();
-    expect(screen.getByText('Code sent to +919912988310. The code expires in 10 minutes.')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Digit 1 of 5')).toBeInTheDocument();
+    expect(screen.getByText('Code sent to +919912988310. The 5-digit code expires in 10 minutes.')).toBeInTheDocument();
   });
 
   it('blocks an invalid local number before contacting the API', async () => {
@@ -64,7 +64,7 @@ describe('mobile password reset screens', () => {
       await screen.findByText('Enter a valid mobile number for the selected country code.'),
     ).toBeInTheDocument();
     expect(publicPostMock).not.toHaveBeenCalled();
-    expect(screen.queryByLabelText('Verification code')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Digit 1 of 5')).not.toBeInTheDocument();
   });
 
   it('rejects a wrong OTP, then opens the password window and confirms without the old password', async () => {
@@ -74,7 +74,7 @@ describe('mobile password reset screens', () => {
       }
       if (path === '/auth/password/mobile/verify') {
         const code = (body as { code?: string } | undefined)?.code;
-        if (code !== '123456') throw new Error('Invalid or expired OTP');
+        if (code !== '12345') throw new Error('Invalid or expired OTP');
         return { ticket: 'ticket-1', expiresIn: 300 };
       }
       if (path === '/auth/password/mobile/confirm') {
@@ -90,25 +90,25 @@ describe('mobile password reset screens', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
 
-    const codeInput = await screen.findByLabelText('Verification code');
+    const firstDigit = await screen.findByLabelText('Digit 1 of 5');
     const resend = screen.getByRole('button', { name: /Resend code/ });
     expect(resend).toBeDisabled();
     expect(resend).toHaveTextContent('Resend code in');
 
-    fireEvent.change(codeInput, { target: { value: '000000' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }));
+    // Paste a wrong 5-digit OTP -> auto-verifies and shows error
+    fireEvent.paste(firstDigit, { clipboardData: { getData: () => '00000' } });
     expect(await screen.findByText('Invalid or expired OTP')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('New password')).not.toBeInTheDocument();
 
-    fireEvent.change(codeInput, { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Verify code' }));
+    // Paste the correct 5-digit OTP -> auto-verifies and opens reset password step
+    fireEvent.paste(firstDigit, { clipboardData: { getData: () => '12345' } });
 
     expect(await screen.findByPlaceholderText('New password')).toBeInTheDocument();
     expect(screen.getByText('Use a strong password. Your old password is not required.')).toBeInTheDocument();
     expect(publicPostMock).toHaveBeenCalledWith('/auth/password/mobile/verify', {
       mobile: '+15551234567',
       countryCode: '+1',
-      code: '123456',
+      code: '12345',
     });
 
     fireEvent.change(screen.getByPlaceholderText('New password'), {

@@ -4,6 +4,7 @@ import type { CountryCode } from 'libphonenumber-js';
 import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { CodeBoxInput } from '../../components/ui/CodeBoxInput';
 import { publicPost } from '../../lib/api-client';
 import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile } from '../../lib/phone';
 import { useAuth } from './AuthProvider';
@@ -134,13 +135,19 @@ export function ForgotPasswordPage() {
     }
   };
 
-  const verifyCode = async () => {
+  const verifyCode = async (overrideCode?: string) => {
+    const activeCode = (overrideCode ?? code).replace(/\D/g, '');
+    if (activeCode.length < 5) {
+      setValidationError(`Enter all 5 digits of your verification code (${activeCode.length}/5 entered).`);
+      return;
+    }
+    setValidationError(null);
     const result = await run(
       () =>
         publicPost<{ ticket: string }>('/auth/password/mobile/verify', {
           mobile,
           countryCode: countryDialCode(country),
-          code,
+          code: activeCode,
         }),
       'Code verified.',
     );
@@ -156,7 +163,7 @@ export function ForgotPasswordPage() {
         subtitle={
           step === 'mobile'
             ? 'Enter the mobile number used during registration.'
-            : 'Enter the 6-digit code sent to your mobile number.'
+            : 'Enter the 5-digit verification code sent to your mobile number and email.'
         }
       >
         {step === 'mobile' ? (
@@ -207,20 +214,26 @@ export function ForgotPasswordPage() {
             <p className="text-center text-xs text-muted"><Link to="/login" className="text-brand no-underline">Back to sign in</Link></p>
           </form>
         ) : (
-          <form onSubmit={(event) => { event.preventDefault(); void verifyCode(); }} className="space-y-3">
-            <label htmlFor="code" className="mb-1 block text-xs font-medium">Verification code</label>
-            <input
-              id="code"
-              className="input"
-              inputMode="numeric"
-              maxLength={6}
+          <form onSubmit={(event) => { event.preventDefault(); void verifyCode(); }} className="space-y-4">
+            <CodeBoxInput
+              length={5}
+              variant="otp"
+              idPrefix="forgot-otp"
+              label="5-digit verification code"
               value={code}
-              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-              placeholder="6-digit code"
+              onChange={(next) => {
+                setCode(next);
+                if (validationError) setValidationError(null);
+              }}
+              onComplete={(completeCode) => {
+                void verifyCode(completeCode);
+              }}
+              disabled={busy}
+              error={error ?? validationError}
+              hint={`Code sent to ${mobile}. The 5-digit code expires in 10 minutes.`}
             />
-            <p className="text-xs text-muted">Code sent to {mobile}. The code expires in 10 minutes.</p>
-            <Feedback error={error ?? validationError} message={message} />
-            <Button type="submit" disabled={busy || code.length !== 6} className="w-full">{busy ? 'Verifying…' : 'Verify code'}</Button>
+            {message && <p className="text-center text-xs text-success">{message}</p>}
+            <Button type="submit" disabled={busy} className="w-full">{busy ? 'Verifying…' : 'Verify code'}</Button>
             <Button
               type="button"
               variant="secondary"

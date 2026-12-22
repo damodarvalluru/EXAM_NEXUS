@@ -59,7 +59,11 @@ function buildService(org = organisation(), dispatchResult = true) {
         return org;
       }),
     },
-    organisationVerification: { create: jest.fn(async () => ({})) },
+    organisationVerification: {
+      create: jest.fn(async () => ({})),
+      updateMany: jest.fn(async () => ({ count: 0 })),
+    },
+    organisationStatusHistory: { create: jest.fn(async () => ({})) },
     organisationMembership: { count: jest.fn(async () => 0) },
     candidate: { count: jest.fn(async () => 0) },
     examination: { count: jest.fn(async () => 0) },

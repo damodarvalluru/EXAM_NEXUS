@@ -11,6 +11,9 @@ export const OrganisationStatus = {
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
   SUSPENDED: 'SUSPENDED',
+  DISABLED: 'DISABLED',
+  BLACKLISTED: 'BLACKLISTED',
+  RE_REGISTRATION_REQUIRED: 'RE_REGISTRATION_REQUIRED',
 } as const;
 export type OrganisationStatus = (typeof OrganisationStatus)[keyof typeof OrganisationStatus];
 
@@ -20,6 +23,9 @@ export const UserStatus = {
   INACTIVE: 'INACTIVE',
   SUSPENDED: 'SUSPENDED',
   LOCKED: 'LOCKED',
+  RESTRICTED: 'RESTRICTED',
+  DISABLED: 'DISABLED',
+  BLACKLISTED: 'BLACKLISTED',
 } as const;
 export type UserStatus = (typeof UserStatus)[keyof typeof UserStatus];
 

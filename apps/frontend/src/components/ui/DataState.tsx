@@ -97,8 +97,8 @@ export function Pagination({
 }
 
 export function statusTone(status: string): 'neutral' | 'success' | 'warning' | 'danger' {
-  if (['APPROVED', 'ACTIVE', 'CONNECTED', 'SUCCESS', 'VERIFIED'].includes(status)) return 'success';
-  if (['REJECTED', 'SUSPENDED', 'LOCKED', 'FAILED', 'DENIED', 'ERROR'].includes(status)) return 'danger';
-  if (['SUBMITTED', 'UNDER_REVIEW', 'VERIFICATION_REQUIRED', 'PENDING_VERIFICATION', 'WARNING'].includes(status)) return 'warning';
+  if (['APPROVED', 'ACTIVE', 'CONNECTED', 'SUCCESS', 'VERIFIED', 'PUBLISHED', 'COMPLETED'].includes(status)) return 'success';
+  if (['REJECTED', 'SUSPENDED', 'LOCKED', 'FAILED', 'DENIED', 'ERROR', 'DISABLED', 'BLACKLISTED', 'TERMINATED'].includes(status)) return 'danger';
+  if (['SUBMITTED', 'UNDER_REVIEW', 'VERIFICATION_REQUIRED', 'PENDING_VERIFICATION', 'WARNING', 'RESTRICTED', 'RE_REGISTRATION_REQUIRED', 'IN_PROGRESS', 'REVISION'].includes(status)) return 'warning';
   return 'neutral';
 }

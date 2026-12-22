@@ -8,7 +8,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { ORGANISATION_DEPARTMENTS, PIN_PATTERN } from '@examnexus/shared';
+import { PIN_PATTERN } from '@examnexus/shared';
 import { IsStrongPassword } from '../../../common/validators/strong-password.decorator';
 
 export class LoginDto {
@@ -37,7 +37,9 @@ export class LoginDto {
   roleName?: string;
 
   @IsOptional()
-  @IsIn(ORGANISATION_DEPARTMENTS.map((department) => department.code))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
   departmentCode?: string;
 }
 
@@ -154,7 +156,7 @@ export class VerifyEmailDto {
 
 export class VerifyPhoneDto {
   @IsString()
-  @Matches(/^\d{6}$/)
+  @Matches(/^\d{5}$/, { message: 'OTP must be a 5-digit code' })
   code!: string;
 }
 
@@ -213,7 +215,7 @@ export class VerifyMobilePasswordResetDto {
   countryCode?: string;
 
   @IsString()
-  @Matches(/^\d{6}$/)
+  @Matches(/^\d{5}$/, { message: 'OTP must be a 5-digit code' })
   code!: string;
 }
 

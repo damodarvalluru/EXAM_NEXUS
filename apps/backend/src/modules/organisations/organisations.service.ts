@@ -94,6 +94,31 @@ const STATUS_BY_DECISION: Record<ReviewDecision, string> = {
   REQUEST_INFO: 'VERIFICATION_REQUIRED',
   SUSPEND: 'SUSPENDED',
   REACTIVATE: 'APPROVED',
+  RE_REGISTER: 'RE_REGISTRATION_REQUIRED',
+  BLACKLIST: 'BLACKLISTED',
+  DISABLE: 'DISABLED',
+};
+
+const DECISION_LABELS: Record<ReviewDecision, string> = {
+  APPROVE: 'Approved',
+  REJECT: 'Rejected',
+  REQUEST_INFO: 'More Information Requested',
+  SUSPEND: 'Suspended',
+  REACTIVATE: 'Reactivated',
+  RE_REGISTER: 'Re-registration Required',
+  BLACKLIST: 'Blacklisted',
+  DISABLE: 'Disabled',
+};
+
+const DECISION_NEXT_STEPS: Record<ReviewDecision, string> = {
+  APPROVE: 'You can now sign in to ExamNexus and start configuring departments, staff, and examinations.',
+  REJECT: 'Your organisation application was rejected and access has been disabled. Contact support if you need clarification.',
+  REQUEST_INFO: 'Please provide the requested verification details so our review team can continue processing your application.',
+  SUSPEND: 'Organisation access is temporarily suspended until review and manual reinstatement by the platform administrator.',
+  REACTIVATE: 'Organisation access has been restored. All existing organisation data remains intact.',
+  RE_REGISTER: 'Please submit a fresh organisation registration with updated and accurate verification details.',
+  BLACKLIST: 'Organisation access has been blacklisted across all admin and staff accounts until lifted by the platform administrator.',
+  DISABLE: 'Organisation access has been disabled across all admin and staff accounts. Existing data is preserved.',
 };
 
 /** MySQL stores the former Postgres `String[]` columns as JSON. */
@@ -682,7 +707,10 @@ export class OrganisationsService {
     const organisation = await this.prisma.withElevated(async (tx) => {
       const row = await tx.organisation.findFirst({
         where: { id, deletedAt: null },
-        include: { verifications: { orderBy: { createdAt: 'desc' } } },
+        include: {
+          verifications: { orderBy: { createdAt: 'desc' } },
+          statusHistories: { orderBy: { createdAt: 'desc' }, take: 50 },
+        },
       });
       if (!row) return null;
       const [users, members, candidates, examinations, integrations] = await Promise.all([
@@ -716,6 +744,16 @@ export class OrganisationsService {
         reviewerId: item.reviewerId,
         reviewedAt: item.reviewedAt?.toISOString() ?? null,
         createdAt: item.createdAt.toISOString(),
+      })),
+      statusHistory: (organisation.row.statusHistories ?? []).map((entry) => ({
+        id: entry.id,
+        decision: entry.decision,
+        previousStatus: entry.previousStatus,
+        newStatus: entry.newStatus,
+        reason: entry.reason,
+        suspendedUntil: entry.suspendedUntil?.toISOString() ?? null,
+        actorEmail: entry.actorEmail,
+        createdAt: entry.createdAt.toISOString(),
       })),
       counts: organisation.counts,
     };
@@ -751,10 +789,10 @@ export class OrganisationsService {
           throw error;
         });
 
-      if (organisation.status !== 'REJECTED') {
+      if (!['REJECTED', 'BLACKLISTED', 'DISABLED', 'RE_REGISTRATION_REQUIRED'].includes(organisation.status)) {
         throw new ConflictException({
           code: ERROR_CODES.CONFLICT,
-          message: 'Only a rejected organisation can be permanently deleted',
+          message: 'Reject, disable, blacklist, or mark the organisation for re-registration before permanent deletion',
         });
       }
       if (organisation.slug !== dto.confirmedSlug.trim()) {
@@ -1256,6 +1294,7 @@ export class OrganisationsService {
     const current = await this.detail(id);
     const nextStatus = STATUS_BY_DECISION[dto.decision];
     const approved = dto.decision === 'APPROVE' || dto.decision === 'REACTIVATE';
+    const blocksOrgAccess = ['SUSPEND', 'REJECT', 'DISABLE', 'BLACKLIST', 'RE_REGISTER'].includes(dto.decision);
     let suspendedUntil: Date | null = null;
     if (dto.decision === 'SUSPEND') {
       if (!dto.reason?.trim()) {
@@ -1269,6 +1308,12 @@ export class OrganisationsService {
       throw new BadRequestException({
         code: ERROR_CODES.VALIDATION_ERROR,
         message: 'An end time may only be supplied for a temporary restriction',
+      });
+    }
+    if (['DISABLE', 'BLACKLIST', 'RE_REGISTER'].includes(dto.decision) && !dto.reason?.trim()) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: `Record a reviewer reason before marking this organisation as ${DECISION_LABELS[dto.decision].toLowerCase()}`,
       });
     }
     const admin = await this.prisma.withElevated((tx) =>
@@ -1300,17 +1345,33 @@ export class OrganisationsService {
 
     const reactivatedUsers: Array<{ id: string; email: string; username: string | null }> = [];
     const notificationIds = await this.prisma.withElevated(async (tx) => {
+      const now = new Date();
       await tx.organisation.update({
         where: { id },
         data: {
           status: nextStatus as Prisma.OrganisationUpdateInput['status'],
           approvedAt: approved
-            ? new Date()
+            ? now
             : current.approvedAt
               ? new Date(current.approvedAt)
               : null,
-          suspendedAt: dto.decision === 'SUSPEND' ? new Date() : null,
+          suspendedAt: dto.decision === 'SUSPEND' ? now : null,
           suspendedUntil,
+          disabledAt: dto.decision === 'DISABLE' ? now : approved ? null : undefined,
+          blacklistedAt: dto.decision === 'BLACKLIST' ? now : approved ? null : undefined,
+          statusReason: dto.reason?.trim() || null,
+        },
+      });
+      await tx.organisationStatusHistory.create({
+        data: {
+          tenantId: id,
+          decision: dto.decision,
+          previousStatus: current.status,
+          newStatus: nextStatus,
+          reason: dto.reason?.trim() || null,
+          suspendedUntil,
+          actorUserId: principal?.userId ?? null,
+          actorEmail: principal?.email ?? null,
         },
       });
       const activeDeletion = await tx.organisationDeletionJob.findFirst({
@@ -1324,6 +1385,19 @@ export class OrganisationsService {
             'Organisation status cannot change while permanent deletion is pending or failed',
         });
       }
+      // Close any unresolved prior verification alerts so approved/decided orgs
+      // immediately disappear from Organisation Review Alerts.
+      await tx.organisationVerification.updateMany({
+        where: { tenantId: id, decision: null, reviewedAt: null },
+        data: {
+          status: dto.decision,
+          decision: dto.decision,
+          decisionSource: 'MANUAL_REVIEW',
+          reason: dto.reason ?? null,
+          reviewerId: principal?.userId ?? null,
+          reviewedAt: now,
+        },
+      });
       await tx.organisationVerification.create({
         data: {
           tenantId: id,
@@ -1338,7 +1412,7 @@ export class OrganisationsService {
           documentKeys: [],
           notes: dto.reason ?? null,
           reviewerId: principal?.userId ?? null,
-          reviewedAt: new Date(),
+          reviewedAt: now,
         },
       });
       if (approved) {
@@ -1354,6 +1428,8 @@ export class OrganisationsService {
             data: { status: 'ACTIVE' },
           });
         }
+        // Only lift organisation-level suspension flags; never remove an
+        // individual user's own RESTRICTED / DISABLED / BLACKLISTED status.
         const organisationSuspendedUsers = await tx.user.findMany({
           where: {
             tenantId: id,
@@ -1379,7 +1455,9 @@ export class OrganisationsService {
           });
         }
       }
-      if (dto.decision === 'SUSPEND' || dto.decision === 'REJECT') {
+      if (blocksOrgAccess) {
+        // Only snapshot ACTIVE / PENDING_VERIFICATION users so individual
+        // RESTRICTED, DISABLED, or BLACKLISTED statuses are preserved separately.
         for (const previousStatus of ['ACTIVE', 'PENDING_VERIFICATION'] as const) {
           await tx.user.updateMany({
             where: { tenantId: id, status: previousStatus },
@@ -1391,21 +1469,13 @@ export class OrganisationsService {
         }
         await this.sessionsRevocationForTenant(id);
       }
-      const drafts = approved
-        ? this.verificationNotificationDrafts(
-            current,
-            dto.decision as 'APPROVE' | 'REACTIVATE',
-            dto.reason,
-          )
-        : [
-            {
-              channel: 'EMAIL' as const,
-              templateKey: 'verification.reviewed.email',
-              recipient: current.officialEmail,
-              subject: `ExamNexus verification ${dto.decision.toLowerCase()}`,
-              body: dto.reason ?? `Your organisation status is now ${nextStatus}.`,
-            },
-          ];
+      const drafts = this.organisationDecisionNotificationDrafts(
+        current,
+        dto.decision,
+        nextStatus,
+        dto.reason,
+        suspendedUntil,
+      );
       const ids: string[] = [];
       for (const draft of drafts) {
         const row = await tx.notification.create({
@@ -1429,9 +1499,7 @@ export class OrganisationsService {
         username: user.username,
       });
     }
-    const notificationDelivery = approved
-      ? await this.dispatchCreatedNotifications(notificationIds)
-      : { attempted: 0, sent: 0, failed: 0 };
+    const notificationDelivery = await this.dispatchCreatedNotifications(notificationIds);
     await this.audit.record({
       actorUserId: principal?.userId ?? null,
       actorEmail: principal?.email ?? null,
@@ -1455,10 +1523,12 @@ export class OrganisationsService {
     return this.detail(id);
   }
 
-  private verificationNotificationDrafts(
+  private organisationDecisionNotificationDrafts(
     organisation: OrganisationDetail,
-    decision: 'APPROVE' | 'REACTIVATE',
+    decision: ReviewDecision,
+    nextStatus: string,
     reason: string | undefined,
+    suspendedUntil: Date | null,
   ): Array<{
     channel: 'EMAIL' | 'SMS' | 'WHATSAPP';
     templateKey: string;
@@ -1466,12 +1536,26 @@ export class OrganisationsService {
     subject: string;
     body: string;
   }> {
-    const templates =
+    const label = DECISION_LABELS[decision];
+    const nextSteps = DECISION_NEXT_STEPS[decision];
+    const appUrl = this.config.get<string>('app.webPublicUrl') || 'https://examnexus.app';
+    const subject = `ExamNexus Organisation Update: ${label} — ${organisation.name}`;
+    const lines = [
+      `Organisation: ${organisation.name} (${organisation.slug})`,
+      `Decision: ${label}`,
+      `Current Status: ${nextStatus}`,
+      ...(suspendedUntil ? [`Restriction Ends: ${suspendedUntil.toISOString()}`] : []),
+      ...(reason?.trim() ? [`Reason / Instructions: ${reason.trim()}`] : []),
+      `Next Steps: ${nextSteps}`,
+      `Application Link: ${appUrl}`,
+    ];
+    const body = lines.join('\n');
+    const templatePrefix =
       decision === 'APPROVE'
         ? VERIFICATION_TEMPLATE_KEYS.approved
-        : VERIFICATION_TEMPLATE_KEYS.reactivated;
-    const subject = `ExamNexus verification ${decision.toLowerCase()}`;
-    const body = `Organisation ${organisation.name} (${organisation.slug}) is now ${decision === 'APPROVE' ? 'approved' : 'reactivated'}.${reason ? ` Reviewer note: ${reason}` : ''}`;
+        : decision === 'REACTIVATE'
+          ? VERIFICATION_TEMPLATE_KEYS.reactivated
+          : null;
     const drafts: Array<{
       channel: 'EMAIL' | 'SMS' | 'WHATSAPP';
       templateKey: string;
@@ -1481,7 +1565,7 @@ export class OrganisationsService {
     }> = [
       {
         channel: 'EMAIL',
-        templateKey: templates.EMAIL,
+        templateKey: templatePrefix?.EMAIL ?? `organisation.decision.${decision.toLowerCase()}.email`,
         recipient: organisation.officialEmail,
         subject,
         body,
@@ -1489,10 +1573,16 @@ export class OrganisationsService {
     ];
     const phone = e164(organisation.contactPhone);
     if (phone) {
-      drafts.push({ channel: 'SMS', templateKey: templates.SMS, recipient: phone, subject, body });
+      drafts.push({
+        channel: 'SMS',
+        templateKey: templatePrefix?.SMS ?? `organisation.decision.${decision.toLowerCase()}.sms`,
+        recipient: phone,
+        subject,
+        body,
+      });
       drafts.push({
         channel: 'WHATSAPP',
-        templateKey: templates.WHATSAPP,
+        templateKey: templatePrefix?.WHATSAPP ?? `organisation.decision.${decision.toLowerCase()}.whatsapp`,
         recipient: phone,
         subject,
         body,
@@ -1952,6 +2042,7 @@ export class OrganisationsService {
           username: row.user.username ?? null,
           firstName: row.user.profile?.firstName ?? null,
           lastName: row.user.profile?.lastName ?? null,
+          phone: row.user.profile?.phone ?? null,
           designation: row.user.profile?.designation ?? null,
           departmentCode: row.department?.code ?? null,
           departmentName: row.department?.name ?? null,
@@ -2163,6 +2254,16 @@ export class OrganisationsService {
     }
     const email = dto.email.toLowerCase().trim();
     const username = dto.username?.trim().toLowerCase() || null;
+    const trimmedPhone = dto.phone.trim();
+    const normalisedPhone =
+      normaliseMobileNumber(trimmedPhone, dto.phoneCountryCode) ??
+      normaliseMobileNumber(trimmedPhone, null);
+    if (!normalisedPhone) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Enter a valid mobile number with country code (e.g. +919876543210)',
+      });
+    }
     // users.email / users.username are globally unique; a tenant-scoped duplicate check cannot
     // see an account owned by another organisation and would surface as a 500.
     const duplicate = await this.prisma.withElevated((tx) =>
@@ -2232,6 +2333,7 @@ export class OrganisationsService {
             userId: created.id,
             firstName: dto.firstName,
             lastName: dto.lastName,
+            phone: normalisedPhone,
             designation: dto.designation.trim(),
           },
         });
@@ -2395,6 +2497,19 @@ export class OrganisationsService {
         where: { id: membership.id },
         data: { departmentId },
       });
+      let normalizedPhone: string | undefined;
+      if (dto.phone !== undefined) {
+        normalizedPhone =
+          normaliseMobileNumber(dto.phone.trim(), dto.phoneCountryCode) ??
+          normaliseMobileNumber(dto.phone.trim(), null) ??
+          undefined;
+        if (!normalizedPhone) {
+          throw new BadRequestException({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            message: 'Enter a valid mobile number with country code',
+          });
+        }
+      }
       await tx.userProfile.upsert({
         where: { userId },
         create: {
@@ -2402,11 +2517,13 @@ export class OrganisationsService {
           userId,
           firstName: dto.firstName ?? null,
           lastName: dto.lastName ?? null,
+          phone: normalizedPhone ?? null,
           designation: dto.designation?.trim() ?? null,
         },
         update: {
           ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
           ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
+          ...(normalizedPhone !== undefined ? { phone: normalizedPhone } : {}),
           ...(dto.designation !== undefined ? { designation: dto.designation.trim() } : {}),
         },
       });
@@ -3936,6 +4053,9 @@ export class OrganisationsService {
     approvedAt: Date | null;
     suspendedAt: Date | null;
     suspendedUntil: Date | null;
+    disabledAt?: Date | null;
+    blacklistedAt?: Date | null;
+    statusReason?: string | null;
     createdAt: Date;
   }): OrganisationView {
     return {
@@ -3956,6 +4076,9 @@ export class OrganisationsService {
       approvedAt: row.approvedAt?.toISOString() ?? null,
       suspendedAt: row.suspendedAt?.toISOString() ?? null,
       suspendedUntil: row.suspendedUntil?.toISOString() ?? null,
+      disabledAt: row.disabledAt?.toISOString() ?? null,
+      blacklistedAt: row.blacklistedAt?.toISOString() ?? null,
+      statusReason: row.statusReason ?? null,
       createdAt: row.createdAt.toISOString(),
     };
   }

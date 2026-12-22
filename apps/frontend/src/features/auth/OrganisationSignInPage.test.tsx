@@ -84,13 +84,13 @@ describe('OrganisationSignInPage', () => {
     );
   }
 
-  it('shows only Admin Login and User Login initially, and loads departments only after selecting an approved organisation', async () => {
+  it('shows only Admin Login and Staff Login initially, and loads departments only after selecting an approved organisation', async () => {
     renderPage();
 
     expect(screen.getByRole('button', { name: 'Admin Login' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'User Login' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Staff Login' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'User Login' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Staff Login' }));
 
     const orgSelect = await screen.findByLabelText('Approved organisation');
     await waitFor(() => {

@@ -182,7 +182,7 @@ describe('mobile-number password reset', () => {
     const fixture = passwordResetFixture();
     const issued = await fixture.service.requestMobilePasswordReset('+1 (555) 123-4567', fixture.request);
 
-    expect(issued.code).toMatch(/^\d{6}$/);
+    expect(issued.code).toMatch(/^\d{5}$/);
     expect(issued.expiresIn).toBe(600);
     expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'SMS', recipient: MOBILE }),
@@ -210,7 +210,7 @@ describe('mobile-number password reset', () => {
   it('rejects incorrect OTPs, accepts the correct one once, then issues a ticket', async () => {
     const fixture = passwordResetFixture();
     const issued = await fixture.service.requestMobilePasswordReset(MOBILE, fixture.request);
-    const wrongCode = issued.code === '000000' ? '111111' : '000000';
+    const wrongCode = issued.code === '00000' ? '11111' : '00000';
 
     await expect(
       fixture.service.verifyMobilePasswordReset(MOBILE, wrongCode, fixture.request),
@@ -259,11 +259,13 @@ describe('mobile-number password reset', () => {
       await expect(
         fixture.service.requestMobilePasswordReset(MOBILE, fixture.request),
       ).rejects.toThrow('Please wait before requesting another code.');
-      expect(fixture.notifications.dispatch).toHaveBeenCalledTimes(1);
+      // 1 SMS + 1 EMAIL dispatch for the initial request
+      expect(fixture.notifications.dispatch).toHaveBeenCalledTimes(2);
 
       jest.setSystemTime(new Date('2026-01-01T00:01:01Z'));
       await fixture.service.requestMobilePasswordReset(MOBILE, fixture.request);
-      expect(fixture.notifications.dispatch).toHaveBeenCalledTimes(2);
+      // 1 SMS + 1 EMAIL dispatch for the resent request
+      expect(fixture.notifications.dispatch).toHaveBeenCalledTimes(4);
     } finally {
       jest.useRealTimers();
     }
@@ -465,7 +467,7 @@ describe('mobile-number password reset', () => {
     const fixture = passwordResetFixture({ profilePhone: '+91 99129 88310', useRaw: true });
     const issued = await fixture.service.requestMobilePasswordReset('99129 88310', fixture.request, '+91');
 
-    expect(issued.code).toMatch(/^\d{6}$/);
+    expect(issued.code).toMatch(/^\d{5}$/);
     expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'SMS', recipient: '+919912988310' }),
       fixture.request,
@@ -480,7 +482,7 @@ describe('mobile-number password reset', () => {
     const fixture = passwordResetFixture({ profilePhone: '+1 (555) 123-4567', useRaw: true });
     const issued = await fixture.service.requestMobilePasswordReset('+1 555 123 4567', fixture.request);
 
-    expect(issued.code).toMatch(/^\d{6}$/);
+    expect(issued.code).toMatch(/^\d{5}$/);
     expect((fixture.tx as unknown as { $queryRaw: jest.Mock }).$queryRaw).toHaveBeenCalledTimes(3);
     expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ recipient: '+15551234567' }),
@@ -514,7 +516,7 @@ describe('mobile-number password reset', () => {
     const fixture = passwordResetFixture({ profilePhone: '+91 99129 88310', useRaw: true });
     const issued = await fixture.service.requestMobilePasswordReset('99129 88310', fixture.request, 'IN');
 
-    expect(issued.code).toMatch(/^\d{6}$/);
+    expect(issued.code).toMatch(/^\d{5}$/);
     expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ channel: 'SMS', recipient: '+919912988310' }),
       fixture.request,

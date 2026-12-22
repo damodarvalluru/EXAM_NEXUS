@@ -17,15 +17,18 @@ export default {
         success: 'rgb(var(--color-success-rgb) / <alpha-value>)',
         warning: 'rgb(var(--color-warning-rgb) / <alpha-value>)',
         danger: 'rgb(var(--color-danger-rgb) / <alpha-value>)',
+        info: 'rgb(var(--color-info-rgb) / <alpha-value>)',
       },
-      borderRadius: { xl: '14px', '2xl': '20px', '3xl': '28px' },
+      borderRadius: { xl: '12px', '2xl': '18px', '3xl': '24px' },
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'Inter', 'Segoe UI', 'system-ui', 'sans-serif'],
+        sans: ['Inter', '"Plus Jakarta Sans"', 'Segoe UI', 'system-ui', 'sans-serif'],
+        display: ['"Plus Jakarta Sans"', 'Inter', 'Segoe UI', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
-        card: '0 1px 2px rgba(15,23,42,0.04), 0 12px 32px rgba(15,23,42,0.06)',
-        'card-hover': '0 8px 24px rgba(15,23,42,0.08), 0 20px 48px rgba(37,99,235,0.10)',
-        glow: '0 8px 30px rgba(37,99,235,0.28)',
+        xs: '0 1px 2px rgba(15,23,42,0.04)',
+        card: '0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -6px rgba(15,23,42,0.06)',
+        'card-hover': '0 4px 12px rgba(15,23,42,0.06), 0 18px 36px -12px rgba(37,99,235,0.12)',
+        glow: '0 8px 28px rgba(37,99,235,0.26)',
       },
       backgroundImage: {
         'brand-gradient': 'linear-gradient(135deg, #2563eb 0%, #4f46e5 100%)',

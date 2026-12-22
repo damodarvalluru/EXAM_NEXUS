@@ -82,7 +82,63 @@ export class PrincipalService {
           where: { id: payload.sub, deletedAt: null },
           include: { profile: true },
         });
-        if (!user || user.status !== 'ACTIVE') return null;
+        if (!user) return null;
+
+        const now = new Date();
+        let effectiveStatus = user.status;
+        if (effectiveStatus === 'RESTRICTED' && user.restrictedUntil && user.restrictedUntil <= now) {
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              status: 'ACTIVE',
+              restrictedAt: null,
+              restrictedUntil: null,
+              restrictionReason: null,
+              restrictedBy: null,
+              failedLoginCount: 0,
+              lockedUntil: null,
+            },
+          });
+          await tx.userStatusHistory.create({
+            data: {
+              userId: user.id,
+              tenantId: user.tenantId,
+              action: 'AUTO_RESTORE_RESTRICTION',
+              previousStatus: 'RESTRICTED',
+              newStatus: 'ACTIVE',
+              reason: 'Restriction period expired automatically.',
+              effectiveFrom: now,
+            },
+          });
+          effectiveStatus = 'ACTIVE';
+        } else if (effectiveStatus === 'DISABLED' && user.disabledUntil && user.disabledUntil <= now) {
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              status: 'ACTIVE',
+              disabledAt: null,
+              disabledUntil: null,
+              disableReason: null,
+              disabledBy: null,
+              failedLoginCount: 0,
+              lockedUntil: null,
+            },
+          });
+          await tx.userStatusHistory.create({
+            data: {
+              userId: user.id,
+              tenantId: user.tenantId,
+              action: 'AUTO_RESTORE_DISABLE',
+              previousStatus: 'DISABLED',
+              newStatus: 'ACTIVE',
+              reason: 'Six-month disablement period expired automatically.',
+              effectiveFrom: now,
+            },
+          });
+          effectiveStatus = 'ACTIVE';
+        }
+
+        if (effectiveStatus !== 'ACTIVE') return null;
 
         let tenantId = payload.tid;
         if (tenantId) {

@@ -155,6 +155,28 @@ export class AuthService {
         message: 'Invalid credentials or account unavailable',
       });
     }
+    if (user.status === 'RESTRICTED') {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: user.restrictedUntil
+          ? `Your account access is restricted until ${user.restrictedUntil.toLocaleString()}. Neither you nor an administrator can remove this restriction early.`
+          : 'Your account access is currently restricted.',
+      });
+    }
+    if (user.status === 'DISABLED') {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: user.disabledUntil
+          ? `Your account is disabled until ${user.disabledUntil.toLocaleString()}. Contact the platform administrator for details.`
+          : 'Your account is currently disabled.',
+      });
+    }
+    if (user.status === 'BLACKLISTED') {
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Your account has been blacklisted from ExamNexus. Contact the platform administrator.',
+      });
+    }
     if (user.status !== 'ACTIVE') {
       throw new ForbiddenException({
         code: ERROR_CODES.FORBIDDEN,
@@ -466,7 +488,8 @@ export class AuthService {
     }
 
     await this.onSuccess(user, 'admin-login', key, request, method);
-    return this.withAvailabilityGuard(() => this.issueLogin(user, method, request, true));
+    const hasTotp = user.mfaMethods.some((item) => item.enabled && item.type === 'TOTP');
+    return this.withAvailabilityGuard(() => this.issueLogin(user, method, request, !hasTotp));
   }
 
   /** Authenticated Super Admin credential rotation; stores only new salted hashes. */
@@ -916,11 +939,46 @@ export class AuthService {
     return { verified: true };
   }
 
-  async requestPhoneOtp(userId: string): Promise<{ code?: string; expiresIn: number }> {
-    const code = String(randomInt(100_000, 1_000_000));
+  async requestPhoneOtp(userId: string): Promise<{ code?: string; expiresIn: number; delivered?: boolean }> {
+    const code = String(randomInt(10_000, 100_000));
     await this.redis.client.set(`phoneotp:${userId}`, code, 'EX', 10 * 60);
+    const user = await this.findUserById(userId);
+    let delivered = false;
+    if (user?.profile?.phone) {
+      const normalized = this.normaliseMobile(user.profile.phone);
+      if (normalized) {
+        const notification = await this.prisma.withElevated((tx) =>
+          tx.notification.create({
+            data: {
+              tenantId: user.tenantId,
+              userId: user.id,
+              channel: 'SMS',
+              templateKey: 'auth.phone_verify.otp',
+              recipient: normalized,
+              subject: null,
+              body: 'Your ExamNexus phone verification code was sent by SMS. It expires in 10 minutes.',
+              status: 'PENDING',
+            },
+            select: {
+              id: true,
+              tenantId: true,
+              channel: true,
+              templateKey: true,
+              recipient: true,
+              subject: true,
+              body: true,
+              status: true,
+            },
+          }),
+        );
+        delivered = await this.notifications.dispatch({
+          ...notification,
+          body: `Your ExamNexus phone verification code is ${code}. It expires in 10 minutes.`,
+        });
+      }
+    }
     const dev = this.config.get<string>('app.environment') !== 'production';
-    return { ...(dev ? { code } : {}), expiresIn: 600 };
+    return { ...(dev ? { code } : {}), expiresIn: 600, delivered };
   }
 
   async verifyPhone(userId: string, code: string): Promise<{ verified: true }> {
@@ -1021,7 +1079,7 @@ export class AuthService {
       );
     }
 
-    const code = String(randomInt(100_000, 1_000_000));
+    const code = String(randomInt(10_000, 100_000));
     const otpKey = `pwdreset:otp:${identityHash}`;
     const codeHash = this.crypto.sha256(`${code}:${user.id}:${identityHash}`);
     const expiresAt = new Date(Date.now() + MOBILE_OTP_TTL_SECONDS * 1000).toISOString();
@@ -1077,6 +1135,44 @@ export class AuthService {
       },
       request,
     );
+    // Also deliver the 5-digit OTP to the user's registered email address when available.
+    if (user.email) {
+      try {
+        const emailNotif = await this.prisma.withElevated((tx) =>
+          tx.notification.create({
+            data: {
+              tenantId: user.tenantId,
+              userId: user.id,
+              channel: 'EMAIL',
+              templateKey: 'auth.password_reset.otp.email',
+              recipient: user.email,
+              subject: 'ExamNexus Password Reset Verification Code',
+              body: 'Your ExamNexus password reset code was sent by email. It expires in 10 minutes.',
+              status: 'PENDING',
+            },
+            select: {
+              id: true,
+              tenantId: true,
+              channel: true,
+              templateKey: true,
+              recipient: true,
+              subject: true,
+              body: true,
+              status: true,
+            },
+          }),
+        );
+        await this.notifications.dispatch(
+          {
+            ...emailNotif,
+            body: `Hello,\n\nYour ExamNexus password reset verification code is: ${code}\n\nThis 5-digit code expires in 10 minutes. If you did not request a password reset, please ignore this message.`,
+          },
+          request,
+        );
+      } catch (emailError) {
+        this.logger.warn(`Failed to send password reset OTP email copy: ${emailError instanceof Error ? emailError.message : 'unknown'}`);
+      }
+    }
     const development = this.config.get<string>('app.environment') !== 'production';
     if (!delivered) {
       await this.redis.client.del(otpKey);
@@ -1760,11 +1856,83 @@ export class AuthService {
   }
 
   /**
-   * A failed-login lock carries a deadline. Once it has passed, restore an
-   * ACTIVE status instead of leaving the account permanently LOCKED.
+   * Automatically lifts expired login lockouts, expired non-removable
+   * restrictions, and expired six-month disablements. Blacklisted accounts
+   * never auto-expire.
    */
   private async expireLock(user: AuthUser): Promise<AuthUser> {
-    if (user.status !== 'LOCKED' || !user.lockedUntil || user.lockedUntil > new Date()) {
+    const now = new Date();
+    if (user.status === 'RESTRICTED' && user.restrictedUntil && user.restrictedUntil <= now) {
+      const updated = await this.prisma.withElevated(
+        async (tx) => {
+          const row = await tx.user.update({
+            where: { id: user.id },
+            data: {
+              status: 'ACTIVE',
+              restrictedAt: null,
+              restrictedUntil: null,
+              restrictionReason: null,
+              restrictedBy: null,
+              lockedUntil: null,
+              failedLoginCount: 0,
+            },
+          });
+          if ((tx as unknown as { userStatusHistory?: { create: (args: unknown) => Promise<unknown> } }).userStatusHistory) {
+            await tx.userStatusHistory.create({
+              data: {
+                userId: user.id,
+                tenantId: user.tenantId,
+                action: 'AUTO_RESTORE_RESTRICTION',
+                previousStatus: 'RESTRICTED',
+                newStatus: 'ACTIVE',
+                reason: 'Restriction period expired automatically.',
+                effectiveFrom: now,
+              },
+            });
+          }
+          return row;
+        },
+        { transaction: false },
+      );
+      await this.rateLimit.clearUserFailures?.({ userId: user.id, email: user.email, username: user.username });
+      return { ...user, ...updated };
+    }
+    if (user.status === 'DISABLED' && user.disabledUntil && user.disabledUntil <= now) {
+      const updated = await this.prisma.withElevated(
+        async (tx) => {
+          const row = await tx.user.update({
+            where: { id: user.id },
+            data: {
+              status: 'ACTIVE',
+              disabledAt: null,
+              disabledUntil: null,
+              disableReason: null,
+              disabledBy: null,
+              lockedUntil: null,
+              failedLoginCount: 0,
+            },
+          });
+          if ((tx as unknown as { userStatusHistory?: { create: (args: unknown) => Promise<unknown> } }).userStatusHistory) {
+            await tx.userStatusHistory.create({
+              data: {
+                userId: user.id,
+                tenantId: user.tenantId,
+                action: 'AUTO_RESTORE_DISABLE',
+                previousStatus: 'DISABLED',
+                newStatus: 'ACTIVE',
+                reason: 'Six-month disablement period expired automatically.',
+                effectiveFrom: now,
+              },
+            });
+          }
+          return row;
+        },
+        { transaction: false },
+      );
+      await this.rateLimit.clearUserFailures?.({ userId: user.id, email: user.email, username: user.username });
+      return { ...user, ...updated };
+    }
+    if (user.status !== 'LOCKED' || !user.lockedUntil || user.lockedUntil > now) {
       return user;
     }
     const updated = await this.prisma.withElevated(

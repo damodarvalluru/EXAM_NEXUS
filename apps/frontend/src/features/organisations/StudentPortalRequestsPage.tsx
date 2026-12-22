@@ -65,6 +65,14 @@ export function StudentPortalRequestsPage() {
       <PageHeader
         title="Student notifications"
         subtitle="Enrolment requests and examination-access issues routed to this organisation."
+        action={
+          <Link
+            to="/org/candidates"
+            className="admin-review-btn"
+          >
+            Enroll Student
+          </Link>
+        }
       />
       {(handle.isError || enrol.isError) && (
         <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
