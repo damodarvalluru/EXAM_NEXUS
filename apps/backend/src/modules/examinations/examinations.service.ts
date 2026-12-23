@@ -34,6 +34,7 @@ import {
   type SnapshotQuestion,
 } from './grading';
 import { parseQuestionImportFile } from './question-import';
+import { AiQuestionGeneratorService } from './ai-question-generator.service';
 import {
   hasExplicitResultDisplaySetting,
   normalizeResultDisplayConfig,
@@ -56,6 +57,7 @@ import type {
   CreateQuestionDto,
   EligibilityDto,
   ExaminationQueryDto,
+  GenerateAiQuestionsDto,
   QuestionImportDto,
   QuestionImportPreviewDto,
   UpdateExamStatusDto,
@@ -92,6 +94,7 @@ export class ExaminationsService {
     @Optional() private readonly notifications?: NotificationDispatchService,
     @Optional() private readonly resultLinks?: ResultLinksService,
     @Optional() private readonly accessLinks?: ExaminationAccessLinksService,
+    @Optional() private readonly aiQuestions?: AiQuestionGeneratorService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -160,6 +163,95 @@ export class ExaminationsService {
       });
       return questions.map((question) => this.toQuestionBankItemView(question));
     });
+  }
+
+  async generateAiQuestions(
+    tenantId: string,
+    bankId: string,
+    dto: GenerateAiQuestionsDto,
+    principal: Principal | null,
+    request: RequestWithContext,
+  ) {
+    if (!this.aiQuestions) {
+      throw new BadRequestException({
+        code: ERROR_CODES.SERVICE_UNAVAILABLE,
+        message: 'AI question generation is not available on this server.',
+      });
+    }
+    // Ensure bank belongs to tenant.
+    await this.listQuestions(tenantId, bankId).then(() => undefined).catch(() => undefined);
+    const bank = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.questionBank.findFirst({ where: { id: bankId, tenantId } }),
+    );
+    if (!bank) {
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Question bank not found' });
+    }
+    const result = await this.aiQuestions.generateDrafts({
+      topic: dto.topic,
+      questionType: dto.questionType,
+      difficulty: dto.difficulty,
+      count: dto.count ?? 5,
+      marks: dto.marks ?? 1,
+      negativeMarks: dto.negativeMarks ?? 0,
+      instructions: dto.instructions,
+    });
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      tenantId,
+      action: 'question.ai_generated',
+      resourceType: 'question_bank',
+      resourceId: bankId,
+      newValues: {
+        topic: dto.topic,
+        questionType: dto.questionType,
+        difficulty: dto.difficulty,
+        count: result.drafts.length,
+        provider: result.provider,
+        model: result.model,
+      },
+      request,
+    });
+    return result;
+  }
+
+  async exportQuestions(tenantId: string, bankId: string, format: 'csv' | 'json' = 'json') {
+    const bank = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.questionBank.findFirst({ where: { id: bankId, tenantId } }),
+    );
+    if (!bank) {
+      throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Question bank not found' });
+    }
+    const questions = await this.listQuestions(tenantId, bankId);
+    if (format === 'csv') {
+      const header = ['type', 'difficulty', 'prompt', 'marks', 'negativeMarks', 'explanation', 'tags', 'options'];
+      const escape = (value: unknown) => {
+        const text = String(value ?? '');
+        return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      };
+      const rows = questions.map((q) =>
+        [
+          q.type,
+          q.difficulty,
+          q.prompt,
+          q.marks,
+          q.negativeMarks,
+          q.explanation ?? '',
+          (q.tags ?? []).join('|'),
+          JSON.stringify(q.options ?? []),
+        ].map(escape).join(','),
+      );
+      const content = [header.join(','), ...rows].join('\n');
+      return {
+        fileName: `${bank.name.replace(/[^a-zA-Z0-9-_]+/g, '_') || 'question-bank'}.csv`,
+        contentType: 'text/csv; charset=utf-8',
+        contentBase64: Buffer.from(content, 'utf8').toString('base64'),
+      };
+    }
+    return {
+      fileName: `${bank.name.replace(/[^a-zA-Z0-9-_]+/g, '_') || 'question-bank'}.json`,
+      contentType: 'application/json; charset=utf-8',
+      contentBase64: Buffer.from(JSON.stringify({ bank: { id: bank.id, name: bank.name }, questions }, null, 2), 'utf8').toString('base64'),
+    };
   }
 
   async previewQuestionImport(dto: QuestionImportPreviewDto): Promise<QuestionImportPreview> {

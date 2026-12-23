@@ -216,10 +216,29 @@ export function ResultAccessPage() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" disabled={downloading} onClick={() => void handleDownloadExcel()}>
-                <Download size={15} /> {downloading ? 'Preparing Excel…' : 'Download Excel (.xlsx)'}
+                <Download size={15} /> {downloading ? 'Preparing…' : 'Download Excel (.xlsx)'}
+              </Button>
+              <Button variant="secondary" disabled={downloading} onClick={async () => {
+                const idValue = resultData?.candidate.matchedIdentifierValue ?? identifier.trim();
+                if (!idValue) return;
+                setDownloading(true);
+                setDownloadError(null);
+                try {
+                  const { blob, fileName } = await apiDownloadFile(
+                    `/public/results/links/${encodeURIComponent(token)}/download-pdf`,
+                    { method: 'POST', body: { organisationId, identifier: idValue }, skipAuth: true, defaultFileName: 'examination-result.pdf' },
+                  );
+                  saveBlobAsFile(blob, fileName);
+                } catch (error) {
+                  setDownloadError(error instanceof Error ? error.message : 'Unable to download PDF scorecard');
+                } finally {
+                  setDownloading(false);
+                }
+              }}>
+                <Download size={15} /> {downloading ? 'Preparing…' : 'Download PDF'}
               </Button>
               <Button variant="ghost" onClick={() => window.print()}>
-                <Printer size={15} /> Print / Save PDF
+                <Printer size={15} /> Print
               </Button>
             </div>
           </div>

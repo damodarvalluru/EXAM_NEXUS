@@ -73,6 +73,9 @@ export class AdminService {
     @Optional() private readonly config?: ConfigService,
   ) {}
 
+  // Read-only platform dashboard loaders opt out of interactive transactions:
+  // each statement is independent, and on a high-latency database a single
+  // BEGIN/COMMIT serialises all of them onto one pooled connection.
   async overview(): Promise<PlatformOverview> {
     return this.prisma.withElevated(async (tx) => {
       const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -153,7 +156,7 @@ export class AdminService {
         },
         audit: { last24Hours: auditLast24 },
       };
-    });
+    }, { transaction: false });
   }
 
   async listUsers(query: AdminQueryDto): Promise<{ items: unknown[]; total: number; page: number; pageSize: number }> {
@@ -274,7 +277,7 @@ export class AdminService {
         page: query.page,
         pageSize: query.pageSize,
       };
-    });
+    }, { transaction: false });
   }
 
   async getUserDetail(userId: string): Promise<AdminUserDetailView> {
@@ -344,7 +347,7 @@ export class AdminService {
           createdAt: h.createdAt.toISOString(),
         })),
       };
-    });
+    }, { transaction: false });
   }
 
   async getUserActivity(userId: string): Promise<AdminUserActivityView> {
@@ -406,7 +409,7 @@ export class AdminService {
           };
         }),
       };
-    });
+    }, { transaction: false });
   }
 
   async restrictUser(
@@ -918,8 +921,9 @@ export class AdminService {
   }
 
   async permissions() {
-    return this.prisma.withElevated((tx) =>
-      tx.permission.findMany({ orderBy: [{ category: 'asc' }, { key: 'asc' }] }),
+    return this.prisma.withElevated(
+      (tx) => tx.permission.findMany({ orderBy: [{ category: 'asc' }, { key: 'asc' }] }),
+      { transaction: false },
     );
   }
 
@@ -951,7 +955,7 @@ export class AdminService {
           createdAt: role.createdAt.toISOString(),
         })),
       };
-    });
+    }, { transaction: false });
   }
 
   async authEvents(query: AdminQueryDto) {
@@ -994,7 +998,7 @@ export class AdminService {
           createdAt: row.createdAt.toISOString(),
         })),
       };
-    });
+    }, { transaction: false });
   }
 
   async auditLogs(query: AdminQueryDto) {
@@ -1039,7 +1043,7 @@ export class AdminService {
           createdAt: row.createdAt.toISOString(),
         })),
       };
-    });
+    }, { transaction: false });
   }
 
   async createPlatformUser(

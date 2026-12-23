@@ -657,7 +657,7 @@ export class AuthService {
       result: {
         accessToken: token,
         expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-        user: await this.userView(user.id, challenge.tid),
+        user: await this.userViewFromUser(user, challenge.tid),
       },
       refreshToken: session.token,
     };
@@ -691,7 +691,7 @@ export class AuthService {
             stepUpVerifiedAt,
           }),
           expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-          user: await this.userView(user.id, rotated.session.tenantId),
+          user: await this.userViewFromUser(user, rotated.session.tenantId),
         },
         refreshToken: rotated.token,
       };

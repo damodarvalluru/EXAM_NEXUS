@@ -68,21 +68,24 @@ export class PrincipalService {
 
     const principal = await this.prisma.withElevated(
       async (tx) => {
-        const session = await tx.userSession.findUnique({ where: { id: payload.sid } });
+        // Both reads depend only on token claims, so issue them together
+        // instead of paying two sequential database round trips per request.
+        const [session, user] = await Promise.all([
+          tx.userSession.findUnique({ where: { id: payload.sid } }),
+          tx.user.findFirst({
+            where: { id: payload.sub, deletedAt: null },
+            include: { profile: true },
+          }),
+        ]);
         if (
           !session ||
           session.userId !== payload.sub ||
           session.revokedAt ||
-          session.expiresAt <= new Date()
+          session.expiresAt <= new Date() ||
+          !user
         ) {
           return null;
         }
-
-        const user = await tx.user.findFirst({
-          where: { id: payload.sub, deletedAt: null },
-          include: { profile: true },
-        });
-        if (!user) return null;
 
         const now = new Date();
         let effectiveStatus = user.status;

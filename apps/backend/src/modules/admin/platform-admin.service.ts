@@ -60,6 +60,9 @@ function settledValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === 'fulfilled' ? result.value : fallback;
 }
 
+/** Read-only platform dashboard loaders run outside a transaction: on a
+ * high-latency database a single BEGIN/COMMIT serialises all their statements
+ * onto one pooled connection. Multi-write operations stay transactional. */
 @Injectable()
 export class PlatformAdminService {
   constructor(
@@ -107,7 +110,7 @@ export class PlatformAdminService {
         page: query.page,
         pageSize: query.pageSize,
       };
-    });
+    }, { transaction: false });
   }
 
   async updateAlert(id: string, dto: UpdateAlertDto, principal: Principal, request: RequestWithContext): Promise<SecurityAlertView> {
@@ -173,7 +176,7 @@ export class PlatformAdminService {
         })),
         total, page: query.page, pageSize: query.pageSize,
       };
-    });
+    }, { transaction: false });
   }
 
   async updateIncident(id: string, dto: UpdateIncidentDto, principal: Principal, request: RequestWithContext): Promise<SecurityIncidentView> {
@@ -245,7 +248,7 @@ export class PlatformAdminService {
         createdAt: row.createdAt.toISOString(),
         reviewedAt: iso(row.reviewedAt),
       }));
-    });
+    }, { transaction: false });
   }
 
   async systemHealth(): Promise<SystemHealthView> {
@@ -323,7 +326,7 @@ export class PlatformAdminService {
               ...(storage.status === 'rejected' ? ['storage'] : []),
             ],
           };
-        });
+        }, { transaction: false });
         events = aggregates.events;
         pendingWebhooks = aggregates.pendingWebhooks;
         pendingNotifications = aggregates.pendingNotifications;
@@ -449,7 +452,7 @@ export class PlatformAdminService {
           };
         }),
       };
-    });
+    }, { transaction: false });
   }
 
   async notifications(query: PlatformAdminQueryDto): Promise<{ items: NotificationView[]; total: number; page: number; pageSize: number }> {
@@ -476,7 +479,7 @@ export class PlatformAdminService {
         })),
         total, page: query.page, pageSize: query.pageSize,
       };
-    });
+    }, { transaction: false });
   }
 
   async subscriptions(): Promise<SubscriptionView[]> {
@@ -489,7 +492,7 @@ export class PlatformAdminService {
         plan: row.plan, status: row.status, seats: row.seats, billingCycle: row.billingCycle,
         startDate: row.startDate.toISOString(), endDate: iso(row.endDate), trialEndsAt: iso(row.trialEndsAt),
       }));
-    });
+    }, { transaction: false });
   }
 
   async supportTickets(query: PlatformAdminQueryDto): Promise<{ items: SupportTicketView[]; total: number; page: number; pageSize: number }> {
@@ -507,7 +510,7 @@ export class PlatformAdminService {
         tx.supportTicket.count({ where }),
       ]);
       return { items: rows.map((row) => this.ticketView(row)), total, page: query.page, pageSize: query.pageSize };
-    });
+    }, { transaction: false });
   }
 
   async createTicket(dto: CreateSupportTicketDto, principal: Principal, request: RequestWithContext): Promise<SupportTicketView> {
@@ -563,7 +566,7 @@ export class PlatformAdminService {
         key: row.key, value: (row.value as Record<string, unknown>) ?? {},
         description: row.description, updatedBy: row.updatedBy, updatedAt: row.updatedAt.toISOString(),
       }));
-    });
+    }, { transaction: false });
   }
 
   async updateSetting(key: string, dto: UpdateSettingDto, principal: Principal, request: RequestWithContext): Promise<PlatformSettingView> {
@@ -604,7 +607,7 @@ export class PlatformAdminService {
         startedAt: iso(row.startedAt), serverEndAt: iso(row.serverEndAt), riskScore: row.riskScore,
         lastHeartbeatAt: iso(row.session?.heartbeatAt),
       }));
-    });
+    }, { transaction: false });
   }
 
   async exportCsv(kind: 'organisations' | 'attempts' | 'alerts', range: '7d' | '30d' | '90d' = '30d'): Promise<string> {
@@ -620,7 +623,7 @@ export class PlatformAdminService {
       }
       const rows = await tx.securityAlert.findMany({ where: { createdAt: { gte: from } }, select: { id: true, tenantId: true, severity: true, category: true, title: true, status: true, createdAt: true } });
       return ['id,tenantId,severity,category,title,status,createdAt', ...rows.map((row) => this.csv([row.id, row.tenantId ?? '', row.severity, row.category, row.title, row.status, row.createdAt.toISOString()]))].join('\n');
-    });
+    }, { transaction: false });
   }
 
   private component(component: string, status: 'HEALTHY' | 'DEGRADED' | 'DOWN', latencyMs: number, details: Record<string, unknown> | null, detectedAt: Date): ComponentHealthView {

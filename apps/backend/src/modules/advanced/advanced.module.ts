@@ -11,6 +11,8 @@ import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 import { ResultsController } from './results.controller';
 import { ResultsService } from './results.service';
+import { NotificationsController } from './notifications.controller';
+import { NotificationsService } from './notifications.service';
 
 /** Phase 7: AI-assisted evaluation, proctoring, advanced reporting and certificates. */
 @Module({
@@ -21,6 +23,7 @@ import { ResultsService } from './results.service';
     ProctoringController,
     ReportsController,
     CertificatesController,
+    NotificationsController,
   ],
   providers: [
     EvaluationService,
@@ -28,6 +31,7 @@ import { ResultsService } from './results.service';
     ProctoringService,
     ReportsService,
     CertificatesService,
+    NotificationsService,
   ],
   exports: [
     EvaluationService,
@@ -35,6 +39,7 @@ import { ResultsService } from './results.service';
     ProctoringService,
     ReportsService,
     CertificatesService,
+    NotificationsService,
   ],
 })
 export class AdvancedModule {}

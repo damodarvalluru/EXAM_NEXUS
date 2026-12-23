@@ -92,6 +92,11 @@ export function QuestionBankPage() {
   const [importPreview, setImportPreview] = useState<QuestionImportPreview | null>(null);
   const [importResult, setImportResult] = useState<QuestionImportResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiCount, setAiCount] = useState(3);
+  const [aiType, setAiType] = useState<QuestionType>(QuestionType.SINGLE_CHOICE);
+  const [aiDifficulty, setAiDifficulty] = useState<Difficulty>(Difficulty.MEDIUM);
+  const [aiDrafts, setAiDrafts] = useState<any[] | null>(null);
 
   const banks = useQuery({
     queryKey: ['examinations', 'banks'],
@@ -206,6 +211,49 @@ export function QuestionBankPage() {
     },
   });
 
+  const generateAi = useMutation({
+    mutationFn: () =>
+      apiPost<{ drafts: any[]; provider: string; model: string }>(`/examinations/question-banks/${selectedBankId}/generate-ai`, {
+        topic: aiTopic,
+        questionType: aiType,
+        difficulty: aiDifficulty,
+        count: aiCount,
+        marks: 1,
+        negativeMarks: 0,
+      }),
+    onSuccess: (res) => {
+      setAiDrafts(res.drafts ?? []);
+      setNotice(`AI generated ${(res.drafts ?? []).length} draft question(s) using ${res.provider}. Review before saving.`);
+    },
+  });
+
+  const saveAiDrafts = useMutation({
+    mutationFn: () => apiPost(`/examinations/question-banks/${selectedBankId}/questions`, { questions: aiDrafts ?? [] }),
+    onSuccess: async () => {
+      setAiDrafts(null);
+      setAiTopic('');
+      setNotice('Reviewed AI drafts saved to the question bank.');
+      await refresh();
+    },
+  });
+
+  const exportBank = useMutation({
+    mutationFn: async (format: 'json' | 'csv') => {
+      const res = await apiGet<{ fileName: string; contentType: string; contentBase64: string }>(
+        `/examinations/question-banks/${selectedBankId}/export?format=${format}`,
+      );
+      const bytes = Uint8Array.from(atob(res.contentBase64), (c) => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: res.contentType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      return res;
+    },
+  });
+
   if (banks.isError || questions.isError) {
     return (
       <ErrorBanner
@@ -274,6 +322,44 @@ export function QuestionBankPage() {
                 </label>
               </div>
               <Button className="mt-3" disabled={createBank.isPending || bankName.length < 2} onClick={() => createBank.mutate()}>Create bank</Button>
+            </Card>
+
+            <Card title="AI-assisted question drafts (review required)" subtitle="Generate drafts using the configured AI provider. Drafts are never auto-published; review and save explicitly.">
+              <div className="space-y-3">
+                <label className="block space-y-1 text-xs text-muted">Target question bank
+                  <select className="input w-full" value={selectedBankId} onChange={(event) => setSelectedBankId(event.target.value)}>
+                    <option value="">Select bank</option>
+                    {(banks.data ?? []).map((bank) => <option key={bank.id} value={bank.id}>{bank.name}</option>)}
+                  </select>
+                </label>
+                <input className="input w-full" placeholder="Topic (e.g. Newton's laws of motion)" value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} />
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <select className="input w-full" value={aiType} onChange={(e) => setAiType(e.target.value as QuestionType)}>{QUESTION_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+                  <select className="input w-full" value={aiDifficulty} onChange={(e) => setAiDifficulty(e.target.value as Difficulty)}>{DIFFICULTIES.map((d) => <option key={d} value={d}>{d}</option>)}</select>
+                  <input className="input w-full" type="number" min={1} max={10} value={aiCount} onChange={(e) => setAiCount(Number(e.target.value || 1))} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={!selectedBankId || !aiTopic.trim() || generateAi.isPending} onClick={() => generateAi.mutate()}>{generateAi.isPending ? 'Generating...' : 'Generate drafts'}</Button>
+                  <Button variant="secondary" disabled={!selectedBankId || exportBank.isPending} onClick={() => exportBank.mutate('json')}>Export JSON</Button>
+                  <Button variant="secondary" disabled={!selectedBankId || exportBank.isPending} onClick={() => exportBank.mutate('csv')}>Export CSV</Button>
+                </div>
+                {generateAi.error && <p className="text-xs text-danger">{generateAi.error instanceof Error ? generateAi.error.message : 'AI generation failed.'}</p>}
+                {aiDrafts && aiDrafts.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-line bg-surface-2/40 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{aiDrafts.length} draft(s) ready for review</span>
+                      <Button disabled={saveAiDrafts.isPending} onClick={() => saveAiDrafts.mutate()}>{saveAiDrafts.isPending ? 'Saving...' : 'Save reviewed drafts'}</Button>
+                    </div>
+                    {aiDrafts.map((d, i) => (
+                      <div key={i} className="rounded border border-line bg-surface p-2">
+                        <p className="font-medium">{i + 1}. {d.prompt}</p>
+                        <p className="mt-1 text-[11px] text-muted">{d.type} ? {d.difficulty} ? {d.marks} marks</p>
+                      </div>
+                    ))}
+                    <p className="text-[11px] text-muted">Review/edit questions after saving before using them in an exam.</p>
+                  </div>
+                )}
+              </div>
             </Card>
 
             <Card title="Import questions (Word .docx / Excel / CSV / JSON)" subtitle="Select a target bank, upload a file to validate questions, then confirm import.">

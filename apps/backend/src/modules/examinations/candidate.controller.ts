@@ -94,4 +94,25 @@ export class CandidateController {
     response.setHeader('Cache-Control', 'no-store');
     response.send(buffer);
   }
+
+  @Get('attempts/:attemptId/result/download-pdf')
+  @ApiOperation({ summary: 'Download a published candidate result scorecard as PDF' })
+  async downloadResultPdf(
+    @Param('attemptId') attemptId: string,
+    @CurrentPrincipal() principal: Principal,
+    @Res() response: Response,
+  ): Promise<void> {
+    const view = await this.attempts.result(principal.tenantId!, attemptId, principal);
+    const { buffer, fileName } = await ResultLinksService.renderCandidateScorecardPdf(
+      'ExamNexus',
+      principal.email ?? 'Candidate',
+      'Email / Attempt',
+      principal.email ?? attemptId,
+      view,
+    );
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    response.setHeader('Cache-Control', 'no-store');
+    response.send(buffer);
+  }
 }

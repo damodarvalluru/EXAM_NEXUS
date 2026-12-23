@@ -35,6 +35,7 @@ import {
   resolveQuestionSubject,
   resolveResultIdentifierLabel,
 } from './result-config';
+import { buildResultScorecardPdf } from '../advanced/certificate-pdf';
 
 type LinkWithExam = ResultLink & {
   examination?: { title: string } | null;
@@ -671,6 +672,52 @@ export class ResultLinksService {
     );
   }
 
+
+  async buildSingleResultPdf(
+    token: string,
+    rawIdentifier: string,
+    organisationId?: string,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const data = await this.lookupPublicResult(token, rawIdentifier, organisationId);
+    return ResultLinksService.renderCandidateScorecardPdf(
+      data.link.organisationName,
+      data.candidate.name,
+      data.candidate.matchedIdentifierLabel,
+      data.candidate.matchedIdentifierValue,
+      data.result,
+    );
+  }
+
+  static async renderCandidateScorecardPdf(
+    organisationName: string,
+    candidateName: string,
+    identifierLabel: string,
+    identifierValue: string,
+    result: CandidateResultView,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const vis = result.visibleFields;
+    const metrics: Array<{ label: string; value: string }> = [];
+    if ((!vis || vis.showMarksObtained) && result.score !== null) metrics.push({ label: 'Marks Obtained', value: String(result.score) });
+    if ((!vis || vis.showTotalMarks) && result.totalMarks !== null) metrics.push({ label: 'Total Marks', value: String(result.totalMarks) });
+    if ((!vis || vis.showPercentage) && result.percentage !== null && result.percentage !== undefined) metrics.push({ label: 'Percentage', value: `${result.percentage}%` });
+    if ((!vis || vis.showGrade) && result.grade) metrics.push({ label: 'Grade', value: result.grade });
+    if ((!vis || vis.showRank) && result.rank !== null && result.rank !== undefined) metrics.push({ label: 'Rank', value: `#${result.rank}` });
+    if ((!vis || vis.showPassFailStatus) && result.passed !== null && result.passed !== undefined) metrics.push({ label: 'Outcome', value: result.passed ? 'PASSED' : 'FAILED' });
+    const safeTitle = result.examinationTitle.replace(/[^a-zA-Z0-9-_]+/g, '_').slice(0, 60) || 'Result';
+    const safeId = identifierValue.replace(/[^a-zA-Z0-9-_]+/g, '_').slice(0, 40) || 'candidate';
+    const buffer = buildResultScorecardPdf({
+      organisationName,
+      examinationTitle: result.examinationTitle,
+      candidateName,
+      identifierLabel,
+      identifierValue,
+      publishedAt: result.publishedAt ?? null,
+      metrics,
+      subjects: (!vis || vis.showSubjectWiseMarks) ? (result.subjectBreakdown ?? null) : null,
+      verificationNote: 'This scorecard was generated server-side by ExamNexus from published result records.',
+    });
+    return { buffer, fileName: `Result_${safeTitle}_${safeId}.pdf` };
+  }
   static async renderCandidateScorecardWorkbook(
     organisationName: string,
     candidateName: string,

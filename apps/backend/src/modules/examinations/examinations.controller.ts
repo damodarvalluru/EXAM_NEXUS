@@ -15,6 +15,7 @@ import {
   CreateQuestionBankDto,
   EligibilityDto,
   ExaminationQueryDto,
+  GenerateAiQuestionsDto,
   QuestionImportDto,
   QuestionImportPreviewDto,
   UpdateExamStatusDto,
@@ -75,6 +76,29 @@ export class ExaminationsController {
     @Req() request: RequestWithContext,
   ) {
     return this.examinations.importQuestions(principal.tenantId!, bankId, dto, principal, request);
+  }
+
+  @Post('question-banks/:bankId/generate-ai')
+  @RequirePermissions(PERMISSIONS.ORG_QUESTION_BANK_MANAGE)
+  @ApiOperation({ summary: 'Generate AI-assisted question drafts for faculty review (never auto-published)' })
+  generateAiQuestions(
+    @Param('bankId') bankId: string,
+    @Body() dto: GenerateAiQuestionsDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.examinations.generateAiQuestions(principal.tenantId!, bankId, dto, principal, request);
+  }
+
+  @Get('question-banks/:bankId/export')
+  @RequirePermissions(PERMISSIONS.ORG_QUESTION_BANK_READ)
+  @ApiOperation({ summary: 'Export a question bank as JSON or CSV' })
+  exportQuestions(
+    @Param('bankId') bankId: string,
+    @Query('format') format: 'csv' | 'json' | undefined,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.examinations.exportQuestions(principal.tenantId!, bankId, format === 'csv' ? 'csv' : 'json');
   }
 
   @Get('questions')

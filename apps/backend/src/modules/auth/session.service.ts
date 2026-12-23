@@ -94,7 +94,7 @@ export class SessionService {
       });
       await this.redis.client.set(usedKey, session.familyId, 'EX', REFRESH_TOKEN_TTL_SECONDS);
       return { token: nextToken, session: updated, userId: session.userId };
-    });
+    }, { transaction: false });
 
     if (!result) {
       throw new UnauthorizedException({

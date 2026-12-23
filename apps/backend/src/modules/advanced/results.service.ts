@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { Prisma, type Result, type ResultStatus } from '@prisma/client';
@@ -18,6 +19,7 @@ import {
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
+import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
 import { ExaminationsService } from '../examinations/examinations.service';
 import { isAutomaticallyGradable } from '../examinations/grading';
 import { computeGrade, normalizeResultDisplayConfig } from '../examinations/result-config';
@@ -98,6 +100,7 @@ export class ResultsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly examinations: ExaminationsService,
+    @Optional() private readonly notifications?: NotificationDispatchService,
   ) {}
 
   async list(tenantId: string, query: ResultQueryDto): Promise<ResultReviewView[]> {
@@ -426,6 +429,41 @@ export class ResultsService {
         newValues: { status: 'PUBLISHED', score: row.score },
         request,
       });
+      // Best-effort in-app notification (and email record when address exists).
+      const candidateUserId = (updated as any).candidate?.userId ?? null;
+      const candidateEmail = (updated as any).candidate?.email ?? null;
+      const examTitle = (updated as any).examination?.title ?? 'your examination';
+      if (candidateUserId) {
+        await tx.notification.create({
+          data: {
+            tenantId,
+            userId: candidateUserId,
+            candidateId: (updated as any).candidateId ?? null,
+            channel: 'IN_APP',
+            templateKey: 'result.published',
+            recipient: candidateEmail ?? candidateUserId,
+            subject: 'Result published',
+            body: `Your result for "${examTitle}" has been published.`,
+            status: 'SENT',
+            sentAt: new Date(),
+          },
+        });
+      }
+      if (candidateEmail) {
+        await tx.notification.create({
+          data: {
+            tenantId,
+            userId: candidateUserId,
+            candidateId: (updated as any).candidateId ?? null,
+            channel: 'EMAIL',
+            templateKey: 'result.published',
+            recipient: candidateEmail,
+            subject: 'Your ExamNexus result has been published',
+            body: `Your result for "${examTitle}" has been published. Sign in to view your scorecard.`,
+            status: 'PENDING',
+          },
+        }).catch(() => undefined);
+      }
       return this.toView(updated as ResultWithRelations);
     });
   }

@@ -60,4 +60,22 @@ export class PublicResultsController {
     response.setHeader('Cache-Control', 'no-store');
     response.send(buffer);
   }
+
+  @Post(':token/download-pdf')
+  @ApiOperation({ summary: 'Download individual published result scorecard as PDF' })
+  async downloadPdf(
+    @Param('token') token: string,
+    @Body() dto: PublicResultLookupDto,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { buffer, fileName } = await this.resultLinks.buildSingleResultPdf(
+      token,
+      dto.identifier,
+      dto.organisationId,
+    );
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    response.setHeader('Cache-Control', 'no-store');
+    response.send(buffer);
+  }
 }

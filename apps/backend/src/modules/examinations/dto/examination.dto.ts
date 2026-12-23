@@ -471,6 +471,46 @@ export class QuestionImportDto extends QuestionImportPreviewDto {
   questions?: CreateQuestionDto[];
 }
 
+export class GenerateAiQuestionsDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(200)
+  topic!: string;
+
+  @IsEnum(QuestionType)
+  questionType!: QuestionType;
+
+  @IsEnum(Difficulty)
+  difficulty!: Difficulty;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  count?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  marks?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  negativeMarks?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  instructions?: string;
+}
+
+export class ExportQuestionsQueryDto {
+  @IsOptional()
+  @IsString()
+  format?: 'csv' | 'json';
+}
+
 export class SaveAnswerDto {
   @IsString()
   questionId!: string;
