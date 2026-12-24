@@ -83,7 +83,6 @@ export function MfaPage() {
 
   return (
     <div className="admin-login-shell">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-10 left-1/2 h-56 w-56 -translate-x-1/2 rounded-full bg-brand/20 blur-3xl" />
       <div className="relative mb-6 text-center">
         <div className="admin-login-badge">
           <ShieldCheck size={28} aria-hidden="true" />

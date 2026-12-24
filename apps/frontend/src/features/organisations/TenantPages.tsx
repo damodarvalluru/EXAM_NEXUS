@@ -160,7 +160,7 @@ export function TenantDashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {metrics.map((item) => (
           <Link key={item.label} to={item.to} className="block no-underline">
-            <Card className="h-full transition-all duration-200 hover:-translate-y-0.5 hover:border-brand/40">
+            <Card className="h-full transition duration-2 ease-expo hover:-translate-y-0.5 hover:border-brand/40">
               <p className="text-xs uppercase tracking-wide text-muted">{item.label}</p>
               <p className="mt-2 text-2xl font-semibold text-ink">{item.value}</p>
             </Card>

@@ -59,6 +59,9 @@ export function HomePage() {
       <section className="home-hero overflow-hidden rounded-3xl px-6 py-10 sm:px-10 sm:py-14">
         <div aria-hidden="true" className="hero-grid" />
         <div aria-hidden="true" className="hero-shine" />
+        <svg className="hero-seal" viewBox="0 0 200 200" aria-hidden="true">
+          <circle cx="100" cy="100" r="94" pathLength="100" />
+        </svg>
         <div className="relative z-10 flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
             <p className="home-eyebrow">
@@ -78,7 +81,7 @@ export function HomePage() {
             {status === 'authenticated' && user ? (
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <p className="inline-flex items-center gap-2 rounded-full border border-brand/20 bg-brand/[0.08] px-4 py-2 text-sm font-medium text-brand shadow-sm">
-                  <span className="h-2 w-2 rounded-full bg-success shadow-[0_0_0_4px_rgba(5,150,105,0.12)]" />
+                  <span className="h-2 w-2 rounded-full bg-success ring-4 ring-success/15" />
                   Welcome back, {user.profile?.firstName ?? user.email}
                 </p>
               </div>
@@ -109,45 +112,41 @@ export function HomePage() {
           </div>
 
           <div className="relative mx-auto w-full max-w-sm lg:mx-0 lg:mb-2">
-            <div className="absolute -inset-4 rounded-[2rem] bg-gradient-to-br from-brand/20 via-indigo-400/10 to-cyan-400/10 blur-2xl" aria-hidden="true" />
-            <div className="relative rounded-2xl border border-white/40 bg-surface/80 p-5 shadow-[0_20px_50px_rgba(15,23,42,0.14)] backdrop-blur-xl dark:border-white/10">
+            <div className="pointer-events-none absolute -inset-4 rounded-3xl border border-brand/15" aria-hidden="true" />
+            <div className="relative rounded-lg border border-line bg-surface p-5 shadow-2">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">Live overview</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Live overview</p>
                   <p className="mt-1 text-sm font-semibold text-ink">Examination control</p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 text-[10px] font-semibold text-success">
-                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                  Active
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${organisations.isError ? 'bg-danger/10 text-danger' : 'bg-success/10 text-success'}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${organisations.isError ? 'bg-danger' : 'bg-success'}`} />
+                  {organisations.isLoading ? 'Syncing' : organisations.isError ? 'Unavailable' : 'Live'}
                 </span>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-line/70 bg-surface-2/80 p-3">
-                  <p className="text-[10px] font-medium uppercase tracking-wide text-muted">Integrity</p>
-                  <p className="mt-1 text-lg font-bold text-ink">99.9%</p>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
-                    <div className="h-full w-[92%] rounded-full bg-[linear-gradient(90deg,#2563eb,#6366f1)]" />
-                  </div>
+                <div className="rounded-lg border border-line bg-surface-2 p-3">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted">Partner organisations</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-ink">
+                    {organisations.isLoading ? '—' : (organisations.data?.length ?? 0).toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">With completed exams</p>
                 </div>
-                <div className="rounded-xl border border-line/70 bg-surface-2/80 p-3">
-                  <p className="text-[10px] font-medium uppercase tracking-wide text-muted">Monitoring</p>
-                  <p className="mt-1 text-lg font-bold text-ink">Live</p>
-                  <div className="mt-2 flex gap-1">
-                    {[40, 65, 45, 80, 55, 70].map((h, i) => (
-                      <div key={i} className="flex-1 rounded-full bg-brand/15" style={{ height: 22 }}>
-                        <div className="mt-auto w-full rounded-full bg-[linear-gradient(180deg,#60a5fa,#2563eb)]" style={{ height: `${h}%`, marginTop: `${100 - h}%` }} />
-                      </div>
-                    ))}
-                  </div>
+                <div className="rounded-lg border border-line bg-surface-2 p-3">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted">Completed exams</p>
+                  <p className="mt-1 text-lg font-bold tabular-nums text-ink">
+                    {organisations.isLoading ? '—' : (organisations.data ?? []).reduce((sum, item) => sum + item.examsConducted, 0).toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted">Recorded in database</p>
                 </div>
               </div>
               <div className="mt-3 space-y-2">
                 {[
-                  { label: 'Identity verified', tone: 'bg-success' },
-                  { label: 'Session encrypted', tone: 'bg-brand' },
-                  { label: 'Audit trail recorded', tone: 'bg-indigo-400' },
+                  { label: 'Identity-verified access', tone: 'bg-success' },
+                  { label: 'Role-based permissions', tone: 'bg-brand' },
+                  { label: 'Audit trail recorded', tone: 'bg-brand' },
                 ].map((row) => (
-                  <div key={row.label} className="flex items-center gap-2.5 rounded-lg border border-line/60 bg-surface/70 px-3 py-2">
+                  <div key={row.label} className="flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3 py-2">
                     <span className={`h-1.5 w-1.5 rounded-full ${row.tone}`} />
                     <span className="text-[11px] font-medium text-muted">{row.label}</span>
                     <CheckCircle2 size={13} className="ml-auto text-success/80" />
@@ -255,7 +254,7 @@ export function HomePage() {
         {organisations.isLoading ? (
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {[1, 2, 3].map((item) => (
-              <div key={item} className="h-20 animate-pulse rounded-2xl bg-surface-2" />
+              <div key={item} className="h-20 skeleton-shimmer rounded-lg" />
             ))}
           </div>
         ) : null}
@@ -406,7 +405,7 @@ export function ActivityPage() {
       {!isCandidate ? (
         staffActivity.isLoading ? (
           <div className="mt-6 space-y-3">
-            {[1, 2, 3].map((item) => <div key={item} className="h-16 animate-pulse rounded-xl bg-surface-2" />)}
+            {[1, 2, 3].map((item) => <div key={item} className="h-16 skeleton-shimmer rounded-lg" />)}
           </div>
         ) : staffActivity.isError ? (
           <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
@@ -434,7 +433,7 @@ export function ActivityPage() {
       ) : attempts.isLoading ? (
         <div className="mt-6 space-y-3">
           {[1, 2, 3].map((item) => (
-            <div key={item} className="h-16 animate-pulse rounded-xl bg-surface-2" />
+            <div key={item} className="h-16 skeleton-shimmer rounded-lg" />
           ))}
         </div>
       ) : attempts.isError ? (
@@ -522,7 +521,7 @@ export function InstructionsPage() {
               No examination instructions are available for this account.
             </p>
           ) : exams.isLoading ? (
-            <div className="mt-6 h-28 animate-pulse rounded-xl bg-surface-2" />
+            <div className="mt-6 h-28 skeleton-shimmer rounded-lg" />
           ) : exams.isError ? (
             <p className="mt-6 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
               Instructions could not be loaded. Please try again.

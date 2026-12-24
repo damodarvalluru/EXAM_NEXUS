@@ -5,6 +5,7 @@ import {
   GoneException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { Prisma, type ResultLink } from '@prisma/client';
@@ -22,6 +23,7 @@ import {
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
+import { RateLimitService } from '../../common/services/rate-limit.service';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import type { ExaminationSnapshot } from './grading';
 import {
@@ -46,7 +48,18 @@ export class ResultLinksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly rateLimit?: RateLimitService,
   ) {}
+
+  private async consumePublicRateLimit(
+    scope: string,
+    token: string,
+    clientIp: string,
+    limit: number,
+    windowSeconds: number,
+  ): Promise<void> {
+    await this.rateLimit?.consume(scope, `${clientIp}:${token.slice(0, 24)}`, limit, windowSeconds);
+  }
 
   static computeExpiry(activatedAt: Date): Date {
     return new Date(activatedAt.getTime() + RESULT_LINK_EXPIRY_MS);
@@ -438,7 +451,8 @@ export class ResultLinksService {
     };
   }
 
-  async getPublicLinkInfo(token: string): Promise<PublicResultLinkInfo> {
+  async getPublicLinkInfo(token: string, clientIp = 'unknown'): Promise<PublicResultLinkInfo> {
+    await this.consumePublicRateLimit('public-result-link-info', token, clientIp, 60, 600);
     const link = await this.loadAndValidateActiveLink(token);
     return this.toPublicLinkInfo(link);
   }
@@ -474,6 +488,16 @@ export class ResultLinksService {
   }
 
   async lookupPublicResult(
+    token: string,
+    rawIdentifier: string,
+    organisationId?: string,
+    clientIp = 'unknown',
+  ): Promise<PublicCandidateResultResponse> {
+    await this.consumePublicRateLimit('public-result-lookup', token, clientIp, 20, 600);
+    return this.resolvePublicResult(token, rawIdentifier, organisationId);
+  }
+
+  private async resolvePublicResult(
     token: string,
     rawIdentifier: string,
     organisationId?: string,
@@ -661,8 +685,10 @@ export class ResultLinksService {
     token: string,
     rawIdentifier: string,
     organisationId?: string,
+    clientIp = 'unknown',
   ): Promise<{ buffer: Buffer; fileName: string }> {
-    const data = await this.lookupPublicResult(token, rawIdentifier, organisationId);
+    await this.consumePublicRateLimit('public-result-download-xlsx', token, clientIp, 10, 600);
+    const data = await this.resolvePublicResult(token, rawIdentifier, organisationId);
     return ResultLinksService.renderCandidateScorecardWorkbook(
       data.link.organisationName,
       data.candidate.name,
@@ -677,8 +703,10 @@ export class ResultLinksService {
     token: string,
     rawIdentifier: string,
     organisationId?: string,
+    clientIp = 'unknown',
   ): Promise<{ buffer: Buffer; fileName: string }> {
-    const data = await this.lookupPublicResult(token, rawIdentifier, organisationId);
+    await this.consumePublicRateLimit('public-result-download-pdf', token, clientIp, 10, 600);
+    const data = await this.resolvePublicResult(token, rawIdentifier, organisationId);
     return ResultLinksService.renderCandidateScorecardPdf(
       data.link.organisationName,
       data.candidate.name,

@@ -304,9 +304,11 @@ export function CertificateVerificationPage() {
       {submittedCode && verification.data && (
         <Card title="Verification result">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Badge tone={verification.data.valid ? 'success' : 'danger'}>
-              {verification.data.valid ? 'VALID' : 'NOT VERIFIED'}
-            </Badge>
+            <span className={verification.data.valid ? 'seal-certificate-valid' : undefined}>
+              <Badge tone={verification.data.valid ? 'success' : 'danger'}>
+                {verification.data.valid ? 'VALID' : 'NOT VERIFIED'}
+              </Badge>
+            </span>
             <span className="text-xs text-muted">Checked against live records</span>
           </div>
           <p className={`mt-3 text-sm ${verification.data.valid ? 'text-success' : 'text-danger'}`}>

@@ -70,8 +70,6 @@ export function AdminLoginPage() {
 
   return (
     <div className="admin-login-shell">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-12 left-1/2 h-64 w-64 -translate-x-1/2 rounded-full bg-brand/20 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-8 right-0 h-44 w-44 rounded-full bg-indigo-500/15 blur-3xl" />
       <div className="relative mb-6 text-center">
         <div className="admin-login-badge">
           <ShieldCheck size={28} aria-hidden="true" />
@@ -90,8 +88,7 @@ export function AdminLoginPage() {
         subtitle={isPin ? 'PIN authentication — press Enter to verify' : 'Password authentication — press Enter to verify'}
         className="admin-login-card"
       >
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-brand/10 blur-2xl" />
-        <div className="relative mb-6 flex items-center gap-3 rounded-2xl border border-brand/15 bg-brand/[0.04] p-3.5">
+        <div className="relative mb-6 flex items-center gap-3 rounded-xl border border-brand/15 bg-brand/[0.04] p-3.5">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand ring-1 ring-brand/15">
             <ShieldCheck size={20} aria-hidden="true" />
           </span>
@@ -99,13 +96,20 @@ export function AdminLoginPage() {
             Reserved for the platform administrator. Mandatory 6-digit authenticator-app MFA follows credential verification when enrolled.
           </p>
         </div>
-        <div className="mb-5 grid grid-cols-2 gap-2" role="tablist" aria-label="Super Admin authentication method">
+        <div className="mb-5 grid grid-cols-2 gap-2" role="tablist" aria-label="Super Admin authentication method" onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            switchMethod(isPin ? 'password' : 'pin');
+          }
+        }}>
           <button
             type="button"
             role="tab"
             aria-selected={!isPin}
+            aria-controls="admin-auth-panel"
+            tabIndex={!isPin ? 0 : -1}
             onClick={() => switchMethod('password')}
-            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all duration-200 ${
+            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-semibold ${
               isPin ? 'border-line bg-surface-2 text-muted hover:border-brand/40 hover:text-ink' : 'border-brand/35 bg-brand/10 text-brand shadow-sm'
             }`}
           >
@@ -115,15 +119,17 @@ export function AdminLoginPage() {
             type="button"
             role="tab"
             aria-selected={isPin}
+            aria-controls="admin-auth-panel"
+            tabIndex={isPin ? 0 : -1}
             onClick={() => switchMethod('pin')}
-            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all duration-200 ${
+            className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-semibold ${
               isPin ? 'border-brand/35 bg-brand/10 text-brand shadow-sm' : 'border-line bg-surface-2 text-muted hover:border-brand/40 hover:text-ink'
             }`}
           >
             <KeyRound size={15} /> PIN
           </button>
         </div>
-        <form onSubmit={(event) => void onSubmit(event)} className="relative space-y-4" noValidate>
+        <form id="admin-auth-panel" role="tabpanel" onSubmit={(event) => void onSubmit(event)} className="relative space-y-4" noValidate>
           <div>
             <label htmlFor={inputId} className="mb-1.5 block text-xs font-semibold text-ink">
               {isPin ? 'Super Admin PIN' : 'Super Admin password'}
@@ -138,7 +144,7 @@ export function AdminLoginPage() {
                 maxLength={isPin ? PIN_MAX_LENGTH : 200}
                 value={secret}
                 onChange={(event) => updateSecret(event.target.value)}
-                className="input pr-10 transition-all duration-200"
+                className="input pr-10"
               />
               <button
                 type="button"
@@ -168,7 +174,7 @@ export function AdminLoginPage() {
               {submitError}
             </p>
           )}
-          <Button type="submit" className="w-full py-3 shadow-[0_8px_22px_rgba(37,99,235,0.32)] transition-all duration-200 hover:-translate-y-0.5" disabled={submitting}>
+          <Button type="submit" className="w-full py-3" disabled={submitting}>
             {submitting ? 'Verifying credentials…' : 'Sign in'}
           </Button>
         </form>

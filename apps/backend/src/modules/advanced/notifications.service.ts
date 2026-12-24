@@ -44,9 +44,17 @@ export class NotificationsService {
     return { count };
   }
 
-  async markRead(id: string, userId: string) {
+  async markRead(id: string, tenantId: string | null, userId: string) {
     await this.prisma.withElevated((tx) =>
-      tx.notification.updateMany({ where: { id, userId }, data: { readAt: new Date(), status: 'READ' } }),
+      tx.notification.updateMany({
+        where: {
+          id,
+          userId,
+          channel: 'IN_APP',
+          ...(tenantId ? { OR: [{ tenantId }, { tenantId: null }] } : { tenantId: null }),
+        },
+        data: { readAt: new Date(), status: 'READ' },
+      }),
     );
     return { ok: true };
   }

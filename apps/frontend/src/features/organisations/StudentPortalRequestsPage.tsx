@@ -127,7 +127,7 @@ export function StudentPortalRequestsPage() {
                 {item.requestType === 'ENROLMENT' && (
                   <Link
                     to={candidatesLink(item)}
-                    className="inline-flex items-center rounded-md border border-border px-3 py-2 text-xs font-medium text-ink no-underline hover:bg-surface"
+                    className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-xs font-medium text-ink no-underline hover:bg-surface"
                   >
                     {item.candidateId ? 'Open candidate record' : 'Create candidate'}
                   </Link>

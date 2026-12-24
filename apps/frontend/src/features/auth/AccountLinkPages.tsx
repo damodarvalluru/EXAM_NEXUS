@@ -99,6 +99,8 @@ export function ForgotPasswordPage() {
   const [country, setCountry] = useState<CountryCode>(() => detectCountry());
   const [number, setNumber] = useState('');
   const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
+  const [emailSent, setEmailSent] = useState(false);
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'mobile' | 'otp'>('mobile');
   const [cooldown, setCooldown] = useState(0);
@@ -154,6 +156,15 @@ export function ForgotPasswordPage() {
     if (result && typeof result === 'object' && 'ticket' in result) {
       navigate('/password/reset', { state: { ticket: String(result.ticket), mobile } });
     }
+  };
+
+  const requestEmailReset = async (event: FormEvent) => {
+    event.preventDefault();
+    await run(
+      () => publicPost('/auth/password/forgot', { email: email.trim() }),
+      'If the account exists, a reset link has been issued.',
+    );
+    setEmailSent(true);
   };
 
   return (
@@ -253,20 +264,43 @@ export function ForgotPasswordPage() {
           </form>
         )}
       </Card>
+      <Card title="Reset by email" subtitle="Receive a single-use reset link at your registered email address.">
+        {emailSent ? (
+          <p className="text-xs text-success">{message ?? 'If the account exists, a reset link has been issued.'}</p>
+        ) : (
+          <form onSubmit={(event) => void requestEmailReset(event)} className="space-y-3">
+            <label htmlFor="reset-email" className="block text-xs font-medium">Registered email address</label>
+            <input
+              id="reset-email"
+              className="input w-full"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => { setEmail(event.target.value); clearFeedback(); }}
+              placeholder="name@organisation.com"
+              required
+            />
+            <Feedback error={error} message={step === 'otp' ? null : message} />
+            <Button type="submit" disabled={busy || !email.trim()} className="w-full">{busy ? 'Sending…' : 'Email reset link'}</Button>
+          </form>
+        )}
+      </Card>
     </div>
   );
 }
 
 export function ResetPasswordPage() {
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const state = location.state as { ticket?: string; mobile?: string } | null;
   const ticket = state?.ticket ?? '';
   const mobile = state?.mobile ?? '';
+  const emailToken = searchParams.get('token') ?? '';
   const [password, setPassword] = useState('');
   const [done, setDone] = useState(false);
   const { error, message, busy, run } = useAction();
 
-  if (!ticket || !mobile) {
+  if (!emailToken && (!ticket || !mobile)) {
     return (
       <div className="mx-auto max-w-md py-10">
         <Card title="Choose a new password" subtitle="Verify your registered mobile number first.">
@@ -280,7 +314,9 @@ export function ResetPasswordPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void run(
-      () => publicPost('/auth/password/mobile/confirm', { mobile, ticket, newPassword: password }),
+      () => emailToken
+        ? publicPost('/auth/password/reset', { token: emailToken, newPassword: password })
+        : publicPost('/auth/password/mobile/confirm', { mobile, ticket, newPassword: password }),
       'Password reset. You can sign in now.',
     ).then((result) => {
       if (result) setDone(true);

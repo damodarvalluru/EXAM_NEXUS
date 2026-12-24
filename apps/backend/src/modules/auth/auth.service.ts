@@ -908,6 +908,53 @@ export class AuthService {
     return this.issueLogin(refreshed, 'PASSWORD', request, true);
   }
 
+  private frontendOrigin(): string {
+    const origins = this.config.get<string[]>('app.corsOrigins');
+    return origins?.[0] ?? 'http://localhost:5173';
+  }
+
+  /** Persists an outbox row and delivers it via the configured notification provider. */
+  private async dispatchAccountEmail(
+    user: { id: string; tenantId: string | null; email: string | null },
+    templateKey: string,
+    subject: string,
+    body: string,
+  ): Promise<boolean> {
+    if (!user.email) return false;
+    try {
+      const notification = await this.prisma.withElevated((tx) =>
+        tx.notification.create({
+          data: {
+            tenantId: user.tenantId,
+            userId: user.id,
+            channel: 'EMAIL',
+            templateKey,
+            recipient: user.email,
+            subject,
+            body,
+            status: 'PENDING',
+          },
+          select: {
+            id: true,
+            tenantId: true,
+            channel: true,
+            templateKey: true,
+            recipient: true,
+            subject: true,
+            body: true,
+            status: true,
+          },
+        }),
+      );
+      return await this.notifications.dispatch(notification);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to dispatch ${templateKey} email: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      return false;
+    }
+  }
+
   /** Used by organisation registration; the token is single-use and expires. */
   async issueEmailVerification(userId: string, tenantId: string): Promise<string> {
     const token = this.crypto.randomToken(32);
@@ -917,6 +964,15 @@ export class AuthService {
       'EX',
       24 * 60 * 60,
     );
+    const user = await this.findUserById(userId);
+    if (user) {
+      await this.dispatchAccountEmail(
+        user,
+        'auth.email_verification.link',
+        'Verify your ExamNexus email address',
+        `Hello,\n\nVerify your ExamNexus email address using this token: ${token}\n\nLink: ${this.frontendOrigin()}/verify-email?token=${token}\n\nThis link expires in 24 hours.`,
+      );
+    }
     return token;
   }
 
@@ -932,6 +988,7 @@ export class AuthService {
         message: 'Account is not awaiting email verification',
       });
     }
+    await this.assertApprovedOrganisation(user);
     await this.prisma.withElevated((tx) =>
       tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date(), status: 'ACTIVE' } }),
     );
@@ -1001,7 +1058,12 @@ export class AuthService {
     }
     const token = this.crypto.randomToken(32);
     await this.redis.client.set(`pwdreset:${this.crypto.sha256(token)}`, user.id, 'EX', 15 * 60);
-    // A real deployment delivers this through the notification service (Phase 6).
+    await this.dispatchAccountEmail(
+      user,
+      'auth.password_reset.token_link',
+      'ExamNexus password reset',
+      `Hello,\n\nUse this token to reset your ExamNexus password: ${token}\n\nLink: ${this.frontendOrigin()}/password/reset?token=${token}\n\nThis link expires in 15 minutes. If you did not request a password reset, please ignore this message.`,
+    );
     if (this.config.get<string>('app.environment') === 'production') {
       return { message: 'If the account exists, a reset link has been issued.' };
     }

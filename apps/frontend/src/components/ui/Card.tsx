@@ -11,7 +11,7 @@ interface CardProps {
 export function Card({ title, subtitle, action, children, className = '' }: CardProps) {
   return (
     <section
-      className={`rounded-2xl border border-line/85 bg-surface/95 p-5 shadow-card transition-all duration-200 ${className}`}
+      className={`premium-card p-5 ${className}`}
     >
       {(title || subtitle || action) && (
         <header className="mb-4 flex flex-wrap items-start justify-between gap-3">

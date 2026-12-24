@@ -127,7 +127,7 @@ export function CodeBoxInput({
         </label>
       )}
       <div
-        className={`flex items-center justify-center gap-2 sm:gap-2.5 ${error ? 'code-box-shake' : ''}`}
+        className={`flex items-center justify-center gap-2 sm:gap-2.5 ${error ? 'code-box-shake' : ''} ${digits.length === length ? 'code-box-complete' : ''}`}
         role="group"
         aria-label={label ?? `${length}-digit verification code`}
       >

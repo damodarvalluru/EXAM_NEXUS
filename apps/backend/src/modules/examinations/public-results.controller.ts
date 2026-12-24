@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
+import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { ResultLinksService } from './result-links.service';
 
 export class PublicResultLookupDto {
@@ -30,14 +31,14 @@ export class PublicResultsController {
 
   @Get(':token')
   @ApiOperation({ summary: 'Get active result link metadata and required identification parameter' })
-  getLinkInfo(@Param('token') token: string) {
-    return this.resultLinks.getPublicLinkInfo(token);
+  getLinkInfo(@Param('token') token: string, @Req() request: RequestWithContext) {
+    return this.resultLinks.getPublicLinkInfo(token, request.ip ?? 'unknown');
   }
 
   @Post(':token/lookup')
   @ApiOperation({ summary: 'Validate student identifier and retrieve individual published result' })
-  lookup(@Param('token') token: string, @Body() dto: PublicResultLookupDto) {
-    return this.resultLinks.lookupPublicResult(token, dto.identifier, dto.organisationId);
+  lookup(@Param('token') token: string, @Body() dto: PublicResultLookupDto, @Req() request: RequestWithContext) {
+    return this.resultLinks.lookupPublicResult(token, dto.identifier, dto.organisationId, request.ip ?? 'unknown');
   }
 
   @Post(':token/download')
@@ -45,12 +46,14 @@ export class PublicResultsController {
   async download(
     @Param('token') token: string,
     @Body() dto: PublicResultLookupDto,
+    @Req() request: RequestWithContext,
     @Res() response: Response,
   ): Promise<void> {
     const { buffer, fileName } = await this.resultLinks.buildSingleResultExcel(
       token,
       dto.identifier,
       dto.organisationId,
+      request.ip ?? 'unknown',
     );
     response.setHeader(
       'Content-Type',
@@ -66,12 +69,14 @@ export class PublicResultsController {
   async downloadPdf(
     @Param('token') token: string,
     @Body() dto: PublicResultLookupDto,
+    @Req() request: RequestWithContext,
     @Res() response: Response,
   ): Promise<void> {
     const { buffer, fileName } = await this.resultLinks.buildSingleResultPdf(
       token,
       dto.identifier,
       dto.organisationId,
+      request.ip ?? 'unknown',
     );
     response.setHeader('Content-Type', 'application/pdf');
     response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);

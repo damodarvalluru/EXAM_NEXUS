@@ -268,7 +268,7 @@ export function AdminUsersPage() {
                         ? `Remove from blacklist — ${modal.user.email}`
                         : `Enable user — ${modal.user.email}`
           }
-          className="border-brand/35 shadow-lg"
+          className="border-brand/35 shadow-sm"
         >
           <div className="mb-3 flex justify-end">
             <Button variant="ghost" onClick={() => { setModal(null); resetActionState(); }}>

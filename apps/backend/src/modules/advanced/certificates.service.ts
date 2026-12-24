@@ -4,7 +4,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma, type Certificate } from '@prisma/client';
 import {
   ERROR_CODES,
@@ -14,6 +16,7 @@ import {
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
+import { RateLimitService } from '../../common/services/rate-limit.service';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { buildCertificatePdf } from './certificate-pdf';
 
@@ -33,7 +36,31 @@ export class CertificatesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly rateLimit?: RateLimitService,
   ) {}
+
+  private renderPdf(row: CertificateWithRelations): { data: Buffer; fileName: string } {
+    const view = this.toView(row);
+    const origin = this.config?.get<string[]>('app.corsOrigins')?.[0] ?? 'http://localhost:5173';
+    const verifyUrl = `${origin}/verify-certificate?code=${encodeURIComponent(view.verificationCode)}`;
+    const data = buildCertificatePdf(
+      [
+        'ExamNexus Certificate of Achievement',
+        '',
+        `Awarded to: ${view.candidateName}`,
+        `Examination: ${view.examinationTitle}`,
+        `Score: ${view.score} / ${view.maxScore}`,
+        `Issued: ${view.issuedAt.slice(0, 10)}`,
+        `Certificate: ${view.certificateNumber}`,
+        `Verification: ${view.verificationCode}`,
+        '',
+        'Scan the QR code or visit the public certificate verification page.',
+      ],
+      verifyUrl,
+    );
+    return { data, fileName: `${view.certificateNumber}.pdf` };
+  }
 
   async list(tenantId: string, resultId?: string): Promise<CertificateView[]> {
     return this.prisma.withTenant(tenantId, async (tx) => {
@@ -111,20 +138,36 @@ export class CertificatesService {
       if (row.revokedAt) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'A revoked certificate cannot be downloaded' });
       }
-      const view = this.toView(row as CertificateWithRelations);
-      const data = buildCertificatePdf([
-        'ExamNexus Certificate of Achievement',
-        '',
-        `Awarded to: ${view.candidateName}`,
-        `Examination: ${view.examinationTitle}`,
-        `Score: ${view.score} / ${view.maxScore}`,
-        `Issued: ${view.issuedAt.slice(0, 10)}`,
-        `Certificate: ${view.certificateNumber}`,
-        `Verification: ${view.verificationCode}`,
-        '',
-        'Verify at the public certificate verification page.',
-      ]);
-      return { data, fileName: `${view.certificateNumber}.pdf` };
+      return this.renderPdf(row as CertificateWithRelations);
+    });
+  }
+
+  /** Candidate-facing download, strictly scoped to the authenticated candidate's own certificate. */
+  async pdfForCandidate(
+    tenantId: string,
+    principal: Principal,
+  ): Promise<{ data: Buffer; fileName: string }> {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const candidate = await tx.candidate.findFirst({
+        where: { tenantId, userId: principal.userId },
+        select: { id: true },
+      });
+      if (!candidate) {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Certificate not found' });
+      }
+      const row = await tx.certificate.findFirst({
+        where: {
+          tenantId,
+          revokedAt: null,
+          result: { candidateId: candidate.id, status: 'PUBLISHED', passed: true },
+        },
+        include: { result: { include: { candidate: true, examination: true } } },
+        orderBy: { issuedAt: 'desc' },
+      });
+      if (!row) {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Certificate not found' });
+      }
+      return this.renderPdf(row as CertificateWithRelations);
     });
   }
 
@@ -159,7 +202,8 @@ export class CertificatesService {
   }
 
   /** Public verification oracle: the random code is the only identifier accepted. */
-  async verify(code: string): Promise<CertificateVerificationView> {
+  async verify(code: string, clientIp = 'unknown'): Promise<CertificateVerificationView> {
+    await this.rateLimit?.consume('certificate-verify', clientIp, 60, 600);
     const trimmed = code.trim();
     if (!/^[a-f0-9]{16,120}$/i.test(trimmed)) return { valid: false, reason: 'NOT_FOUND' };
     return this.prisma.withElevated(async (tx) => {

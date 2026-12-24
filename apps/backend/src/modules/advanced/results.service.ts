@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -19,7 +20,10 @@ import {
 } from '@examnexus/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
-import { NotificationDispatchService } from '../../common/services/notification-dispatch.service';
+import {
+  NotificationDispatchService,
+  type DispatchableNotification,
+} from '../../common/services/notification-dispatch.service';
 import { ExaminationsService } from '../examinations/examinations.service';
 import { isAutomaticallyGradable } from '../examinations/grading';
 import { computeGrade, normalizeResultDisplayConfig } from '../examinations/result-config';
@@ -82,6 +86,7 @@ type ResultWithRelations = Result & {
     customIdentifier?: string | null;
     email: string;
     departmentId: string | null;
+    userId: string | null;
   };
   certificate: { id: string; verificationCode: string; revokedAt: Date | null } | null;
 };
@@ -96,12 +101,86 @@ const REVIEWABLE_STATUSES = new Set<ResultStatus>(['PENDING', 'UNDER_REVIEW', 'R
  */
 @Injectable()
 export class ResultsService {
+  private readonly logger = new Logger(ResultsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly examinations: ExaminationsService,
     @Optional() private readonly notifications?: NotificationDispatchService,
   ) {}
+
+  /**
+   * Creates the candidate-facing IN_APP and EMAIL announcements for a newly
+   * published result. Returns the email row so the provider can be dispatched
+   * once the surrounding tenant transaction has committed.
+   */
+  private async emitPublicationNotifications(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    row: ResultWithRelations,
+  ): Promise<DispatchableNotification | null> {
+    if (!tx.notification?.create) return null;
+    const candidateUserId = row.candidate.userId ?? null;
+    const candidateEmail = row.candidate.email;
+    const examTitle = row.examination.title;
+    if (candidateUserId) {
+      await tx.notification.create({
+        data: {
+          tenantId,
+          userId: candidateUserId,
+          candidateId: row.candidateId,
+          channel: 'IN_APP',
+          templateKey: 'result.published',
+          recipient: candidateEmail || candidateUserId,
+          subject: 'Result published',
+          body: `Your result for "${examTitle}" has been published.`,
+          status: 'SENT',
+          sentAt: new Date(),
+        },
+      });
+    }
+    if (!candidateEmail) return null;
+    const email = await tx.notification.create({
+      data: {
+        tenantId,
+        userId: candidateUserId,
+        candidateId: row.candidateId,
+        channel: 'EMAIL',
+        templateKey: 'result.published',
+        recipient: candidateEmail,
+        subject: 'Your ExamNexus result has been published',
+        body: `Your result for "${examTitle}" has been published. Sign in to view your scorecard.`,
+        status: 'PENDING',
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        channel: true,
+        templateKey: true,
+        recipient: true,
+        subject: true,
+        body: true,
+        status: true,
+      },
+    });
+    return email;
+  }
+
+  private async dispatchPublicationEmails(emails: ReadonlyArray<DispatchableNotification>): Promise<void> {
+    if (!this.notifications) return;
+    await Promise.allSettled(
+      emails.map(async (email) => {
+        try {
+          await this.notifications?.dispatch(email);
+        } catch (error) {
+          this.logger.warn(
+            `Result publication email could not be dispatched: ${error instanceof Error ? error.message : 'unknown'}`,
+          );
+        }
+      }),
+    );
+  }
 
   async list(tenantId: string, query: ResultQueryDto): Promise<ResultReviewView[]> {
     return this.prisma.withTenant(tenantId, async (tx) => {
@@ -358,7 +437,8 @@ export class ResultsService {
     principal: Principal,
     request: RequestWithContext,
   ): Promise<ResultReviewView> {
-    return this.prisma.withTenant(tenantId, async (tx) => {
+    const emailNotifications: DispatchableNotification[] = [];
+    const view = await this.prisma.withTenant(tenantId, async (tx) => {
       const row = await this.load(tx, resultId);
       if (row.status === 'APPROVED' && !dto.publish) return this.toView(row);
       if (row.status === 'PUBLISHED') return this.toView(row);
@@ -392,8 +472,14 @@ export class ResultsService {
         newValues: { status, score: row.score, approvedBy: principal.userId },
         request,
       });
+      if (dto.publish) {
+        const email = await this.emitPublicationNotifications(tx, tenantId, updated as ResultWithRelations);
+        if (email) emailNotifications.push(email);
+      }
       return this.toView(updated as ResultWithRelations);
     });
+    await this.dispatchPublicationEmails(emailNotifications);
+    return view;
   }
 
   async publish(
@@ -403,7 +489,8 @@ export class ResultsService {
     principal: Principal,
     request: RequestWithContext,
   ): Promise<ResultReviewView> {
-    return this.prisma.withTenant(tenantId, async (tx) => {
+    const emailNotifications: DispatchableNotification[] = [];
+    const view = await this.prisma.withTenant(tenantId, async (tx) => {
       const row = await this.load(tx, resultId);
       if (row.status === 'PUBLISHED') return this.toView(row);
       if (row.status !== 'APPROVED') {
@@ -429,43 +516,12 @@ export class ResultsService {
         newValues: { status: 'PUBLISHED', score: row.score },
         request,
       });
-      // Best-effort in-app notification (and email record when address exists).
-      const candidateUserId = (updated as any).candidate?.userId ?? null;
-      const candidateEmail = (updated as any).candidate?.email ?? null;
-      const examTitle = (updated as any).examination?.title ?? 'your examination';
-      if (candidateUserId) {
-        await tx.notification.create({
-          data: {
-            tenantId,
-            userId: candidateUserId,
-            candidateId: (updated as any).candidateId ?? null,
-            channel: 'IN_APP',
-            templateKey: 'result.published',
-            recipient: candidateEmail ?? candidateUserId,
-            subject: 'Result published',
-            body: `Your result for "${examTitle}" has been published.`,
-            status: 'SENT',
-            sentAt: new Date(),
-          },
-        });
-      }
-      if (candidateEmail) {
-        await tx.notification.create({
-          data: {
-            tenantId,
-            userId: candidateUserId,
-            candidateId: (updated as any).candidateId ?? null,
-            channel: 'EMAIL',
-            templateKey: 'result.published',
-            recipient: candidateEmail,
-            subject: 'Your ExamNexus result has been published',
-            body: `Your result for "${examTitle}" has been published. Sign in to view your scorecard.`,
-            status: 'PENDING',
-          },
-        }).catch(() => undefined);
-      }
+      const email = await this.emitPublicationNotifications(tx, tenantId, updated as ResultWithRelations);
+      if (email) emailNotifications.push(email);
       return this.toView(updated as ResultWithRelations);
     });
+    await this.dispatchPublicationEmails(emailNotifications);
+    return view;
   }
 
   async reject(
@@ -594,7 +650,8 @@ export class ResultsService {
     principal: Principal,
     request: RequestWithContext,
   ): Promise<PublishDueView> {
-    return this.prisma.withTenant(tenantId, async (tx) => {
+    const emailNotifications: DispatchableNotification[] = [];
+    const outcome = await this.prisma.withTenant(tenantId, async (tx) => {
       const rows = await tx.result.findMany({
         where: { status: 'APPROVED' },
         include: { examination: true, candidate: true, certificate: true },
@@ -631,6 +688,12 @@ export class ResultsService {
             newValues: { status: 'PUBLISHED', score: row.score },
             request,
           });
+          const email = await this.emitPublicationNotifications(
+            tx,
+            tenantId,
+            { ...row, status: 'PUBLISHED' } as ResultWithRelations,
+          );
+          if (email) emailNotifications.push(email);
           results.push({ resultId: row.id, status: 'PUBLISHED' });
           published += 1;
         } catch (error) {
@@ -643,6 +706,8 @@ export class ResultsService {
       }
       return { processedAt: new Date().toISOString(), published, skipped: results.length - published, results };
     });
+    await this.dispatchPublicationEmails(emailNotifications);
+    return outcome;
   }
 
   /** Per-question scorecard built from the frozen version and accepted evaluations. */

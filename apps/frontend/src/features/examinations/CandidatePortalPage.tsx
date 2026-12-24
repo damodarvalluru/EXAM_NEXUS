@@ -548,7 +548,7 @@ export function CandidatePortalPage() {
   return (
     <div className="space-y-5">
       {/* Distraction-free sticky examination header */}
-      <div className="sticky top-16 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 px-4 py-3 shadow-card backdrop-blur-md">
+      <div className="sticky top-16 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-card">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="truncate text-lg font-bold tracking-tight text-ink sm:text-xl">{view.title}</h1>
@@ -563,14 +563,17 @@ export function CandidatePortalPage() {
           {isActive && (
             <div
               aria-live="polite"
-              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold tabular-nums ${
+              className={`exam-timer flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-bold tabular-nums ${
                 lowTime
-                  ? 'border-danger/40 bg-danger/10 text-danger'
+                  ? 'exam-timer-low border-danger/40 bg-danger/10 text-danger'
                   : 'border-line bg-surface-2 text-ink'
               }`}
               title={view.serverEndAt ? `Server deadline: ${new Date(view.serverEndAt).toLocaleString()}` : undefined}
             >
               <Clock size={15} className={lowTime ? 'text-danger' : 'text-brand'} aria-hidden="true" />
+              <svg className="timer-seal" viewBox="0 0 26 26" aria-hidden="true">
+                <circle cx="13" cy="13" r="11" pathLength="100" />
+              </svg>
               <span>{formatDuration(remaining)}</span>
             </div>
           )}
@@ -610,7 +613,7 @@ export function CandidatePortalPage() {
                   type="button"
                   onClick={() => setViewMode('single')}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-                    viewMode === 'single' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+                    viewMode === 'single' ? 'bg-brand text-on-brand' : 'text-muted hover:text-ink'
                   }`}
                 >
                   <LayoutGrid size={13} /> Focused
@@ -619,7 +622,7 @@ export function CandidatePortalPage() {
                   type="button"
                   onClick={() => setViewMode('all')}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition ${
-                    viewMode === 'all' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
+                    viewMode === 'all' ? 'bg-brand text-on-brand' : 'text-muted hover:text-ink'
                   }`}
                 >
                   <List size={13} /> All

@@ -24,7 +24,7 @@ export class NotificationsController {
   @Post(':id/read')
   @ApiOperation({ summary: 'Mark a notification as read' })
   markRead(@Param('id') id: string, @CurrentPrincipal() principal: Principal) {
-    return this.notifications.markRead(id, principal.userId);
+    return this.notifications.markRead(id, principal.tenantId ?? null, principal.userId);
   }
 
   @Post('read-all')

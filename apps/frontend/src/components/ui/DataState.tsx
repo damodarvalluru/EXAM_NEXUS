@@ -15,8 +15,8 @@ export function PageHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-[1.7rem]">{title}</h1>
-        {subtitle && <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted">{subtitle}</p>}
+        <h1 className="text-3xl font-bold tracking-tight text-ink">{title}</h1>
+        {subtitle && <p className="mt-1.5 max-w-2xl text-base leading-6 text-muted">{subtitle}</p>}
       </div>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>
@@ -26,8 +26,8 @@ export function PageHeader({
 export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const message = error instanceof Error ? error.message : (error as ApiError)?.message ?? 'Request failed';
   return (
-    <div className="flex items-start gap-3 rounded-2xl border border-danger/25 bg-danger/[0.07] p-4 text-sm text-danger shadow-sm">
-      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-danger/10">
+    <div className="flex items-start gap-3 rounded-lg border border-danger/25 bg-danger/10 p-4 text-base text-danger shadow-1">
+      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md bg-danger/10">
         <AlertCircle size={16} />
       </span>
       <div className="flex-1">
@@ -45,9 +45,12 @@ export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () =
 
 export function EmptyState({ message }: { message: string }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-line/80 bg-surface-2/40 py-12 text-center text-sm text-muted">
-      <span className="grid h-12 w-12 place-items-center rounded-2xl bg-brand/10 text-brand">
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-line bg-surface-2/40 py-12 text-center text-base text-muted">
+      <span className="relative grid h-12 w-12 place-items-center rounded-lg bg-brand-soft text-brand">
         <Inbox size={22} />
+        <svg className="seal-ring absolute inset-0 h-full w-full" viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="22" pathLength="100" />
+        </svg>
       </span>
       <p className="max-w-sm leading-relaxed">{message}</p>
     </div>
@@ -60,7 +63,7 @@ export function LoadingRows({ count = 4 }: { count?: number }) {
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className="h-11 animate-pulse rounded-xl bg-[linear-gradient(90deg,rgba(148,163,184,0.10),rgba(148,163,184,0.20),rgba(148,163,184,0.10))] bg-[length:200%_100%]"
+          className="skeleton-shimmer h-11 rounded-lg"
         />
       ))}
     </div>

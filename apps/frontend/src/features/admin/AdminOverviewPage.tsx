@@ -90,7 +90,7 @@ function AlertList({ items }: { items: OrganisationReviewAlertView[] }) {
         return (
           <li
             key={alert.id}
-            className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface-2 p-3.5 transition-all duration-200 hover:border-warning/45"
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-2 p-3.5 transition hover:border-warning/45"
           >
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
               <AlertTriangle size={16} />
@@ -130,20 +130,22 @@ function Overview({ data }: { data: PlatformOverview }) {
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {metrics.map((metric, index) => (
+        {metrics.map((metric) => (
           <Link
             key={metric.label}
             to={metric.to}
             className="admin-metric-card group block no-underline"
-            style={{ animationDelay: `${index * 45}ms` }}
           >
+            <svg className="seal-ring seal-ring--draw metric-seal" viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="14" pathLength="100" />
+            </svg>
             <div className="flex items-start justify-between gap-3">
               <p className="text-xs font-medium uppercase tracking-wide text-muted">{metric.label}</p>
               <span className={`admin-metric-icon admin-metric-icon-${metric.tone}`}>{metric.icon}</span>
             </div>
             <div className="mt-2 flex items-end justify-between">
               <p className="text-2xl font-semibold tabular-nums text-ink">{metric.value.toLocaleString()}</p>
-              <ArrowUpRight size={15} className="text-muted transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-brand" />
+              <ArrowUpRight size={15} className="text-muted transition duration-2 ease-expo group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-brand" />
             </div>
           </Link>
         ))}

@@ -91,18 +91,16 @@ export function LoginPage() {
 
   return (
     <div className="relative mx-auto flex max-w-md flex-col gap-4 py-10">
-      <div aria-hidden="true" className="pointer-events-none absolute -top-10 left-1/2 h-56 w-56 -translate-x-1/2 rounded-full bg-brand/15 blur-3xl" />
       <div className="relative mb-2 text-center">
-        <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[linear-gradient(135deg,#2563eb_0%,#4f46e5_100%)] text-base font-bold text-white shadow-[0_10px_28px_rgba(37,99,235,0.35)]">
+        <div className="shell-brand-mark seal-mark mx-auto grid h-14 w-14 place-items-center rounded-xl text-base font-bold">
           EX
         </div>
         <p className="mt-4 text-xs font-semibold uppercase tracking-[0.18em] text-brand">Welcome back</p>
       </div>
-      <Card title="Sign in" subtitle="Organisation and candidate portal" className="relative overflow-hidden shadow-[0_18px_50px_rgba(15,23,42,0.10)]">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-brand/10 blur-2xl" />
+      <Card title="Sign in" subtitle="Organisation and candidate portal" className="relative overflow-hidden">
         {isLoggedInAsAppAdmin && (
           <div role="alert" className="relative mb-4 rounded-xl border border-warning/35 bg-warning/10 p-3.5 text-xs text-ink">
-            <p className="font-semibold text-warning">Already signed in as App Admin</p>
+            <p className="font-semibold text-accent-ink">Already signed in as App Admin</p>
             <p className="mt-1 text-muted">
               Log out of your app admin session ({user?.email}) before signing in as an organisation admin or user.
             </p>

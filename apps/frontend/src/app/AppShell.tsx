@@ -92,11 +92,30 @@ export function AppShell() {
   }, [collapsed]);
 
   const isExamScreen = location.pathname.startsWith('/candidate/exams');
-  const breadcrumbs = location.pathname
-    .split('/')
-    .filter(Boolean)
-    .slice(0, 3)
-    .map((segment) => segment.replace(/[-_]/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()));
+  const isAuthScreen = [
+    '/login',
+    '/admin/login',
+    '/org/sign-in',
+    '/mfa',
+    '/register',
+    '/verify-email',
+    '/invitations/accept',
+    '/password/forgot',
+    '/password/reset',
+  ].some((path) => location.pathname === path);
+  const showDock = !isExamScreen && !isAuthScreen;
+  const allNavItems = [...NAV_ITEMS, ...TENANT_NAV_ITEMS];
+  const breadcrumbs = (() => {
+    const segments = location.pathname.split('/').filter(Boolean).slice(0, 3);
+    const labels: string[] = [];
+    let prefix = '';
+    for (const segment of segments) {
+      prefix += `/${segment}`;
+      const nav = allNavItems.find((item) => item.path === prefix);
+      labels.push(nav?.label ?? segment.replace(/[-_]/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()));
+    }
+    return labels;
+  })();
 
   const isPlatform = Boolean(user?.globalRole);
   const isTenant = Boolean(user?.tenantId);
@@ -134,10 +153,10 @@ export function AppShell() {
             type="button"
             title={collapsed ? item.label : undefined}
             onClick={() => void logout().then(() => navigate('/login'))}
-            className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] text-muted transition-all duration-150 hover:bg-danger/[0.07] hover:text-danger ${collapsed ? 'lg:justify-center lg:px-2' : ''}`}
+            className={`shell-nav-link group flex w-full items-center gap-3 px-3 hover:bg-danger/[0.07] hover:text-danger ${collapsed ? 'lg:justify-center lg:px-2' : ''}`}
           >
             <Icon size={17} className="shrink-0 transition-transform duration-150 group-hover:scale-105" />
-            <span className={`flex-1 text-left ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+            <span className={`shell-nav-label flex-1 text-left ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
           </button>
         </li>
       );
@@ -148,17 +167,10 @@ export function AppShell() {
           to={item.path!}
           title={collapsed ? item.label : undefined}
           onClick={() => setOpen(false)}
-          className={({ isActive }) =>
-            `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-150 ${collapsed ? 'lg:justify-center lg:px-2' : ''} ${
-              isActive
-                ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgb(var(--color-brand-rgb))]'
-                : 'text-muted hover:bg-surface-2/85 hover:text-ink'
-            }`
-          }
+          className={`shell-nav-link group flex items-center gap-3 px-3 no-underline ${collapsed ? 'lg:justify-center lg:px-2' : ''}`}
         >
           <Icon size={17} className="shrink-0 transition-transform duration-150 group-hover:scale-105" />
-          <span className={`flex-1 truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
-          <span className={`text-[10px] opacity-65 ${collapsed ? 'lg:hidden' : ''}`}>P{item.phase}</span>
+          <span className={`shell-nav-label flex-1 truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
         </NavLink>
       </li>
     );
@@ -166,7 +178,13 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line/70 bg-surface/75 px-4 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_rgba(15,23,42,0.04)] backdrop-blur-xl lg:px-6">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-brand"
+      >
+        Skip to main content
+      </a>
+      <header className="shell-header sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line px-4 lg:px-6">
         <div className="flex items-center gap-3">
           <Link
             to="/admin/login"
@@ -194,7 +212,7 @@ export function AppShell() {
             {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
           </button>
           <Link to="/" className="group flex items-center gap-2.5 no-underline">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-[linear-gradient(135deg,#2563eb_0%,#4f46e5_100%)] text-sm font-bold text-white shadow-[0_6px_16px_rgba(37,99,235,0.32)] transition-transform duration-200 group-hover:scale-[1.04]">
+            <span className="shell-brand-mark seal-mark relative grid h-9 w-9 place-items-center rounded-lg text-sm font-bold transition-transform duration-200 group-hover:scale-[1.04]">
               EX
             </span>
             <span className="font-display text-base font-bold tracking-tight text-ink">ExamNexus</span>
@@ -215,7 +233,7 @@ export function AppShell() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            className="rounded-xl border border-transparent p-2 text-muted transition hover:border-line hover:bg-surface-2 hover:text-ink"
+            className="shell-theme-toggle rounded-lg border border-transparent p-2 text-muted transition hover:border-line hover:bg-surface-2 hover:text-ink"
             onClick={toggle}
             aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
@@ -234,7 +252,10 @@ export function AppShell() {
                 <p className="text-xs font-medium">{user.email}</p>
                 <p className="text-[10px] text-muted">{user.globalRole ?? 'Organisation user'}</p>
               </div>
-              <Badge tone="success">Signed in</Badge>
+              <span className="shell-status-dot hidden sm:block" aria-hidden="true" />
+              <span className="hidden sm:inline-flex">
+                <Badge tone="success">Signed in</Badge>
+              </span>
               <Button
                 variant="ghost"
                 onClick={() => void logout().then(() => navigate('/login'))}
@@ -257,18 +278,18 @@ export function AppShell() {
       <div className="relative flex">
         {open && (
           <div
-            className="fixed inset-0 top-16 z-20 bg-slate-950/40 backdrop-blur-[2px] lg:hidden"
+            className="shell-overlay fixed inset-0 top-16 z-20 lg:hidden"
             aria-hidden="true"
             onClick={() => setOpen(false)}
           />
         )}
         <aside
-          className={`${open ? 'fixed inset-y-0 left-0 top-16 z-30 block w-72 shadow-2xl' : 'hidden'} transition-[width] duration-200 ease-out lg:sticky lg:top-16 lg:block lg:h-[calc(100vh-4rem)] lg:shrink-0 lg:shadow-none ${collapsed ? 'lg:w-[76px]' : 'lg:w-72'}`}
+          className={`${open ? 'shell-drawer fixed inset-y-0 left-0 top-16 z-30 block w-72 shadow-3' : 'hidden'} shell-sidebar transition-[width] duration-300 ease-expo lg:sticky lg:top-16 lg:block lg:h-[calc(100vh-4rem)] lg:shrink-0 lg:shadow-none ${collapsed ? 'lg:w-[76px]' : 'lg:w-72'}`}
         >
-          <nav className="h-full overflow-y-auto border-r border-line/80 bg-surface/95 p-3 backdrop-blur-md lg:bg-surface/75">
+          <nav className="h-full overflow-y-auto border-r border-line p-3">
             {workspace.length > 0 && (
               <>
-                <p className={`px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90 ${collapsed ? 'lg:hidden' : ''}`}>
+                <p className={`shell-eyebrow px-3 py-2 ${collapsed ? 'lg:hidden' : ''}`}>
                   Workspace
                 </p>
                 <ul className="space-y-0.5">{workspace.map(renderLink)}</ul>
@@ -276,7 +297,7 @@ export function AppShell() {
             )}
             {planned.length > 0 && (
               <>
-                <p className={`mt-5 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted/90 ${collapsed ? 'lg:hidden' : ''}`}>
+                <p className={`shell-eyebrow mt-5 px-3 py-2 ${collapsed ? 'lg:hidden' : ''}`}>
                   Planned
                 </p>
                 <ul className="space-y-0.5">
@@ -286,17 +307,10 @@ export function AppShell() {
                         to={`/module/${item.slug}`}
                         title={collapsed ? item.label : undefined}
                         onClick={() => setOpen(false)}
-                        className={({ isActive }) =>
-                          `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] no-underline transition-all duration-150 ${collapsed ? 'lg:justify-center lg:px-2' : ''} ${
-                            isActive
-                              ? 'bg-brand/[0.10] font-semibold text-brand shadow-[inset_3px_0_0_0_rgb(var(--color-brand-rgb))]'
-                              : 'text-muted hover:bg-surface-2 hover:text-ink'
-                          }`
-                        }
+                        className={`shell-nav-link group flex items-center gap-3 px-3 no-underline ${collapsed ? 'lg:justify-center lg:px-2' : ''}`}
                       >
                         <item.icon size={17} className="shrink-0 transition-transform duration-150 group-hover:scale-105" />
-                        <span className={`flex-1 truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
-                        <span className={`text-[10px] opacity-65 ${collapsed ? 'lg:hidden' : ''}`}>P{item.phase}</span>
+                        <span className={`shell-nav-label flex-1 truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
                       </NavLink>
                     </li>
                   ))}
@@ -306,15 +320,16 @@ export function AppShell() {
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1 p-4 pb-28 lg:p-8 lg:pb-28">
+        <main id="main-content" className={`min-w-0 flex-1 p-4 lg:p-8 ${showDock ? 'pb-28 lg:pb-28' : 'pb-8'} ${isExamScreen ? 'exam-static' : ''}`}>
           <div key={isExamScreen ? 'exam-static' : location.pathname} className={isExamScreen ? '' : 'page-enter'}>
             <Outlet />
           </div>
         </main>
       </div>
 
+      {showDock && (
       <nav
-        className="fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-4 rounded-2xl border border-line/70 bg-surface/80 p-1.5 shadow-[0_12px_35px_rgba(15,23,42,0.18),0_0_0_1px_rgba(255,255,255,0.4)] backdrop-blur-xl lg:inset-x-auto lg:right-6 lg:w-96"
+        className="shell-dock fixed inset-x-3 bottom-3 z-40 mx-auto grid max-w-md grid-cols-4 border border-line p-1.5 lg:inset-x-auto lg:right-6 lg:w-96"
         aria-label="Quick navigation"
       >
         {[
@@ -329,9 +344,7 @@ export function AppShell() {
               key={item.path}
               to={item.path}
               end={item.end}
-              className={({ isActive }) =>
-                `group flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[10px] font-medium no-underline transition-all duration-200 ${isActive ? 'bg-brand text-brand-strong shadow-sm' : 'text-muted hover:bg-surface-2 hover:text-ink'}`
-              }
+              className="shell-dock-link group flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-xs font-medium no-underline"
             >
               <Icon
                 size={18}
@@ -342,6 +355,7 @@ export function AppShell() {
           );
         })}
       </nav>
+      )}
     </div>
   );
 }

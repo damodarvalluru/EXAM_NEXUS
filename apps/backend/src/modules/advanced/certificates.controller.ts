@@ -19,8 +19,18 @@ export class CertificatesController {
   @Public()
   @Get('verify')
   @ApiOperation({ summary: 'Public verification by certificate code' })
-  verify(@Query('code') code: string | undefined) {
-    return this.certificates.verify(code ?? '');
+  verify(@Query('code') code: string | undefined, @Req() request: RequestWithContext) {
+    return this.certificates.verify(code ?? '', request.ip ?? 'unknown');
+  }
+
+  @Get('me/pdf')
+  @ApiOperation({ summary: 'Download the authenticated candidate’s own certificate PDF' })
+  async myPdf(@CurrentPrincipal() principal: Principal, @Res() response: Response): Promise<void> {
+    const pdf = await this.certificates.pdfForCandidate(principal.tenantId!, principal);
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader('Content-Disposition', `attachment; filename="${pdf.fileName}"`);
+    response.setHeader('Cache-Control', 'no-store');
+    response.send(pdf.data);
   }
 
   @Get()

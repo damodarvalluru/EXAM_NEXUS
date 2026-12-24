@@ -117,8 +117,8 @@ function OneTimeSecretDialog({ title, description, value, onAcknowledge }: OneTi
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="w-full max-w-lg rounded-xl border border-line bg-surface p-5 shadow-xl">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="modal-panel w-full max-w-lg">
         <h2 className="text-lg font-semibold">{title}</h2>
         <p className="mt-2 text-sm text-muted">This secret is returned once. Copy and store it before acknowledging; it cannot be retrieved later.</p>
         {description && <p className="mt-1 text-xs text-muted">{description}</p>}
