@@ -590,3 +590,29 @@ describe('Google organisation sign-in', () => {
     );
   });
 });
+
+describe('public account recovery and verification rate limits', () => {
+  it('throttles email password-reset requests by identity and IP', async () => {
+    const { service, rateLimit, request } = authFixture();
+    await service.requestPasswordReset('admin@example.invalid', request as never);
+
+    expect(rateLimit.consume).toHaveBeenCalledWith('password-forgot-request', expect.stringContaining('127.0.0.1:'), 5, 900);
+    expect(rateLimit.consume).toHaveBeenCalledWith('password-forgot-ip', '127.0.0.1', 30, 900);
+  });
+
+  it('throttles token redemption, email verification and phone OTP checks', async () => {
+    const { service, rateLimit, redis, request } = authFixture();
+    Object.assign(service, { crypto: { sha256: jest.fn(() => 'hashed-token') } });
+    redis.client.get.mockResolvedValue(null);
+
+    await expect(service.resetPassword('token', 'new-password', request as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.verifyEmail('token', request as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.verifyPhone('user-1', '12345', request as never)).rejects.toBeInstanceOf(ForbiddenException);
+    await service.requestPhoneOtp('user-1', request as never);
+
+    expect(rateLimit.consume).toHaveBeenCalledWith('password-reset-redeem', '127.0.0.1:hashed-token', 10, 300);
+    expect(rateLimit.consume).toHaveBeenCalledWith('email-verify', '127.0.0.1:hashed-token', 10, 300);
+    expect(rateLimit.consume).toHaveBeenCalledWith('phone-otp-request', '127.0.0.1:user-1', 5, 900);
+    expect(rateLimit.consume).toHaveBeenCalledWith('phone-otp-verify', '127.0.0.1:user-1', 8, 300);
+  });
+});

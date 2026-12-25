@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ForgotPasswordPage, ResetPasswordPage } from './AccountLinkPages';
+import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './AccountLinkPages';
 
 const { publicPostMock } = vi.hoisted(() => ({ publicPostMock: vi.fn() }));
 
@@ -140,5 +140,42 @@ describe('mobile password reset screens', () => {
       'href',
       '/password/forgot',
     );
+  });
+
+  it('shows the email reset error instead of a false success when the request fails', async () => {
+    publicPostMock.mockRejectedValueOnce(new Error('Too many attempts. Please try again later.'));
+    renderResetFlow();
+
+    fireEvent.change(screen.getByLabelText('Registered email address'), {
+      target: { value: 'admin@example.test' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Email reset link' }));
+
+    expect(await screen.findByText('Too many attempts. Please try again later.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Email reset link' })).toBeInTheDocument();
+    expect(screen.queryByText(/If the account exists, a reset link has been issued/)).not.toBeInTheDocument();
+  });
+});
+
+describe('email verification link', () => {
+  beforeEach(() => {
+    publicPostMock.mockReset();
+  });
+
+  it('redeems a ?token= verification link automatically on arrival', async () => {
+    publicPostMock.mockResolvedValue({ verified: true });
+    render(
+      <MemoryRouter initialEntries={['/verify-email?token=verify-123']}>
+        <Routes>
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(publicPostMock).toHaveBeenCalledTimes(1),
+    );
+    expect(publicPostMock).toHaveBeenCalledWith('/auth/verify-email', { token: 'verify-123' });
+    expect(await screen.findByText('Email verified. You can sign in now.')).toBeInTheDocument();
   });
 });

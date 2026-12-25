@@ -261,6 +261,7 @@ export function CandidatePortalPage() {
   const [now, setNow] = useState(() => Date.now());
   const [receipt, setReceipt] = useState<SubmitReceipt | null>(null);
   const expiredSettledRef = useRef<string | null>(null);
+  const [sessionConflict, setSessionConflict] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -286,7 +287,7 @@ export function CandidatePortalPage() {
     retry: false,
     queryFn: ({ signal }) => apiGet<CandidateResultView>(`/candidate/attempts/${attemptId}/result`, { signal }),
   });
-  useCandidateProctoring(attemptId, attempt.data?.status === 'IN_PROGRESS');
+  useCandidateProctoring(attemptId, attempt.data?.status === 'IN_PROGRESS', () => setSessionConflict(true));
 
   useEffect(() => {
     if (!attempt.data) return;
@@ -547,6 +548,16 @@ export function CandidatePortalPage() {
 
   return (
     <div className="space-y-5">
+      {sessionConflict && (
+        <div
+          role="alert"
+          className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs text-ink"
+        >
+          This examination was opened in another tab or device. Only one active session is permitted;
+          close the duplicate window and contact your instructor if this was unexpected. The event has
+          been recorded as an advisory integrity signal for review.
+        </div>
+      )}
       {/* Distraction-free sticky examination header */}
       <div className="sticky top-16 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3 shadow-card">
         <div className="min-w-0">

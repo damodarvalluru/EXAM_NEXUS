@@ -28,9 +28,9 @@ export default {
         sm: 'var(--radius-sm)',
         DEFAULT: 'var(--radius-md)',
         md: 'var(--radius-md)',
-        lg: 'var(--radius-md)',
-        xl: 'var(--radius-lg)',
-        '2xl': 'var(--radius-lg)',
+        lg: 'var(--radius-lg)',
+        xl: 'var(--radius-xl)',
+        '2xl': 'var(--radius-xl)',
         '3xl': 'var(--radius-xl)',
       },
       fontFamily: {

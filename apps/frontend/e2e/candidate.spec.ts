@@ -63,11 +63,14 @@ test('candidate can start an exam, autosave an answer and submit', async ({ page
   expect(payload.idempotencyKey).toContain(question.id);
   await expect(page.getByText('Saving shortly…', { exact: true })).toBeHidden();
 
+  await page.getByRole('button', { name: 'Submit examination' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Submit examination?' });
+  await expect(confirmation).toBeVisible();
   const receipt = await captureApiResponse<SubmitReceipt>(
     page,
     'POST',
     `/candidate/attempts/${attempt.id}/submit`,
-    () => page.getByRole('button', { name: 'Submit examination' }).click(),
+    () => confirmation.getByRole('button', { name: 'Confirm submit' }).click(),
   );
   await expect(page.getByRole('heading', { name: 'Submission receipt' })).toBeVisible();
   await expect(page.getByText(receipt.receiptHash, { exact: true })).toBeVisible();

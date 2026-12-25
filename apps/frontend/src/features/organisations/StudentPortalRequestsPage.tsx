@@ -6,6 +6,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader } from '../../components/ui/DataState';
+import { InAppNotificationsCard } from './InAppNotificationsCard';
 
 function severityTone(severity: StudentPortalRequestView['severity']) {
   return severity === 'HIGH' ? 'danger' : 'warning';
@@ -55,11 +56,6 @@ export function StudentPortalRequestsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenant', 'student-access-requests'] }),
   });
 
-  if (requests.isError) {
-    return <ErrorBanner error={requests.error} onRetry={() => void requests.refetch()} />;
-  }
-  if (requests.isLoading || !requests.data) return <LoadingRows count={4} />;
-
   return (
     <div className="space-y-5">
       <PageHeader
@@ -74,6 +70,13 @@ export function StudentPortalRequestsPage() {
           </Link>
         }
       />
+      <InAppNotificationsCard />
+      {requests.isError ? (
+        <ErrorBanner error={requests.error} onRetry={() => void requests.refetch()} />
+      ) : requests.isLoading || !requests.data ? (
+        <LoadingRows count={4} />
+      ) : (
+      <>
       {(handle.isError || enrol.isError) && (
         <p className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger">
           {enrol.error instanceof Error ? enrol.error.message : handle.error instanceof Error ? handle.error.message : 'Could not update the notification.'}
@@ -150,6 +153,8 @@ export function StudentPortalRequestsPage() {
             </Card>
           ))}
         </div>
+      )}
+      </>
       )}
     </div>
   );

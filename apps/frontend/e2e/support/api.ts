@@ -183,7 +183,11 @@ export async function setupApi(page: Page, options: MockApiOptions = {}): Promis
       const match = (options.routes ?? []).find((candidate) => candidate.method === method && candidate.path === path);
       result = match
         ? await match.handler(context)
-        : fail(404, 'NOT_FOUND', `No E2E mock registered for ${method} ${path}`);
+        : path === '/notifications/unread-count' && method === 'GET'
+          ? ok({ count: 0 })
+          : path === '/notifications' && method === 'GET'
+            ? ok([])
+            : fail(404, 'NOT_FOUND', `No E2E mock registered for ${method} ${path}`);
     }
 
     const isJson = (result.contentType ?? 'application/json').includes('json');

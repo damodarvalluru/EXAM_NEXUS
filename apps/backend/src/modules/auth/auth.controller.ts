@@ -246,14 +246,18 @@ export class AuthController {
 
   @Post('phone/request')
   @ApiOperation({ summary: 'Request a phone verification OTP' })
-  async requestPhoneOtp(@CurrentPrincipal() principal: Principal) {
-    return this.auth.requestPhoneOtp(principal.userId);
+  async requestPhoneOtp(@CurrentPrincipal() principal: Principal, @Req() request: RequestWithContext) {
+    return this.auth.requestPhoneOtp(principal.userId, request);
   }
 
   @Post('phone/verify')
   @ApiOperation({ summary: 'Verify a phone OTP' })
-  async verifyPhone(@Body() dto: VerifyPhoneDto, @CurrentPrincipal() principal: Principal) {
-    return this.auth.verifyPhone(principal.userId, dto.code);
+  async verifyPhone(
+    @Body() dto: VerifyPhoneDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.auth.verifyPhone(principal.userId, dto.code, request);
   }
 
   @Post('password/change')
@@ -278,15 +282,15 @@ export class AuthController {
   @Public()
   @Post('password/forgot')
   @ApiOperation({ summary: 'Issue a single-use password reset token' })
-  async forgotPassword(@Body() dto: ForgotPasswordDto) {
-    return this.auth.requestPasswordReset(dto.email);
+  async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() request: RequestWithContext) {
+    return this.auth.requestPasswordReset(dto.email, request);
   }
 
   @Public()
   @Post('password/reset')
   @ApiOperation({ summary: 'Reset a password with a valid token' })
-  async resetPassword(@Body() dto: ResetPasswordDto) {
-    return this.auth.resetPassword(dto.token, dto.newPassword);
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() request: RequestWithContext) {
+    return this.auth.resetPassword(dto.token, dto.newPassword, request);
   }
 
   @Public()
@@ -322,8 +326,8 @@ export class AuthController {
   @Public()
   @Post('verify-email')
   @ApiOperation({ summary: 'Verify an organisation administrators email address' })
-  async verifyEmail(@Body() dto: VerifyEmailDto) {
-    return this.auth.verifyEmail(dto.token);
+  async verifyEmail(@Body() dto: VerifyEmailDto, @Req() request: RequestWithContext) {
+    return this.auth.verifyEmail(dto.token, request);
   }
 
   private setRefreshCookie(response: Response, refreshToken: string): void {

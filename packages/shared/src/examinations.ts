@@ -265,6 +265,16 @@ export interface PublicCandidateResultResponse {
   result: CandidateResultView;
 }
 
+export interface ExamSecurityPolicyView {
+  profile: string;
+  requireFullscreen: boolean;
+  tabSwitchEvents: boolean;
+  screenCapturePolicy: string;
+  cameraPolicy: string;
+  permittedUrls: string[];
+  reconnectionLimit: number;
+}
+
 export interface ExamView {
   id: string;
   title: string;
@@ -288,6 +298,7 @@ export interface ExamView {
   studentLoginConfig: ExaminationStudentLoginConfig | null;
   questionCount: number;
   sections: ExamSectionView[];
+  securityPolicy?: ExamSecurityPolicyView | null;
   activeResultLink?: ResultLinkView | null;
   activeExaminationLink?: ExaminationAccessLinkView | null;
   createdAt: string;

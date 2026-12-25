@@ -21,8 +21,14 @@ function stableDeviceId(): string {
  * short-lived session token, rotates it before expiry, sends heartbeats and
  * emits only advisory browser signals. Nothing here disqualifies a candidate.
  */
-export function useCandidateProctoring(attemptId: string | null, active: boolean): void {
+export function useCandidateProctoring(
+  attemptId: string | null,
+  active: boolean,
+  onSessionConflict?: () => void,
+): void {
   const sessionRef = useRef<{ token: string; expiresAt: number } | null>(null);
+  const conflictRef = useRef(onSessionConflict);
+  conflictRef.current = onSessionConflict;
 
   useEffect(() => {
     if (!attemptId || !active) {
@@ -31,6 +37,8 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
     }
 
     let disposed = false;
+    let channel: BroadcastChannel | null = null;
+    const deviceId = stableDeviceId();
     const lastSent = new Map<ProctorEventType, number>();
 
     const sendEvent = async (eventType: ProctorEventType, evidence?: Record<string, unknown>) => {
@@ -55,7 +63,7 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
       try {
         const view = await apiPost<ProctorSessionView>('/advanced/proctoring/sessions', {
           attemptId,
-          deviceId: stableDeviceId(),
+          deviceId,
           platform: navigator.userAgent.slice(0, 60),
           clientVersion: 'web-1',
         });
@@ -64,6 +72,7 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
             token: view.sessionToken,
             expiresAt: Date.parse(view.sessionTokenExpiresAt),
           };
+          channel?.postMessage({ type: 'session_registered', deviceId });
         }
       } catch {
         // Proctoring is advisory; a failed registration must not block the exam.
@@ -92,6 +101,15 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
         void sendEvent('SUSPICIOUS_INTERACTION', { action: 'shortcut_key', key: event.key.toLowerCase() });
       }
     };
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(`examnexus.proctor.${attemptId}`);
+      channel.onmessage = (event: MessageEvent<{ type?: string; deviceId?: string }>) => {
+        if (event.data?.type === 'session_registered' && event.data.deviceId !== deviceId) {
+          conflictRef.current?.();
+        }
+      };
+    }
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
@@ -136,6 +154,7 @@ export function useCandidateProctoring(attemptId: string | null, active: boolean
 
     return () => {
       disposed = true;
+      channel?.close();
       window.clearInterval(heartbeat);
       window.clearInterval(rotate);
       document.removeEventListener('visibilitychange', onVisibility);

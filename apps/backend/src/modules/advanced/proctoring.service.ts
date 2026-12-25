@@ -131,6 +131,35 @@ export class ProctoringService {
           message: 'A terminated exam session cannot be revived',
         });
       }
+      // A second browser/tab taking over the attempt is recorded as an
+      // advisory identity signal for faculty review, never as proof of misconduct.
+      if (existing && existing.deviceId !== device.id) {
+        const duplicate = await tx.examinationSecurityEvent.create({
+          data: {
+            tenantId,
+            attemptId: attempt.id,
+            eventType: 'MULTIPLE_SESSION',
+            category: EVENT_CATEGORY.MULTIPLE_SESSION,
+            severity: EVENT_SEVERITY.MULTIPLE_SESSION,
+            riskWeight: defaultEventWeight('MULTIPLE_SESSION'),
+            evidence: {
+              reason: 'new_device_registration',
+              previousDeviceId: existing.deviceId,
+              deviceId: device.deviceId,
+            } as Prisma.InputJsonValue,
+          },
+        });
+        await this.recompute(tx, tenantId, attempt.id, null);
+        await this.audit.record({
+          actorUserId: principal.userId,
+          tenantId,
+          action: 'proctoring.multiple_session',
+          resourceType: 'security_event',
+          resourceId: duplicate.id,
+          newValues: { attemptId: attempt.id, deviceId: device.deviceId },
+          request,
+        });
+      }
       // The server always issues the token. A client-chosen value would make
       // the "short-lived session token" claim meaningless.
       const { token, expiresAt } = issueProctorToken(this.tokenSecret, tenantId, attempt.id);

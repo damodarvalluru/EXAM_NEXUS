@@ -920,7 +920,8 @@ export class AuthService {
     subject: string,
     body: string,
   ): Promise<boolean> {
-    if (!user.email) return false;
+    const recipient = user.email;
+    if (!recipient) return false;
     try {
       const notification = await this.prisma.withElevated((tx) =>
         tx.notification.create({
@@ -929,7 +930,7 @@ export class AuthService {
             userId: user.id,
             channel: 'EMAIL',
             templateKey,
-            recipient: user.email,
+            recipient,
             subject,
             body,
             status: 'PENDING',
@@ -976,8 +977,10 @@ export class AuthService {
     return token;
   }
 
-  async verifyEmail(token: string): Promise<{ verified: true }> {
-    const key = `emailverify:${this.crypto.sha256(token)}`;
+  async verifyEmail(token: string, request?: RequestWithContext): Promise<{ verified: true }> {
+    const tokenHash = this.crypto.sha256(token);
+    await this.rateLimit.consume('email-verify', `${request?.ip ?? 'unknown'}:${tokenHash}`, 10, 300);
+    const key = `emailverify:${tokenHash}`;
     const raw = await this.redis.client.get(key);
     if (!raw) throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Verification link is invalid or expired' });
     const { userId } = JSON.parse(raw) as { userId: string };
@@ -996,7 +999,11 @@ export class AuthService {
     return { verified: true };
   }
 
-  async requestPhoneOtp(userId: string): Promise<{ code?: string; expiresIn: number; delivered?: boolean }> {
+  async requestPhoneOtp(
+    userId: string,
+    request?: RequestWithContext,
+  ): Promise<{ code?: string; expiresIn: number; delivered?: boolean }> {
+    await this.rateLimit.consume('phone-otp-request', `${request?.ip ?? 'unknown'}:${userId}`, 5, 15 * 60);
     const code = String(randomInt(10_000, 100_000));
     await this.redis.client.set(`phoneotp:${userId}`, code, 'EX', 10 * 60);
     const user = await this.findUserById(userId);
@@ -1038,7 +1045,8 @@ export class AuthService {
     return { ...(dev ? { code } : {}), expiresIn: 600, delivered };
   }
 
-  async verifyPhone(userId: string, code: string): Promise<{ verified: true }> {
+  async verifyPhone(userId: string, code: string, request?: RequestWithContext): Promise<{ verified: true }> {
+    await this.rateLimit.consume('phone-otp-verify', `${request?.ip ?? 'unknown'}:${userId}`, 8, 300);
     const stored = await this.redis.client.get(`phoneotp:${userId}`);
     if (!stored || !this.crypto.safeEqual(stored, code)) {
       throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Invalid or expired OTP' });
@@ -1051,7 +1059,11 @@ export class AuthService {
   }
 
   /** Password reset tokens are stored hashed in Redis and are single-use. */
-  async requestPasswordReset(email: string): Promise<{ token?: string; message: string }> {
+  async requestPasswordReset(email: string, request?: RequestWithContext): Promise<{ token?: string; message: string }> {
+    const ip = request?.ip ?? 'unknown';
+    const identityHash = this.crypto.sha256(email.toLowerCase());
+    await this.rateLimit.consume('password-forgot-request', `${ip}:${identityHash}`, 5, 15 * 60);
+    await this.rateLimit.consume('password-forgot-ip', ip, 30, 15 * 60);
     const user = await this.findUser(email.toLowerCase());
     if (!user) {
       return { message: 'If the account exists, a reset link has been issued.' };
@@ -1070,8 +1082,10 @@ export class AuthService {
     return { token, message: 'Development token returned for end-to-end testing.' };
   }
 
-  async resetPassword(token: string, newPassword: string): Promise<{ success: true }> {
-    const key = `pwdreset:${this.crypto.sha256(token)}`;
+  async resetPassword(token: string, newPassword: string, request?: RequestWithContext): Promise<{ success: true }> {
+    const tokenHash = this.crypto.sha256(token);
+    await this.rateLimit.consume('password-reset-redeem', `${request?.ip ?? 'unknown'}:${tokenHash}`, 10, 300);
+    const key = `pwdreset:${tokenHash}`;
     const userId = await this.redis.client.get(key);
     if (!userId) throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Reset link is invalid or expired' });
     const passwordHash = await this.crypto.hashSecret(newPassword);

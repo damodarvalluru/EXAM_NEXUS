@@ -6,6 +6,7 @@ import {
   ExamStatus,
   ExamType,
   PASSWORD_REQUIREMENTS,
+  SecurityProfile,
   isStrongPassword,
   type CandidateCredentialsResult,
   type CandidateView,
@@ -25,6 +26,7 @@ import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, statusTone } from '../../components/ui/DataState';
 
 const EXAM_TYPES = Object.values(ExamType);
+const SECURITY_PROFILES = Object.values(SecurityProfile);
 const DEFAULT_EXAM_LOGIN_CONFIG: ExaminationStudentLoginConfig = {
   identifierType: 'ROLL_NUMBER',
   identifierLabel: null,
@@ -167,11 +169,19 @@ export function ExaminationManagementPage() {
     durationMinutes: 60,
     totalMarks: 100,
     passingMarks: 40,
+    negativeMarking: 0,
+    maxAttempts: 1,
+    category: '',
+    timezone: 'UTC',
     instructions: '',
     startsAt: '',
     endsAt: '',
     randomiseQuestions: false,
     randomiseOptions: false,
+    securityProfile: 'STANDARD_BROWSER',
+    requireFullscreen: false,
+    tabSwitchEvents: true,
+    reconnectionLimit: 3,
     questionIds: [] as string[],
   });
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
@@ -180,7 +190,15 @@ export function ExaminationManagementPage() {
     durationMinutes: 60,
     totalMarks: 100,
     passingMarks: 40,
+    negativeMarking: 0,
+    maxAttempts: 1,
+    category: '',
+    timezone: 'UTC',
     instructions: '',
+    securityProfile: 'STANDARD_BROWSER',
+    requireFullscreen: false,
+    tabSwitchEvents: true,
+    reconnectionLimit: 3,
     questionIds: [] as string[],
   });
   const [selectedExamId, setSelectedExamId] = useState('');
@@ -240,11 +258,21 @@ export function ExaminationManagementPage() {
         durationMinutes: Number(examForm.durationMinutes),
         totalMarks: Number(examForm.totalMarks),
         passingMarks: Number(examForm.passingMarks),
+        negativeMarking: Number(examForm.negativeMarking),
+        maxAttempts: Number(examForm.maxAttempts),
+        category: examForm.category.trim() || undefined,
+        timezone: examForm.timezone.trim() || 'UTC',
         instructions: examForm.instructions.trim() || undefined,
         startsAt: examForm.startsAt ? new Date(examForm.startsAt).toISOString() : undefined,
         endsAt: examForm.endsAt ? new Date(examForm.endsAt).toISOString() : undefined,
         randomiseQuestions: examForm.randomiseQuestions,
         randomiseOptions: examForm.randomiseOptions,
+        securityPolicy: {
+          profile: examForm.securityProfile,
+          requireFullscreen: examForm.requireFullscreen,
+          tabSwitchEvents: examForm.tabSwitchEvents,
+          reconnectionLimit: Number(examForm.reconnectionLimit),
+        },
         sections: examForm.questionIds.length
           ? [{ name: 'Main', marks: Number(examForm.totalMarks), questionIds: examForm.questionIds }]
           : [],
@@ -257,11 +285,19 @@ export function ExaminationManagementPage() {
         durationMinutes: 60,
         totalMarks: 100,
         passingMarks: 40,
+        negativeMarking: 0,
+        maxAttempts: 1,
+        category: '',
+        timezone: 'UTC',
         instructions: '',
         startsAt: '',
         endsAt: '',
         randomiseQuestions: false,
         randomiseOptions: false,
+        securityProfile: 'STANDARD_BROWSER',
+        requireFullscreen: false,
+        tabSwitchEvents: true,
+        reconnectionLimit: 3,
         questionIds: [],
       });
       await refreshExams();
@@ -275,7 +311,17 @@ export function ExaminationManagementPage() {
         durationMinutes: Number(draftForm.durationMinutes),
         totalMarks: Number(draftForm.totalMarks),
         passingMarks: Number(draftForm.passingMarks),
+        negativeMarking: Number(draftForm.negativeMarking),
+        maxAttempts: Number(draftForm.maxAttempts),
+        category: draftForm.category.trim() || undefined,
+        timezone: draftForm.timezone.trim() || 'UTC',
         instructions: draftForm.instructions.trim() || undefined,
+        securityPolicy: {
+          profile: draftForm.securityProfile,
+          requireFullscreen: draftForm.requireFullscreen,
+          tabSwitchEvents: draftForm.tabSwitchEvents,
+          reconnectionLimit: Number(draftForm.reconnectionLimit),
+        },
         sections: draftForm.questionIds.length
           ? [{ name: 'Main', marks: Number(draftForm.totalMarks), questionIds: draftForm.questionIds }]
           : [],
@@ -420,12 +466,21 @@ export function ExaminationManagementPage() {
   const openDraftEditor = (exam: ExamView) => {
     const existingIds = exam.sections.flatMap((section) => section.questionIds);
     setEditingDraftId(exam.id);
+    const policy = exam.securityPolicy;
     setDraftForm({
       title: exam.title,
       durationMinutes: exam.durationMinutes,
       totalMarks: exam.totalMarks,
       passingMarks: exam.passingMarks ?? 0,
+      negativeMarking: exam.negativeMarking ?? 0,
+      maxAttempts: exam.maxAttempts ?? 1,
+      category: exam.category ?? '',
+      timezone: exam.timezone ?? 'UTC',
       instructions: exam.instructions ?? '',
+      securityProfile: policy?.profile ?? 'STANDARD_BROWSER',
+      requireFullscreen: policy?.requireFullscreen ?? false,
+      tabSwitchEvents: policy?.tabSwitchEvents ?? true,
+      reconnectionLimit: policy?.reconnectionLimit ?? 3,
       questionIds: existingIds,
     });
   };
@@ -573,6 +628,18 @@ export function ExaminationManagementPage() {
                 <label className="space-y-1 text-xs text-muted">Passing marks
                   <input className="input w-full" type="number" min={0} value={examForm.passingMarks} onChange={(event) => setExamForm({ ...examForm, passingMarks: Number(event.target.value) })} />
                 </label>
+                <label className="space-y-1 text-xs text-muted">Negative marking (marks per wrong answer)
+                  <input className="input w-full" type="number" min={0} step="0.5" value={examForm.negativeMarking} onChange={(event) => setExamForm({ ...examForm, negativeMarking: Number(event.target.value) })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Maximum attempts
+                  <input className="input w-full" type="number" min={1} max={50} value={examForm.maxAttempts} onChange={(event) => setExamForm({ ...examForm, maxAttempts: Number(event.target.value) })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Category (optional)
+                  <input className="input w-full" value={examForm.category} onChange={(event) => setExamForm({ ...examForm, category: event.target.value })} />
+                </label>
+                <label className="space-y-1 text-xs text-muted">Timezone
+                  <input className="input w-full" value={examForm.timezone} onChange={(event) => setExamForm({ ...examForm, timezone: event.target.value })} />
+                </label>
                 <label className="space-y-1 text-xs text-muted">Instructions (optional)
                   <input className="input w-full" value={examForm.instructions} onChange={(event) => setExamForm({ ...examForm, instructions: event.target.value })} />
                 </label>
@@ -591,6 +658,26 @@ export function ExaminationManagementPage() {
                     <input type="checkbox" checked={examForm.randomiseOptions} onChange={(e) => setExamForm({ ...examForm, randomiseOptions: e.target.checked })} />
                     Randomise options
                   </label>
+                </div>
+                <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className="space-y-1 text-xs text-muted">Security profile
+                    <select className="input w-full" value={examForm.securityProfile} onChange={(event) => setExamForm({ ...examForm, securityProfile: event.target.value })}>
+                      {SECURITY_PROFILES.map((profile) => <option key={profile} value={profile}>{profile}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Reconnection limit
+                    <input className="input w-full" type="number" min={0} max={20} value={examForm.reconnectionLimit} onChange={(event) => setExamForm({ ...examForm, reconnectionLimit: Number(event.target.value) })} />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-4 self-end pb-2 text-xs text-muted">
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={examForm.requireFullscreen} onChange={(e) => setExamForm({ ...examForm, requireFullscreen: e.target.checked })} />
+                      Require fullscreen
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={examForm.tabSwitchEvents} onChange={(e) => setExamForm({ ...examForm, tabSwitchEvents: e.target.checked })} />
+                      Record tab switches
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -640,6 +727,36 @@ export function ExaminationManagementPage() {
                   <label className="space-y-1 text-xs text-muted">Passing marks
                     <input className="input w-full" type="number" min={0} value={draftForm.passingMarks} onChange={(e) => setDraftForm({ ...draftForm, passingMarks: Number(e.target.value) })} />
                   </label>
+                  <label className="space-y-1 text-xs text-muted">Negative marking
+                    <input className="input w-full" type="number" min={0} step="0.5" value={draftForm.negativeMarking} onChange={(e) => setDraftForm({ ...draftForm, negativeMarking: Number(e.target.value) })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Maximum attempts
+                    <input className="input w-full" type="number" min={1} max={50} value={draftForm.maxAttempts} onChange={(e) => setDraftForm({ ...draftForm, maxAttempts: Number(e.target.value) })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Category
+                    <input className="input w-full" value={draftForm.category} onChange={(e) => setDraftForm({ ...draftForm, category: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Timezone
+                    <input className="input w-full" value={draftForm.timezone} onChange={(e) => setDraftForm({ ...draftForm, timezone: e.target.value })} />
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Security profile
+                    <select className="input w-full" value={draftForm.securityProfile} onChange={(e) => setDraftForm({ ...draftForm, securityProfile: e.target.value })}>
+                      {SECURITY_PROFILES.map((profile) => <option key={profile} value={profile}>{profile}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs text-muted">Reconnection limit
+                    <input className="input w-full" type="number" min={0} max={20} value={draftForm.reconnectionLimit} onChange={(e) => setDraftForm({ ...draftForm, reconnectionLimit: Number(e.target.value) })} />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-4 self-end pb-2 text-xs text-muted">
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={draftForm.requireFullscreen} onChange={(e) => setDraftForm({ ...draftForm, requireFullscreen: e.target.checked })} />
+                      Require fullscreen
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={draftForm.tabSwitchEvents} onChange={(e) => setDraftForm({ ...draftForm, tabSwitchEvents: e.target.checked })} />
+                      Record tab switches
+                    </label>
+                  </div>
                 </div>
                 <QuestionPicker
                   banks={allBanks}

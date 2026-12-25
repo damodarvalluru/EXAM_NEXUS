@@ -7,51 +7,51 @@
    ========================================================================== */
 :root {
   /* Core palette (5 colours max + functional status tones) */
-  --color-canvas: #f5f7fa;
+  --color-canvas: #F6F7F9;
   --color-surface: #ffffff;
-  --color-surface-2: #eef1f6;
-  --color-line: #dce2ec;
-  --color-ink: #0e1726;
-  --color-muted: #5b6578;
-  --color-brand: #1d4ed8;
-  --color-brand-strong: #163ba4;
-  --color-brand-soft: #e8eefc;
+  --color-surface-2: #EEF1F5;
+  --color-line: #E1E5EC;
+  --color-ink: #0F1522;
+  --color-muted: #5D6677;
+  --color-brand: #0F766E;
+  --color-brand-strong: #115E59;
+  --color-brand-soft: #CCFBF1;
   --color-on-brand: #ffffff;
-  --color-accent: #d97706;
-  --color-accent-ink: #9a4a04;
-  --color-ring: #1d4ed8;
-  --color-overlay-rgb: 15 23 42;
+  --color-accent: #F26B4F;
+  --color-accent-ink: #A33B26;
+  --color-ring: #0F766E;
+  --color-overlay-rgb: 15 21 34;
 
   /* Functional status colours */
-  --color-success: #0b7356;
-  --color-warning: #b45309;
-  --color-danger: #c62828;
-  --color-info: #0369a1;
+  --color-success: #0E9F6E;
+  --color-warning: #D97706;
+  --color-danger: #DC2626;
+  --color-info: #0284C7;
 
   /* -rgb twins consumed by Tailwind */
-  --color-canvas-rgb: 245 247 250;
+  --color-canvas-rgb: 246 247 249;
   --color-surface-rgb: 255 255 255;
-  --color-surface-2-rgb: 238 241 246;
-  --color-line-rgb: 220 226 236;
-  --color-ink-rgb: 14 23 38;
-  --color-muted-rgb: 91 101 120;
-  --color-brand-rgb: 29 78 216;
-  --color-brand-strong-rgb: 22 59 164;
-  --color-brand-soft-rgb: 232 238 252;
+  --color-surface-2-rgb: 238 241 245;
+  --color-line-rgb: 225 229 236;
+  --color-ink-rgb: 15 21 34;
+  --color-muted-rgb: 93 102 119;
+  --color-brand-rgb: 15 118 110;
+  --color-brand-strong-rgb: 17 94 89;
+  --color-brand-soft-rgb: 204 251 241;
   --color-on-brand-rgb: 255 255 255;
-  --color-accent-rgb: 217 119 6;
-  --color-accent-ink-rgb: 154 74 4;
-  --color-ring-rgb: 29 78 216;
-  --color-success-rgb: 11 115 86;
-  --color-warning-rgb: 180 83 9;
-  --color-danger-rgb: 198 40 40;
-  --color-info-rgb: 3 105 161;
+  --color-accent-rgb: 242 107 79;
+  --color-accent-ink-rgb: 163 59 38;
+  --color-ring-rgb: 15 118 110;
+  --color-success-rgb: 14 159 110;
+  --color-warning-rgb: 217 119 6;
+  --color-danger-rgb: 220 38 38;
+  --color-info-rgb: 2 132 199;
 
   /* Shape */
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  --radius-xl: 22px;
+  --radius-xl: 24px;
 
   /* Elevation — tinted by ink, never by brand */
   --shadow-1:
@@ -67,14 +67,21 @@
     0 14px 34px rgb(var(--color-ink-rgb) / 0.12),
     0 36px 76px -20px rgb(var(--color-ink-rgb) / 0.22);
 
-  /* Motion */
+  /* Motion — 120–180ms for hover/press, 200–300ms for modals/transitions */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --dur-1: 120ms;
   --dur-2: 200ms;
-  --dur-3: 320ms;
-  --dur-4: 520ms;
+  --dur-3: 340ms;
+  --dur-4: 560ms;
+
+  /* Stacking order */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-header: 30;
+  --z-overlay: 40;
+  --z-modal: 50;
 
   /* Typography */
   --font-sans: 'Inter', 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
@@ -98,43 +105,43 @@
 }
 
 .dark {
-  --color-canvas: #0a0f1a;
-  --color-surface: #111827;
-  --color-surface-2: #172033;
-  --color-line: #253047;
-  --color-ink: #e8ecf3;
-  --color-muted: #8d97aa;
-  --color-brand: #6b9bff;
-  --color-brand-strong: #8bb4ff;
-  --color-brand-soft: #1b2a4a;
-  --color-on-brand: #081224;
-  --color-accent: #f5b03e;
-  --color-accent-ink: #f5b03e;
-  --color-ring: #6b9bff;
-  --color-overlay-rgb: 3 7 15;
+  --color-canvas: #0B0E14;
+  --color-surface: #121722;
+  --color-surface-2: #1A2130;
+  --color-line: #262F40;
+  --color-ink: #E9EDF4;
+  --color-muted: #8E98AB;
+  --color-brand: #2DD4BF;
+  --color-brand-strong: #14B8A6;
+  --color-brand-soft: #134E4A;
+  --color-on-brand: #042F2E;
+  --color-accent: #FF8A70;
+  --color-accent-ink: #FF8A70;
+  --color-ring: #2DD4BF;
+  --color-overlay-rgb: 11 14 20;
 
-  --color-success: #4ade9f;
-  --color-warning: #f5b03e;
-  --color-danger: #ff8080;
-  --color-info: #6cc8f5;
+  --color-success: #34D399;
+  --color-warning: #FBBF24;
+  --color-danger: #F87171;
+  --color-info: #38BDF8;
 
-  --color-canvas-rgb: 10 15 26;
-  --color-surface-rgb: 17 24 39;
-  --color-surface-2-rgb: 23 32 51;
-  --color-line-rgb: 37 48 71;
-  --color-ink-rgb: 232 236 243;
-  --color-muted-rgb: 141 151 170;
-  --color-brand-rgb: 107 155 255;
-  --color-brand-strong-rgb: 139 180 255;
-  --color-brand-soft-rgb: 27 42 74;
-  --color-on-brand-rgb: 8 18 36;
-  --color-accent-rgb: 245 176 62;
-  --color-accent-ink-rgb: 245 176 62;
-  --color-ring-rgb: 107 155 255;
-  --color-success-rgb: 74 222 159;
-  --color-warning-rgb: 245 176 62;
-  --color-danger-rgb: 255 128 128;
-  --color-info-rgb: 108 200 245;
+  --color-canvas-rgb: 11 14 20;
+  --color-surface-rgb: 18 23 34;
+  --color-surface-2-rgb: 26 33 48;
+  --color-line-rgb: 38 47 64;
+  --color-ink-rgb: 233 237 244;
+  --color-muted-rgb: 142 152 171;
+  --color-brand-rgb: 45 212 191;
+  --color-brand-strong-rgb: 20 184 166;
+  --color-brand-soft-rgb: 19 78 74;
+  --color-on-brand-rgb: 4 47 46;
+  --color-accent-rgb: 255 138 112;
+  --color-accent-ink-rgb: 255 138 112;
+  --color-ring-rgb: 45 212 191;
+  --color-success-rgb: 52 211 153;
+  --color-warning-rgb: 251 191 36;
+  --color-danger-rgb: 248 113 113;
+  --color-info-rgb: 56 189 248;
 
   /* Lighter top borders instead of heavy dark-mode shadows */
   --shadow-1:
@@ -149,6 +156,103 @@
   --shadow-4:
     inset 0 1px 0 rgb(255 255 255 / 0.07),
     0 24px 64px -16px rgb(0 0 0 / 0.62);
+}
+
+:root, .palette-core {
+  --color-brand-rgb: 15 118 110;
+  --color-brand-strong-rgb: 17 94 89;
+  --color-brand-soft-rgb: 204 251 241;
+  --color-accent-rgb: 242 107 79;
+  --color-accent-ink-rgb: 163 59 38;
+  --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark, .dark .palette-core {
+  --color-brand-rgb: 45 212 191;
+  --color-brand-strong-rgb: 20 184 166;
+  --color-brand-soft-rgb: 19 78 74;
+  --color-accent-rgb: 255 138 112;
+  --color-accent-ink-rgb: 255 138 112;
+  --color-on-brand-rgb: 4 47 46;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.palette-admin {
+  --color-brand-rgb: 30 58 95; --color-brand-strong-rgb: 19 40 64;
+  --color-brand-soft-rgb: 219 228 240; --color-accent-rgb: 242 169 0;
+  --color-accent-ink-rgb: 130 91 0; --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark .palette-admin {
+  --color-brand-rgb: 127 166 214; --color-brand-strong-rgb: 99 142 194;
+  --color-brand-soft-rgb: 28 49 78; --color-accent-rgb: 255 194 61;
+  --color-accent-ink-rgb: 255 194 61; --color-on-brand-rgb: 8 18 36;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.palette-org {
+  --color-brand-rgb: 4 120 87; --color-brand-strong-rgb: 6 95 70;
+  --color-brand-soft-rgb: 209 250 229; --color-accent-rgb: 184 145 47;
+  --color-accent-ink-rgb: 118 91 20; --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark .palette-org {
+  --color-brand-rgb: 52 211 153; --color-brand-strong-rgb: 16 185 129;
+  --color-brand-soft-rgb: 20 83 45; --color-accent-rgb: 227 190 92;
+  --color-accent-ink-rgb: 227 190 92; --color-on-brand-rgb: 6 78 59;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.palette-candidate {
+  --color-brand-rgb: 14 116 144; --color-brand-strong-rgb: 21 94 117;
+  --color-brand-soft-rgb: 207 250 254; --color-accent-rgb: 245 158 107;
+  --color-accent-ink-rgb: 153 78 38; --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark .palette-candidate {
+  --color-brand-rgb: 34 211 238; --color-brand-strong-rgb: 14 165 233;
+  --color-brand-soft-rgb: 22 78 99; --color-accent-rgb: 253 186 140;
+  --color-accent-ink-rgb: 253 186 140; --color-on-brand-rgb: 8 51 68;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.palette-exam {
+  --color-brand-rgb: 51 65 85; --color-brand-strong-rgb: 30 41 59;
+  --color-brand-soft-rgb: 226 232 240; --color-accent-rgb: 217 119 6;
+  --color-accent-ink-rgb: 154 74 4; --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark .palette-exam {
+  --color-brand-rgb: 167 180 200; --color-brand-strong-rgb: 148 163 184;
+  --color-brand-soft-rgb: 30 41 59; --color-accent-rgb: 245 176 62;
+  --color-accent-ink-rgb: 245 176 62; --color-on-brand-rgb: 30 41 59;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.palette-results {
+  --color-brand-rgb: 140 29 64; --color-brand-strong-rgb: 107 21 48;
+  --color-brand-soft-rgb: 253 242 248; --color-accent-rgb: 200 162 74;
+  --color-accent-ink-rgb: 126 91 17; --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark .palette-results {
+  --color-brand-rgb: 241 122 156; --color-brand-strong-rgb: 219 91 130;
+  --color-brand-soft-rgb: 92 35 57; --color-accent-rgb: 230 200 119;
+  --color-accent-ink-rgb: 230 200 119; --color-on-brand-rgb: 88 28 54;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.palette-proctor {
+  --color-brand-rgb: 31 42 68; --color-brand-strong-rgb: 20 28 48;
+  --color-brand-soft-rgb: 226 232 240; --color-accent-rgb: 6 182 212;
+  --color-accent-ink-rgb: 8 145 178; --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+.dark .palette-proctor {
+  --color-brand-rgb: 147 164 200; --color-brand-strong-rgb: 116 137 180;
+  --color-brand-soft-rgb: 30 42 68; --color-accent-rgb: 34 211 238;
+  --color-accent-ink-rgb: 34 211 238; --color-on-brand-rgb: 20 28 48;
+  --color-ring-rgb: var(--color-brand-rgb);
+}
+
+@property --angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
 }
 
 /* ==========================================================================
@@ -184,7 +288,7 @@ body::before {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: var(--z-base);
   pointer-events: none;
   opacity: 0.03;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
@@ -194,7 +298,7 @@ body::before {
 
 #root {
   position: relative;
-  z-index: 1;
+  z-index: calc(var(--z-base) + 1);
 }
 
 h1,
@@ -255,6 +359,9 @@ table,
    3. LAYOUT — AppShell
    ========================================================================== */
 .shell-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
   background: rgb(var(--color-surface-rgb) / 0.8);
   -webkit-backdrop-filter: blur(20px) saturate(140%);
   backdrop-filter: blur(20px) saturate(140%);
@@ -477,6 +584,45 @@ table,
   div:has(> .input:focus) > label,
   div:has(> .input:focus) > label > span {
     color: var(--color-brand);
+  }
+  select.input {
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: linear-gradient(45deg, transparent 50%, var(--color-muted) 50%),
+      linear-gradient(135deg, var(--color-muted) 50%, transparent 50%);
+    background-position:
+      calc(100% - 18px) calc(50% - 2px),
+      calc(100% - 13px) calc(50% - 2px);
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+  select.input:disabled,
+  .input:disabled {
+    @apply cursor-not-allowed opacity-60;
+    background: var(--color-surface-2);
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--color-brand);
+    width: 16px;
+    height: 16px;
+    min-height: 16px;
+    flex: none;
+    cursor: pointer;
+  }
+  input[type='checkbox']:disabled,
+  input[type='radio']:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  input[type='checkbox']:focus-visible,
+  input[type='radio']:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  input[type='checkbox'][aria-invalid='true'],
+  input[type='radio'][aria-invalid='true'] {
+    outline: 2px solid var(--color-danger);
+    outline-offset: 2px;
   }
 
   /* Buttons */
@@ -798,7 +944,7 @@ table,
   }
   .page-enter > * {
     animation: stagger-in var(--dur-3) var(--ease-out-expo) both;
-    animation-delay: calc(var(--i, 0) * 40ms + 60ms);
+    animation-delay: calc(var(--i, 0) * 45ms + 60ms);
   }
   .page-enter > :nth-child(1) { --i: 0; }
   .page-enter > :nth-child(2) { --i: 1; }
@@ -814,7 +960,8 @@ table,
     animation: fade-up var(--dur-4) var(--ease-out-expo) both;
   }
   .modal-backdrop {
-    @apply fixed inset-0 z-50 flex items-center justify-center p-4;
+    @apply fixed inset-0 flex items-center justify-center p-4;
+    z-index: var(--z-modal);
     background: rgb(var(--color-overlay-rgb) / 0.55);
     animation: modal-fade-in var(--dur-2) var(--ease-out-expo) both;
   }
@@ -828,6 +975,7 @@ table,
   /* Tables */
   .saas-table-wrap {
     @apply overflow-x-auto border border-line bg-surface;
+    max-width: 100%;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-1);
   }
@@ -838,7 +986,7 @@ table,
   thead tr {
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: var(--z-sticky);
     background: var(--color-surface-2);
     box-shadow: inset 0 -1px 0 var(--color-line);
   }
@@ -944,7 +1092,48 @@ table,
    5. UTILITIES — seal rings, skeletons, exam screen quiet mode
    ========================================================================== */
 .badge-live-dot {
+  position: relative;
   animation: live-pulse 2.4s var(--ease-in-out) infinite;
+}
+.badge-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  animation: beacon-ring 1.8s var(--ease-in-out) infinite;
+}
+@property --angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.premium-border {
+  position: relative;
+}
+.premium-border::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(from var(--angle), var(--color-brand), var(--color-accent), var(--color-brand));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: border-angle 6s linear infinite;
+  pointer-events: none;
+}
+.home-hero,
+.guidelines-hero,
+.admin-login-shell {
+  background-image:
+    radial-gradient(circle at 82% 18%, rgb(var(--color-brand-rgb) / 0.08), transparent 28rem),
+    radial-gradient(circle at 12% 86%, rgb(var(--color-accent-rgb) / 0.08), transparent 24rem),
+    radial-gradient(rgb(var(--color-ink-rgb) / 0.045) 1px, transparent 1px);
+  background-size: 200% 200%, 180% 180%, 24px 24px;
+  animation: mesh-drift 24s var(--ease-in-out) infinite alternate;
 }
 
 .seal-ring {
@@ -1163,6 +1352,39 @@ table,
   }
 }
 
+/* Progressive scroll reveals — only where the browser supports view timelines. */
+@keyframes scroll-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .home-panel,
+    .home-procedure-card,
+    .guideline-section {
+      animation: scroll-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 28%;
+    }
+  }
+}
+
+/* Small-viewport safety: prevent intrinsic media/table widths from forcing horizontal scroll. */
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
+}
+@media (max-width: 400px) {
+  .code-box-input {
+    @apply h-11 w-9 text-base;
+  }
+  .shell-header {
+    @apply px-3;
+  }
+}
+
 /* ==========================================================================
    6. KEYFRAMES
    ========================================================================== */
@@ -1218,6 +1440,10 @@ table,
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.55; transform: scale(0.85); }
 }
+@keyframes beacon-ring {
+  0% { opacity: 0.6; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.4); }
+}
 @keyframes toast-check-draw {
   from { stroke-dashoffset: 64; }
   to { stroke-dashoffset: 0; }
@@ -1226,6 +1452,13 @@ table,
   0%, 100% { transform: translateX(0); }
   20%, 60% { transform: translateX(-4px); }
   40%, 80% { transform: translateX(4px); }
+}
+@keyframes border-angle {
+  to { --angle: 360deg; }
+}
+@keyframes mesh-drift {
+  0% { background-position: 0% 0%, 100% 100%, 0 0; }
+  100% { background-position: 100% 70%, 0% 30%, 24px 24px; }
 }
 
 /* ==========================================================================

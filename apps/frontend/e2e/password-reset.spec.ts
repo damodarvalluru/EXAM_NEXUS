@@ -1,8 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { fail, ok, route, setupApi, waitForApiRequest } from './support';
 
 const MOBILE = '+15551234567';
 const MISMATCH_MESSAGE = 'Please enter the mobile number used during registration.';
+
+/** Fills the 5 single-digit OTP boxes, which auto-submit on the final digit. */
+async function enterOtp(page: Page, code: string): Promise<void> {
+  for (let index = 0; index < code.length; index += 1) {
+    await page.locator(`#forgot-otp-${index}`).fill(code[index]!);
+  }
+}
 
 function resetRoutes(overrides: {
   request?: (body: unknown) => ReturnType<typeof ok>;
@@ -16,7 +23,7 @@ function resetRoutes(overrides: {
       const payload = body as { code?: unknown };
       return overrides.verify
         ? overrides.verify(payload)
-        : payload.code === '123456'
+        : payload.code === '12345'
           ? ok({ ticket: 'e2e-reset-ticket', expiresIn: 300 })
           : fail(403, 'VALIDATION_ERROR', 'Invalid or expired OTP');
     }),
@@ -43,7 +50,7 @@ test('sign-in links to the mobile step and an unregistered number shows the exac
   await page.getByRole('button', { name: 'Send verification code' }).click();
 
   await expect(page.getByText(MISMATCH_MESSAGE)).toBeVisible();
-  await expect(page.locator('#code')).toHaveCount(0);
+  await expect(page.getByLabel('Digit 1 of 5')).toHaveCount(0);
   await expect(page).toHaveURL(/\/password\/forgot$/);
 });
 
@@ -67,7 +74,7 @@ test('lists every country code and submits the selected code with a local number
     mobile: '+919912988310',
     countryCode: '+91',
   });
-  await expect(page.locator('#code')).toBeVisible();
+  await expect(page.getByLabel('Digit 1 of 5')).toBeVisible();
 });
 
 test('rejects a wrong OTP, gates the reset form, and enforces the resend cooldown', async ({ page }) => {
@@ -76,20 +83,18 @@ test('rejects a wrong OTP, gates the reset form, and enforces the resend cooldow
   await page.getByLabel('Registered mobile number').fill(MOBILE);
   await page.getByRole('button', { name: 'Send verification code' }).click();
 
-  await expect(page.locator('#code')).toBeVisible();
+  await expect(page.getByLabel('Digit 1 of 5')).toBeVisible();
   const resend = page.getByRole('button', { name: /Resend code/ });
   await expect(resend).toBeDisabled();
   await expect(resend).toContainText('Resend code in');
-  await expect(page.getByText('The code expires in 10 minutes.')).toBeVisible();
+  await expect(page.getByText(/The 5-digit code expires in 10 minutes/)).toBeVisible();
 
-  await page.locator('#code').fill('000000');
-  await page.getByRole('button', { name: 'Verify code' }).click();
+  await enterOtp(page, '00000');
   await expect(page.getByText('Invalid or expired OTP')).toBeVisible();
   await expect(page).toHaveURL(/\/password\/forgot$/);
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
 
-  await page.locator('#code').fill('123456');
-  await page.getByRole('button', { name: 'Verify code' }).click();
+  await enterOtp(page, '12345');
   await expect(page).toHaveURL(/\/password\/reset$/);
   await expect(page.locator('input[type="password"]')).toBeVisible();
 });
@@ -109,10 +114,8 @@ test('sets a new password without an old password and accepts repeated resets', 
     await page.goto('/password/forgot');
     await page.getByLabel('Registered mobile number').fill(MOBILE);
     await page.getByRole('button', { name: 'Send verification code' }).click();
-    await page.locator('#code').fill('123456');
-
     const confirmPromise = waitForApiRequest(page, 'POST', '/auth/password/mobile/confirm');
-    await page.getByRole('button', { name: 'Verify code' }).click();
+    await enterOtp(page, '12345');
     await expect(page).toHaveURL(/\/password\/reset$/);
     await page.locator('input[type="password"]').fill(`NewPass${attempt}!2345`);
     await page.getByRole('button', { name: 'Reset password' }).click();
@@ -136,7 +139,7 @@ test('mobile layout keeps the reset flow usable without horizontal overflow', as
 
   await page.getByLabel('Registered mobile number').fill(MOBILE);
   await page.getByRole('button', { name: 'Send verification code' }).click();
-  await expect(page.locator('#code')).toBeVisible();
+  await expect(page.getByLabel('Digit 1 of 5')).toBeVisible();
   const second = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(second).toBe(true);
 });

@@ -50,7 +50,9 @@ test('valid credentials land on the role destination', async ({ page }) => {
   const dashboard = await dashboardPromise;
 
   await expect(page.getByRole('heading', { name: dashboard.organisation.name, exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Organisation Dashboard/ })).toBeVisible();
+  const overviewLink = page.locator('nav').getByRole('link', { name: /^Overview/ });
+  await expect(overviewLink).toBeVisible();
+  await expect(overviewLink).toHaveAttribute('href', '/org/dashboard');
   expect(dashboard.organisation.name).toBe(ORG_DASHBOARD.organisation.name);
 });
 

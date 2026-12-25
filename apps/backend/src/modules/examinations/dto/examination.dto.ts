@@ -293,6 +293,11 @@ export class UpdateExaminationDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(120)
+  category?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(10000)
   instructions?: string;
 
@@ -301,6 +306,17 @@ export class UpdateExaminationDto {
   @Min(1)
   @Max(600)
   durationMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  maxAttempts?: number;
 
   @IsOptional()
   @IsString()
@@ -321,6 +337,11 @@ export class UpdateExaminationDto {
   totalMarks?: number;
 
   @IsOptional()
+  @IsNumber()
+  @Min(0)
+  negativeMarking?: number;
+
+  @IsOptional()
   @IsBoolean()
   randomiseQuestions?: boolean;
 
@@ -333,6 +354,11 @@ export class UpdateExaminationDto {
   @ValidateNested({ each: true })
   @Type(() => ExamSectionDto)
   sections?: ExamSectionDto[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ExamSecurityPolicyDto)
+  securityPolicy?: ExamSecurityPolicyDto;
 
   @IsOptional()
   @IsObject()

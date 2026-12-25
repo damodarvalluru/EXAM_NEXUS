@@ -155,7 +155,7 @@ test('admin overview renders live metric cards and shortened navigation', async 
 
   await openProtected(page, '/admin/overview', 'admin');
   await expect(page.getByRole('heading', { name: 'Platform overview' })).toBeVisible();
-  await expect(page.locator('.admin-metric-card')).toHaveCount(8);
+  await expect(page.locator('.admin-metric-card')).toHaveCount(7);
   await expect(page.locator('.admin-metric-card').first()).toContainText('Organisations');
 
   const nav = page.locator('nav');
@@ -262,9 +262,9 @@ test('admin overview shows advisory organisation alerts without applying any res
   await expect(page.getByRole('heading', { name: 'Organisation review alerts' })).toBeVisible();
   await expect(page.getByText('E2E Review Academy', { exact: true })).toBeVisible();
   await expect(page.getByText('HIGH risk', { exact: true })).toBeVisible();
-  await expect(page.getByText(/no organisation status has been changed automatically/i)).toBeVisible();
-  const reviewLink = page.getByRole('link', { name: /E2E Review Academy/ });
-  await expect(reviewLink).toHaveAttribute('href', `/admin/organisations/${REVIEW_ORG_ID}`);
+  await expect(page.getByText(/Only organisations currently awaiting human review appear here/i)).toBeVisible();
+  const alertRow = page.locator('li').filter({ hasText: 'E2E Review Academy' }).first();
+  await expect(alertRow.getByRole('link', { name: /Review/ })).toHaveAttribute('href', `/admin/organisations/${REVIEW_ORG_ID}`);
   expect(mutations.filter((url) => url.includes('/review'))).toEqual([]);
 });
 
@@ -319,7 +319,7 @@ test('temporary restriction requires a reason and future end time, then confirms
   const confirmation = page.getByRole('alertdialog', { name: 'Confirm restriction decision' });
   await expect(confirmation).toContainText('Confirm temporary restriction');
   await expect(confirmation).toContainText('Evidence requires manual re-check');
-  await expect(confirmation).toContainText('Tenant sessions will be revoked');
+  await expect(confirmation).toContainText('All organisation sessions will be revoked');
   expect(submitted).toEqual([]);
 
   const reviewRequest = waitForApiRequest(page, 'POST', `/organisations/${REVIEW_ORG_ID}/review`);

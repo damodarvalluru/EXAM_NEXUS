@@ -613,12 +613,16 @@ export class ExaminationsService {
         data: {
           title: dto.title,
           description: dto.description,
+          category: dto.category,
           instructions: dto.instructions,
           durationMinutes: dto.durationMinutes,
           startsAt,
           endsAt,
+          timezone: dto.timezone,
+          maxAttempts: dto.maxAttempts,
           passingMarks: dto.passingMarks,
           totalMarks: dto.totalMarks,
+          negativeMarking: dto.negativeMarking,
           randomiseQuestions: dto.randomiseQuestions,
           randomiseOptions: dto.randomiseOptions,
           ...(dto.resultDisplayConfig !== undefined
@@ -627,6 +631,23 @@ export class ExaminationsService {
         },
       });
       if (dto.sections) await this.replaceSections(tx, tenantId, examId, dto.sections, exam.type);
+      if (dto.securityPolicy) {
+        const existing = await tx.examinationSecurityPolicy.findUnique({ where: { examinationId: examId } });
+        const policy = {
+          profile: dto.securityPolicy.profile ?? existing?.profile ?? 'STANDARD_BROWSER',
+          requireFullscreen: dto.securityPolicy.requireFullscreen ?? existing?.requireFullscreen ?? false,
+          tabSwitchEvents: dto.securityPolicy.tabSwitchEvents ?? existing?.tabSwitchEvents ?? true,
+          screenCapturePolicy: dto.securityPolicy.screenCapturePolicy ?? existing?.screenCapturePolicy ?? 'ALLOW',
+          cameraPolicy: dto.securityPolicy.cameraPolicy ?? existing?.cameraPolicy ?? 'OPTIONAL',
+          permittedUrls: dto.securityPolicy.permittedUrls ?? existing?.permittedUrls ?? [],
+          reconnectionLimit: dto.securityPolicy.reconnectionLimit ?? existing?.reconnectionLimit ?? 3,
+        };
+        await tx.examinationSecurityPolicy.upsert({
+          where: { examinationId: examId },
+          create: { tenantId, examinationId: examId, ...policy },
+          update: policy,
+        });
+      }
     });
     await this.audit.record({
       actorUserId: principal?.userId,
@@ -718,7 +739,9 @@ export class ExaminationsService {
           type: question.type,
           prompt: question.prompt,
           marks: question.marks,
-          negativeMarks: question.negativeMarks,
+          // An exam-level negative marking policy overrides per-question values
+          // in the frozen snapshot; 0 keeps each question's own setting.
+          negativeMarks: exam.negativeMarking > 0 ? exam.negativeMarking : question.negativeMarks,
           options,
           expectedAnswer,
         };
@@ -1488,6 +1511,27 @@ export class ExaminationsService {
     return result;
   }
 
+  private async toSecurityPolicyView(
+    tx: Prisma.TransactionClient,
+    examinationId: string,
+  ): Promise<ExamView['securityPolicy']> {
+    const delegate = (tx as unknown as {
+      examinationSecurityPolicy?: { findUnique?: (args: unknown) => Promise<Record<string, unknown> | null> };
+    }).examinationSecurityPolicy;
+    if (!delegate?.findUnique) return null;
+    const policy = await delegate.findUnique({ where: { examinationId } });
+    if (!policy) return null;
+    return {
+      profile: String(policy.profile ?? 'STANDARD_BROWSER'),
+      requireFullscreen: Boolean(policy.requireFullscreen),
+      tabSwitchEvents: Boolean(policy.tabSwitchEvents),
+      screenCapturePolicy: String(policy.screenCapturePolicy ?? 'ALLOW'),
+      cameraPolicy: String(policy.cameraPolicy ?? 'OPTIONAL'),
+      permittedUrls: Array.isArray(policy.permittedUrls) ? policy.permittedUrls.map(String) : [],
+      reconnectionLimit: Number(policy.reconnectionLimit ?? 3),
+    };
+  }
+
   private async toExamView(tx: Prisma.TransactionClient, exam: Examination): Promise<ExamView> {
     const sections = await this.readSections(tx, exam.tenantId, exam.id);
     const linkDelegate = (tx as unknown as {
@@ -1562,6 +1606,7 @@ export class ExaminationsService {
         : null,
       questionCount: sections.reduce((sum, section) => sum + section.questionIds.length, 0),
       sections,
+      securityPolicy: await this.toSecurityPolicyView(tx, exam.id),
       activeResultLink,
       activeExaminationLink,
       createdAt: exam.createdAt.toISOString(),

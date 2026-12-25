@@ -21,6 +21,7 @@ import { useAuth } from '../features/auth/AuthProvider';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { apiUrl } from '../lib/api-client';
+import { NotificationBell } from './NotificationBell';
 
 /** Nav visibility mirrors the route permission gates in App.tsx. */
 const NAV_PERMISSIONS: Record<string, readonly string[]> = {
@@ -75,6 +76,10 @@ function useTheme() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('examnexus-theme', dark ? 'dark' : 'light');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute(
+      'content',
+      dark ? '#0B0E14' : '#0F766E',
+    );
   }, [dark]);
   return { dark, toggle: () => setDark((value) => !value) };
 }
@@ -86,6 +91,16 @@ export function AppShell() {
   const { user, status, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const paletteClass = (() => {
+    if (location.pathname === '/admin/login') return 'palette-admin';
+    if (location.pathname.startsWith('/admin')) return 'palette-admin';
+    if (location.pathname.startsWith('/org/live-monitoring') || location.pathname.startsWith('/org/proctoring')) return 'palette-proctor';
+    if (location.pathname.startsWith('/org/results') || location.pathname.startsWith('/org/certificates') || location.pathname.startsWith('/results/') || location.pathname.startsWith('/verify-certificate')) return 'palette-results';
+    if (location.pathname.startsWith('/org')) return 'palette-org';
+    if (location.pathname.startsWith('/candidate/exams')) return 'palette-exam';
+    if (location.pathname.startsWith('/candidate')) return 'palette-candidate';
+    return 'palette-core';
+  })();
 
   useEffect(() => {
     localStorage.setItem('examnexus-sidebar-collapsed', collapsed ? 'true' : 'false');
@@ -124,6 +139,11 @@ export function AppShell() {
     user?.tenantRoles?.includes('CANDIDATE') &&
     user.tenantRoles.every((role) => role === 'CANDIDATE'),
   );
+  const showInboxBell =
+    status === 'authenticated' &&
+    Boolean(user?.tenantId) &&
+    permissions.includes(PERMISSIONS.ORG_DASHBOARD_READ);
+
   const hasPermission = (item: NavItem): boolean => {
     const required = NAV_PERMISSIONS[item.slug];
     if (!required?.length) return false;
@@ -177,7 +197,7 @@ export function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas text-ink">
+    <div className={`min-h-screen bg-canvas text-ink ${paletteClass}`}>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-brand"
@@ -231,6 +251,7 @@ export function AppShell() {
           )}
         </div>
         <div className="flex items-center gap-2">
+          {showInboxBell && <NotificationBell />}
           <button
             type="button"
             className="shell-theme-toggle rounded-lg border border-transparent p-2 text-muted transition hover:border-line hover:bg-surface-2 hover:text-ink"

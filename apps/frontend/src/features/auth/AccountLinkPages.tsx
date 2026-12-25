@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { CountryCode } from 'libphonenumber-js';
 import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
@@ -49,9 +49,22 @@ export function VerifyEmailPage() {
   const [params] = useSearchParams();
   const [token, setToken] = useState(params.get('token') ?? '');
   const { error, message, busy, run } = useAction();
+  const autoVerified = useRef(false);
+  const verify = (value: string) =>
+    void run(() => publicPost('/auth/verify-email', { token: value }), 'Email verified. You can sign in now.');
+
+  useEffect(() => {
+    const linkToken = params.get('token');
+    if (!linkToken || autoVerified.current) return;
+    autoVerified.current = true;
+    verify(linkToken);
+    // A verification link is redeemed once on arrival; manual retry stays available.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void run(() => publicPost('/auth/verify-email', { token }), 'Email verified. You can sign in now.');
+    verify(token);
   };
   return (
     <div className="mx-auto max-w-md py-10">
@@ -107,6 +120,7 @@ export function ForgotPasswordPage() {
   const [validationError, setValidationError] = useState<string | null>(null);
   const navigate = useNavigate();
   const { error, message, busy, run, clearFeedback } = useAction();
+  const emailReset = useAction();
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -160,11 +174,11 @@ export function ForgotPasswordPage() {
 
   const requestEmailReset = async (event: FormEvent) => {
     event.preventDefault();
-    await run(
+    const result = await emailReset.run(
       () => publicPost('/auth/password/forgot', { email: email.trim() }),
       'If the account exists, a reset link has been issued.',
     );
-    setEmailSent(true);
+    if (result !== null) setEmailSent(true);
   };
 
   return (
@@ -266,7 +280,7 @@ export function ForgotPasswordPage() {
       </Card>
       <Card title="Reset by email" subtitle="Receive a single-use reset link at your registered email address.">
         {emailSent ? (
-          <p className="text-xs text-success">{message ?? 'If the account exists, a reset link has been issued.'}</p>
+          <p className="text-xs text-success">{emailReset.message ?? 'If the account exists, a reset link has been issued.'}</p>
         ) : (
           <form onSubmit={(event) => void requestEmailReset(event)} className="space-y-3">
             <label htmlFor="reset-email" className="block text-xs font-medium">Registered email address</label>
@@ -276,12 +290,12 @@ export function ForgotPasswordPage() {
               type="email"
               autoComplete="email"
               value={email}
-              onChange={(event) => { setEmail(event.target.value); clearFeedback(); }}
+              onChange={(event) => { setEmail(event.target.value); emailReset.clearFeedback(); }}
               placeholder="name@organisation.com"
               required
             />
-            <Feedback error={error} message={step === 'otp' ? null : message} />
-            <Button type="submit" disabled={busy || !email.trim()} className="w-full">{busy ? 'Sending…' : 'Email reset link'}</Button>
+            <Feedback error={emailReset.error} message={emailReset.message} />
+            <Button type="submit" disabled={emailReset.busy || !email.trim()} className="w-full">{emailReset.busy ? 'Sending…' : 'Email reset link'}</Button>
           </form>
         )}
       </Card>

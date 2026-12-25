@@ -581,7 +581,7 @@ export function AdvancedEvaluationPage() {
                           <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words text-sm">
                             {formatValue(answer.correctAnswer)}
                           </pre>
-                          {answer.options.length > 0 && (
+                          {answer.options?.length > 0 && (
                             <ul className="mt-2 space-y-1 text-xs text-muted">
                               {answer.options.map((option) => (
                                 <li key={option.id}>{option.label}. {option.content}</li>

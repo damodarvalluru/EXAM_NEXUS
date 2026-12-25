@@ -285,3 +285,94 @@ describe('Proctoring token mismatch evidence', () => {
     expect(audit.record).toHaveBeenCalled();
   });
 });
+
+describe('single active proctoring session', () => {
+  const principal = {
+    userId: 'user-1',
+    tenantId: 'tenant-1',
+    globalRoles: [],
+    tenantRoles: ['CANDIDATE'],
+    permissions: [],
+    sessionId: 'session-1',
+    authMethod: 'PASSWORD',
+    stepUpVerifiedAt: null,
+  };
+  const request = { header: () => undefined } as never;
+
+  it('records an advisory MULTIPLE_SESSION event when a different device takes over an active session', async () => {
+    const tx = {
+      examinationAttempt: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'attempt-1',
+          candidateId: 'candidate-1',
+          status: 'IN_PROGRESS',
+          examination: { securityPolicy: null },
+        }),
+      },
+      candidate: { findFirst: jest.fn().mockResolvedValue({ id: 'candidate-1' }) },
+      deviceRegistration: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({
+          id: 'device-new',
+          deviceId: 'browser-new',
+          integrityStatus: 'UNKNOWN',
+        }),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      examSession: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'session-row',
+          attemptId: 'attempt-1',
+          deviceId: 'device-old',
+          sessionTokenHash: 'old-hash',
+          terminatedAt: null,
+          securityProfile: 'STANDARD_BROWSER',
+          secureClientVersion: null,
+          heartbeatAt: null,
+          disconnectedAt: null,
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'session-row',
+          attemptId: 'attempt-1',
+          deviceId: 'device-old',
+          securityProfile: 'STANDARD_BROWSER',
+          secureClientVersion: 'web-1',
+          heartbeatAt: new Date(),
+          disconnectedAt: null,
+          terminatedAt: null,
+        }),
+      },
+      examinationSecurityEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'event-dup', eventType: 'MULTIPLE_SESSION' }),
+      },
+    };
+    const prisma = { withTenant: jest.fn(async (_tenant: string, work: (client: unknown) => Promise<unknown>) => work(tx)) };
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const config = { getOrThrow: jest.fn().mockReturnValue(SECRET) };
+    const service = new ProctoringService(prisma as never, audit as never, config as never);
+    const recompute = jest.fn().mockResolvedValue(undefined);
+    Object.assign(service, { recompute });
+
+    const view = await service.registerSession(
+      'tenant-1',
+      { attemptId: 'attempt-1', deviceId: 'browser-new' } as never,
+      principal as never,
+      request,
+    );
+
+    expect(tx.examinationSecurityEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: 'MULTIPLE_SESSION',
+          severity: 'CRITICAL',
+          evidence: expect.objectContaining({ reason: 'new_device_registration' }),
+        }),
+      }),
+    );
+    expect(recompute).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'proctoring.multiple_session' }),
+    );
+    expect(view.sessionToken).toBeTruthy();
+  });
+});
