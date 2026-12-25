@@ -78,7 +78,7 @@ function useTheme() {
     localStorage.setItem('examnexus-theme', dark ? 'dark' : 'light');
     document.querySelector('meta[name="theme-color"]')?.setAttribute(
       'content',
-      dark ? '#0B0E14' : '#0F766E',
+      dark ? '#130C24' : '#7047EB',
     );
   }, [dark]);
   return { dark, toggle: () => setDark((value) => !value) };

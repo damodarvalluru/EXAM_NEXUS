@@ -3,66 +3,66 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   1. TOKENS — "Proctored Precision"
+   1. TOKENS — Royal Purple Premium
    ========================================================================== */
 :root {
-  /* Core palette (5 colours max + functional status tones) */
-  --color-canvas: #F6F7F9;
+  /* Royal Purple core: expressive in interaction, quiet in the workspace. */
+  --color-canvas: #F8F5FF;
   --color-surface: #ffffff;
-  --color-surface-2: #EEF1F5;
-  --color-line: #E1E5EC;
-  --color-ink: #0F1522;
-  --color-muted: #5D6677;
-  --color-brand: #0F766E;
-  --color-brand-strong: #115E59;
-  --color-brand-soft: #CCFBF1;
+  --color-surface-2: #F4F0FC;
+  --color-line: #E7DFF2;
+  --color-ink: #21143B;
+  --color-muted: #706782;
+  --color-brand: #7047EB;
+  --color-brand-strong: #38206B;
+  --color-brand-soft: #EDE5FF;
   --color-on-brand: #ffffff;
-  --color-accent: #F26B4F;
-  --color-accent-ink: #A33B26;
-  --color-ring: #0F766E;
-  --color-overlay-rgb: 15 21 34;
+  --color-accent: #B69BFF;
+  --color-accent-ink: #4B2D91;
+  --color-ring: #8B5CF6;
+  --color-overlay-rgb: 33 20 59;
 
   /* Functional status colours */
-  --color-success: #0E9F6E;
-  --color-warning: #D97706;
-  --color-danger: #DC2626;
-  --color-info: #0284C7;
+  --color-success: #14805E;
+  --color-warning: #B85C09;
+  --color-danger: #C7354F;
+  --color-info: #315ED6;
 
   /* -rgb twins consumed by Tailwind */
-  --color-canvas-rgb: 246 247 249;
+  --color-canvas-rgb: 248 245 255;
   --color-surface-rgb: 255 255 255;
-  --color-surface-2-rgb: 238 241 245;
-  --color-line-rgb: 225 229 236;
-  --color-ink-rgb: 15 21 34;
-  --color-muted-rgb: 93 102 119;
-  --color-brand-rgb: 15 118 110;
-  --color-brand-strong-rgb: 17 94 89;
-  --color-brand-soft-rgb: 204 251 241;
+  --color-surface-2-rgb: 244 240 252;
+  --color-line-rgb: 231 223 242;
+  --color-ink-rgb: 33 20 59;
+  --color-muted-rgb: 112 103 130;
+  --color-brand-rgb: 112 71 235;
+  --color-brand-strong-rgb: 56 32 107;
+  --color-brand-soft-rgb: 237 229 255;
   --color-on-brand-rgb: 255 255 255;
-  --color-accent-rgb: 242 107 79;
-  --color-accent-ink-rgb: 163 59 38;
-  --color-ring-rgb: 15 118 110;
-  --color-success-rgb: 14 159 110;
-  --color-warning-rgb: 217 119 6;
-  --color-danger-rgb: 220 38 38;
-  --color-info-rgb: 2 132 199;
+  --color-accent-rgb: 182 155 255;
+  --color-accent-ink-rgb: 75 45 145;
+  --color-ring-rgb: 139 92 246;
+  --color-success-rgb: 20 128 94;
+  --color-warning-rgb: 184 92 9;
+  --color-danger-rgb: 199 53 79;
+  --color-info-rgb: 49 94 214;
 
   /* Shape */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
+  --radius-sm: 9px;
+  --radius-md: 13px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
 
-  /* Elevation — tinted by ink, never by brand */
+  /* Elevation — deep-purple ambient shadow keeps white surfaces crisp. */
   --shadow-1:
     0 1px 2px rgb(var(--color-ink-rgb) / 0.04),
-    0 2px 8px -4px rgb(var(--color-ink-rgb) / 0.06);
+    0 6px 16px -10px rgb(var(--color-ink-rgb) / 0.12);
   --shadow-2:
-    0 2px 6px rgb(var(--color-ink-rgb) / 0.05),
-    0 12px 26px -10px rgb(var(--color-ink-rgb) / 0.11);
+    0 3px 8px rgb(var(--color-ink-rgb) / 0.05),
+    0 16px 32px -14px rgb(var(--color-ink-rgb) / 0.16);
   --shadow-3:
-    0 6px 18px rgb(var(--color-ink-rgb) / 0.08),
-    0 20px 44px -14px rgb(var(--color-ink-rgb) / 0.16);
+    0 8px 20px rgb(var(--color-ink-rgb) / 0.08),
+    0 26px 52px -18px rgb(var(--color-ink-rgb) / 0.2);
   --shadow-4:
     0 14px 34px rgb(var(--color-ink-rgb) / 0.12),
     0 36px 76px -20px rgb(var(--color-ink-rgb) / 0.22);
@@ -105,43 +105,43 @@
 }
 
 .dark {
-  --color-canvas: #0B0E14;
-  --color-surface: #121722;
-  --color-surface-2: #1A2130;
-  --color-line: #262F40;
-  --color-ink: #E9EDF4;
-  --color-muted: #8E98AB;
-  --color-brand: #2DD4BF;
-  --color-brand-strong: #14B8A6;
-  --color-brand-soft: #134E4A;
-  --color-on-brand: #042F2E;
-  --color-accent: #FF8A70;
-  --color-accent-ink: #FF8A70;
-  --color-ring: #2DD4BF;
-  --color-overlay-rgb: 11 14 20;
+  --color-canvas: #130C24;
+  --color-surface: #21143B;
+  --color-surface-2: #2B1B4B;
+  --color-line: #453264;
+  --color-ink: #F5F0FF;
+  --color-muted: #BBB0CD;
+  --color-brand: #A78BFA;
+  --color-brand-strong: #C4B5FD;
+  --color-brand-soft: #38206B;
+  --color-on-brand: #21143B;
+  --color-accent: #B69BFF;
+  --color-accent-ink: #DCD1FF;
+  --color-ring: #C4B5FD;
+  --color-overlay-rgb: 19 12 36;
 
-  --color-success: #34D399;
-  --color-warning: #FBBF24;
-  --color-danger: #F87171;
-  --color-info: #38BDF8;
+  --color-success: #43D2A3;
+  --color-warning: #F6B65D;
+  --color-danger: #FF8BA0;
+  --color-info: #91ADFF;
 
-  --color-canvas-rgb: 11 14 20;
-  --color-surface-rgb: 18 23 34;
-  --color-surface-2-rgb: 26 33 48;
-  --color-line-rgb: 38 47 64;
-  --color-ink-rgb: 233 237 244;
-  --color-muted-rgb: 142 152 171;
-  --color-brand-rgb: 45 212 191;
-  --color-brand-strong-rgb: 20 184 166;
-  --color-brand-soft-rgb: 19 78 74;
-  --color-on-brand-rgb: 4 47 46;
-  --color-accent-rgb: 255 138 112;
-  --color-accent-ink-rgb: 255 138 112;
-  --color-ring-rgb: 45 212 191;
-  --color-success-rgb: 52 211 153;
-  --color-warning-rgb: 251 191 36;
-  --color-danger-rgb: 248 113 113;
-  --color-info-rgb: 56 189 248;
+  --color-canvas-rgb: 19 12 36;
+  --color-surface-rgb: 33 20 59;
+  --color-surface-2-rgb: 43 27 75;
+  --color-line-rgb: 69 50 100;
+  --color-ink-rgb: 245 240 255;
+  --color-muted-rgb: 187 176 205;
+  --color-brand-rgb: 167 139 250;
+  --color-brand-strong-rgb: 196 181 253;
+  --color-brand-soft-rgb: 56 32 107;
+  --color-on-brand-rgb: 33 20 59;
+  --color-accent-rgb: 182 155 255;
+  --color-accent-ink-rgb: 220 209 255;
+  --color-ring-rgb: 196 181 253;
+  --color-success-rgb: 67 210 163;
+  --color-warning-rgb: 246 182 93;
+  --color-danger-rgb: 255 139 160;
+  --color-info-rgb: 145 173 255;
 
   /* Lighter top borders instead of heavy dark-mode shadows */
   --shadow-1:
@@ -249,6 +249,38 @@
   --color-ring-rgb: var(--color-brand-rgb);
 }
 
+/* Role scopes preserve their functional identity without fragmenting the visual system. */
+.palette-core,
+.palette-admin,
+.palette-org,
+.palette-candidate,
+.palette-exam,
+.palette-results,
+.palette-proctor {
+  --color-brand-rgb: 112 71 235;
+  --color-brand-strong-rgb: 56 32 107;
+  --color-brand-soft-rgb: 237 229 255;
+  --color-accent-rgb: 182 155 255;
+  --color-accent-ink-rgb: 75 45 145;
+  --color-on-brand-rgb: 255 255 255;
+  --color-ring-rgb: 139 92 246;
+}
+.dark .palette-core,
+.dark .palette-admin,
+.dark .palette-org,
+.dark .palette-candidate,
+.dark .palette-exam,
+.dark .palette-results,
+.dark .palette-proctor {
+  --color-brand-rgb: 167 139 250;
+  --color-brand-strong-rgb: 196 181 253;
+  --color-brand-soft-rgb: 56 32 107;
+  --color-accent-rgb: 182 155 255;
+  --color-accent-ink-rgb: 220 209 255;
+  --color-on-brand-rgb: 33 20 59;
+  --color-ring-rgb: 196 181 253;
+}
+
 @property --angle {
   syntax: '<angle>';
   inherits: false;
@@ -271,9 +303,11 @@ html {
 body {
   margin: 0;
   background-color: var(--color-canvas);
-  /* One static paper-grain + fine dot grid layer, masked toward the top */
-  background-image: radial-gradient(rgb(var(--color-ink-rgb) / 0.045) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-image:
+    radial-gradient(circle at 86% -10%, rgb(var(--color-brand-rgb) / 0.12), transparent 30rem),
+    radial-gradient(circle at -8% 18%, rgb(var(--color-accent-rgb) / 0.13), transparent 26rem),
+    radial-gradient(rgb(var(--color-ink-rgb) / 0.035) 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px;
   background-attachment: fixed;
   color: var(--color-ink);
   font-family: var(--font-sans);
@@ -362,7 +396,7 @@ table,
   position: sticky;
   top: 0;
   z-index: var(--z-header);
-  background: rgb(var(--color-surface-rgb) / 0.8);
+  background: rgb(var(--color-surface-rgb) / 0.84);
   -webkit-backdrop-filter: blur(20px) saturate(140%);
   backdrop-filter: blur(20px) saturate(140%);
   box-shadow:
@@ -372,7 +406,7 @@ table,
 
 .shell-brand-mark {
   position: relative;
-  background: var(--color-brand);
+  background: linear-gradient(135deg, #8B5CF6 0%, var(--color-brand) 52%, var(--color-brand-strong) 100%);
   color: var(--color-on-brand);
   box-shadow: var(--shadow-1);
 }
@@ -410,11 +444,12 @@ table,
 }
 
 .shell-sidebar {
-  background: var(--color-surface);
+  background: rgb(var(--color-surface-rgb) / 0.88);
+  border-right-color: rgb(var(--color-line-rgb) / 0.8);
   transition: width var(--dur-3) var(--ease-out-expo);
 }
 .shell-sidebar nav {
-  background: var(--color-surface);
+  background: transparent;
 }
 
 .shell-eyebrow {
@@ -531,7 +566,7 @@ table,
   .guidelines-hero,
   .admin-login-card,
   .modal-panel {
-    background: var(--color-surface);
+    background: linear-gradient(145deg, rgb(var(--color-surface-rgb) / 0.98), rgb(var(--color-surface-rgb) / 0.92));
     border: 1px solid var(--color-line);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-1);
@@ -548,7 +583,7 @@ table,
   .home-rank-card:hover,
   .guideline-section:hover,
   .guidelines-hero:hover {
-    border-color: color-mix(in srgb, var(--color-brand) 30%, var(--color-line));
+    border-color: color-mix(in srgb, var(--color-brand) 34%, var(--color-line));
     box-shadow: var(--shadow-2);
     transform: translateY(-2px);
   }
@@ -558,7 +593,7 @@ table,
     @apply w-full border border-line px-3.5 py-2 text-sm text-ink;
     min-height: 40px;
     border-radius: var(--radius-md);
-    background: var(--color-surface-2);
+    background: color-mix(in srgb, var(--color-surface-2) 82%, var(--color-surface));
     transition:
       background-color var(--dur-2) var(--ease-in-out),
       border-color var(--dur-2) var(--ease-in-out),
@@ -649,13 +684,13 @@ table,
     @apply pointer-events-none cursor-not-allowed opacity-55;
   }
   .ui-button-primary {
-    background: var(--color-brand);
+    background: linear-gradient(135deg, #8B5CF6 0%, var(--color-brand) 55%, var(--color-brand-strong) 100%);
     color: var(--color-on-brand);
     box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.14);
     overflow: hidden;
   }
   .ui-button-primary:hover:not(:disabled) {
-    background: var(--color-brand-strong);
+    background: linear-gradient(135deg, #9B78FF 0%, #7047EB 45%, var(--color-brand-strong) 100%);
     box-shadow: var(--shadow-2), inset 0 1px 0 rgb(255 255 255 / 0.14);
   }
   .ui-button-primary::after {
@@ -671,7 +706,7 @@ table,
     transform: translateX(120%);
   }
   .ui-button-secondary {
-    background: var(--color-surface);
+    background: rgb(var(--color-surface-rgb) / 0.82);
     border-color: var(--color-line);
     color: var(--color-ink);
     box-shadow: var(--shadow-1);
@@ -682,12 +717,12 @@ table,
     box-shadow: var(--shadow-2);
   }
   .ui-button-outline {
-    background: transparent;
+    background: rgb(var(--color-brand-soft-rgb) / 0.28);
     border-color: color-mix(in srgb, var(--color-brand) 40%, var(--color-line));
     color: var(--color-brand);
   }
   .ui-button-outline:hover:not(:disabled) {
-    background: var(--color-brand-soft);
+    background: rgb(var(--color-brand-soft-rgb) / 0.7);
   }
   .ui-button-ghost {
     background: transparent;
@@ -802,7 +837,12 @@ table,
     animation-delay: var(--stagger, 0ms);
   }
   .admin-metric-card::before {
-    content: none;
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3px;
+    background: linear-gradient(90deg, #8B5CF6, var(--color-brand), rgb(var(--color-accent-rgb) / 0.7));
+    opacity: 0.9;
   }
   .admin-metric-icon {
     @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl;
