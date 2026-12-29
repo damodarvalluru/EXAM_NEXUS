@@ -260,6 +260,8 @@ export function CandidatePortalPage() {
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [receipt, setReceipt] = useState<SubmitReceipt | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'pdf' | null>(null);
   const expiredSettledRef = useRef<string | null>(null);
   const [sessionConflict, setSessionConflict] = useState(false);
 
@@ -847,19 +849,47 @@ export function CandidatePortalPage() {
               <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   variant="secondary"
+                  disabled={downloadingFormat !== null}
                   onClick={() => {
                     if (!attemptId) return;
+                    setDownloadingFormat('xlsx');
+                    setDownloadError(null);
                     void apiDownloadFile(`/candidate/attempts/${encodeURIComponent(attemptId)}/result/download`, {
                       defaultFileName: 'my-exam-result.xlsx',
-                    }).then(({ blob, fileName }) => saveBlobAsFile(blob, fileName));
+                    })
+                      .then(({ blob, fileName }) => saveBlobAsFile(blob, fileName))
+                      .catch((error) => setDownloadError(error instanceof Error ? error.message : 'Unable to download Excel scorecard'))
+                      .finally(() => setDownloadingFormat(null));
                   }}
                 >
-                  Download scorecard (.xlsx)
+                  {downloadingFormat === 'xlsx' ? 'Preparing Excel…' : 'Download scorecard (.xlsx)'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={downloadingFormat !== null}
+                  onClick={() => {
+                    if (!attemptId) return;
+                    setDownloadingFormat('pdf');
+                    setDownloadError(null);
+                    void apiDownloadFile(`/candidate/attempts/${encodeURIComponent(attemptId)}/result/download-pdf`, {
+                      defaultFileName: 'my-exam-result.pdf',
+                    })
+                      .then(({ blob, fileName }) => saveBlobAsFile(blob, fileName))
+                      .catch((error) => setDownloadError(error instanceof Error ? error.message : 'Unable to download PDF scorecard'))
+                      .finally(() => setDownloadingFormat(null));
+                  }}
+                >
+                  {downloadingFormat === 'pdf' ? 'Preparing PDF…' : 'Download PDF'}
                 </Button>
                 <Button variant="ghost" onClick={() => window.print()}>
-                  Print / Save PDF
+                  Print
                 </Button>
               </div>
+              {downloadError && (
+                <p className="rounded-lg border border-danger/20 bg-danger/[0.06] px-3 py-2 text-xs text-danger">
+                  {downloadError}
+                </p>
+              )}
               <CandidateResultCard result={result.data} />
             </div>
           ) : resultPending ? (

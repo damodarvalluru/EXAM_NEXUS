@@ -179,7 +179,6 @@ export class ExaminationsService {
       });
     }
     // Ensure bank belongs to tenant.
-    await this.listQuestions(tenantId, bankId).then(() => undefined).catch(() => undefined);
     const bank = await this.prisma.withTenant(tenantId, (tx) =>
       tx.questionBank.findFirst({ where: { id: bankId, tenantId } }),
     );

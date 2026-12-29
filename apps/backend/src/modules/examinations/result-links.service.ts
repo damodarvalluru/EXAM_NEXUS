@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import ExcelJS from 'exceljs';
 import { Prisma, type ResultLink } from '@prisma/client';
 import {
@@ -49,6 +50,7 @@ export class ResultLinksService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     @Optional() private readonly rateLimit?: RateLimitService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   private async consumePublicRateLimit(
@@ -707,12 +709,19 @@ export class ResultLinksService {
   ): Promise<{ buffer: Buffer; fileName: string }> {
     await this.consumePublicRateLimit('public-result-download-pdf', token, clientIp, 10, 600);
     const data = await this.resolvePublicResult(token, rawIdentifier, organisationId);
+    const origin = (
+      this.config?.get<string>('app.webPublicUrl') ||
+      this.config?.get<string[]>('app.corsOrigins')?.[0] ||
+      'http://localhost:5173'
+    ).replace(/\/+$/, '');
+    const verificationUrl = `${origin}/results/${encodeURIComponent(token)}`;
     return ResultLinksService.renderCandidateScorecardPdf(
       data.link.organisationName,
       data.candidate.name,
       data.candidate.matchedIdentifierLabel,
       data.candidate.matchedIdentifierValue,
       data.result,
+      verificationUrl,
     );
   }
 
@@ -722,6 +731,7 @@ export class ResultLinksService {
     identifierLabel: string,
     identifierValue: string,
     result: CandidateResultView,
+    verificationUrl?: string | null,
   ): Promise<{ buffer: Buffer; fileName: string }> {
     const vis = result.visibleFields;
     const metrics: Array<{ label: string; value: string }> = [];
@@ -742,7 +752,10 @@ export class ResultLinksService {
       publishedAt: result.publishedAt ?? null,
       metrics,
       subjects: (!vis || vis.showSubjectWiseMarks) ? (result.subjectBreakdown ?? null) : null,
-      verificationNote: 'This scorecard was generated server-side by ExamNexus from published result records.',
+      verificationUrl: verificationUrl ?? null,
+      verificationNote: verificationUrl
+        ? 'Scan the QR code to verify this result against the issuing organisation’s portal.'
+        : 'This scorecard was generated server-side by ExamNexus from published result records.',
     });
     return { buffer, fileName: `Result_${safeTitle}_${safeId}.pdf` };
   }

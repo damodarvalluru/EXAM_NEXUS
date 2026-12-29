@@ -42,7 +42,11 @@ export class CertificatesService {
 
   private renderPdf(row: CertificateWithRelations): { data: Buffer; fileName: string } {
     const view = this.toView(row);
-    const origin = this.config?.get<string[]>('app.corsOrigins')?.[0] ?? 'http://localhost:5173';
+    const origin = (
+      this.config?.get<string>('app.webPublicUrl') ||
+      this.config?.get<string[]>('app.corsOrigins')?.[0] ||
+      'http://localhost:5173'
+    ).replace(/\/+$/, '');
     const verifyUrl = `${origin}/verify-certificate?code=${encodeURIComponent(view.verificationCode)}`;
     const data = buildCertificatePdf(
       [

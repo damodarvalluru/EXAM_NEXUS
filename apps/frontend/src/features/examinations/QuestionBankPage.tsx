@@ -228,7 +228,26 @@ export function QuestionBankPage() {
   });
 
   const saveAiDrafts = useMutation({
-    mutationFn: () => apiPost(`/examinations/question-banks/${selectedBankId}/questions`, { questions: aiDrafts ?? [] }),
+    mutationFn: () => {
+      const sanitized = (aiDrafts ?? []).map((draft) => ({
+        type: draft.type,
+        prompt: String(draft.prompt ?? '').trim(),
+        marks: Number(draft.marks ?? 1),
+        negativeMarks: Number(draft.negativeMarks ?? 0),
+        difficulty: draft.difficulty,
+        ...(draft.explanation ? { explanation: String(draft.explanation) } : {}),
+        ...(Array.isArray(draft.tags) ? { tags: draft.tags.map(String) } : {}),
+        options: Array.isArray(draft.options)
+          ? draft.options.map((opt: { label: string; content: string; isCorrect?: boolean; position?: number }, idx: number) => ({
+              label: String(opt.label),
+              content: String(opt.content),
+              isCorrect: Boolean(opt.isCorrect),
+              position: typeof opt.position === 'number' ? opt.position : idx,
+            }))
+          : [],
+      }));
+      return apiPost(`/examinations/question-banks/${selectedBankId}/questions`, { questions: sanitized });
+    },
     onSuccess: async () => {
       setAiDrafts(null);
       setAiTopic('');
@@ -272,7 +291,10 @@ export function QuestionBankPage() {
     updateQuestion.error ??
     deleteQuestion.error ??
     previewImport.error ??
-    confirmImport.error;
+    confirmImport.error ??
+    generateAi.error ??
+    saveAiDrafts.error ??
+    exportBank.error;
 
   const isChoice = OPTION_CHOICE_TYPES.has(question.type);
   const isFillBlank = question.type === QuestionType.FILL_BLANK;
@@ -352,8 +374,17 @@ export function QuestionBankPage() {
                     </div>
                     {aiDrafts.map((d, i) => (
                       <div key={i} className="rounded border border-line bg-surface p-2">
-                        <p className="font-medium">{i + 1}. {d.prompt}</p>
-                        <p className="mt-1 text-[11px] text-muted">{d.type} ? {d.difficulty} ? {d.marks} marks</p>
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-medium">{i + 1}. {d.prompt}</p>
+                          <button
+                            type="button"
+                            className="shrink-0 text-[11px] font-medium text-danger hover:underline"
+                            onClick={() => setAiDrafts((curr) => (curr ? curr.filter((_, idx) => idx !== i) : null))}
+                          >
+                            Discard
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[11px] text-muted">{d.type} · {d.difficulty} · {d.marks} marks</p>
                       </div>
                     ))}
                     <p className="text-[11px] text-muted">Review/edit questions after saving before using them in an exam.</p>
