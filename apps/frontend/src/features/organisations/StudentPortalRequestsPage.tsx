@@ -91,7 +91,11 @@ export function StudentPortalRequestsPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-ink">
-                    {item.requestType === 'ENROLMENT' ? 'Enrolment request' : 'Student access issue'}
+                    {item.requestType === 'ENROLMENT'
+                      ? 'Enrolment request'
+                      : item.requestType === 'REEVALUATION'
+                        ? 'Re-evaluation request'
+                        : 'Student access issue'}
                   </h2>
                   <p className="mt-1 text-xs text-muted">
                     {item.examinationTitle} · {new Date(item.createdAt).toLocaleString()}
@@ -133,6 +137,14 @@ export function StudentPortalRequestsPage() {
                     className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-xs font-medium text-ink no-underline hover:bg-surface"
                   >
                     {item.candidateId ? 'Open candidate record' : 'Create candidate'}
+                  </Link>
+                )}
+                {item.requestType === 'REEVALUATION' && (
+                  <Link
+                    to="/org/evaluations"
+                    className="inline-flex items-center rounded-lg border border-line px-3 py-2 text-xs font-medium text-ink no-underline hover:bg-surface"
+                  >
+                    Open evaluation queue
                   </Link>
                 )}
                 {item.status === 'OPEN' && (

@@ -1,4 +1,4 @@
-import { IsArray, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 
 export class PlatformAdminQueryDto extends PaginationDto {
@@ -21,7 +21,7 @@ export class UpdateIncidentDto {
 
   @IsOptional() @IsString() @MaxLength(36) assignee?: string;
   @IsOptional() @IsString() @MaxLength(4000) notes?: string;
-  @IsArray() @IsString({ each: true }) @MaxLength(20) responseActions?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) responseActions?: string[];
 }
 
 export class CreateSupportTicketDto {

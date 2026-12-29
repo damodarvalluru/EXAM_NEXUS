@@ -76,7 +76,7 @@ function FilterBar({
         onChange={(event) => { filters.setOutcome(event.target.value); filters.setPage(1); }}
       >
         <option value="">All outcomes</option>
-        {['SUCCESS', 'FAILURE', 'DENIED', 'ERROR', 'MFA_REQUIRED'].map((value) => <option key={value} value={value}>{value}</option>)}
+        {['SUCCESS', 'FAILURE', 'DENIED', 'ERROR'].map((value) => <option key={value} value={value}>{value}</option>)}
       </select>
       {showAction && (
         <input

@@ -262,6 +262,9 @@ export function CandidatePortalPage() {
   const [receipt, setReceipt] = useState<SubmitReceipt | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'pdf' | null>(null);
+  const [reevalOpen, setReevalOpen] = useState(false);
+  const [reevalReason, setReevalReason] = useState('');
+  const [reevalNotice, setReevalNotice] = useState<string | null>(null);
   const expiredSettledRef = useRef<string | null>(null);
   const [sessionConflict, setSessionConflict] = useState(false);
 
@@ -371,6 +374,19 @@ export function CandidatePortalPage() {
       void result.refetch();
       void queryClient.invalidateQueries({ queryKey: ['candidate', 'attempts'] });
       void queryClient.invalidateQueries({ queryKey: ['candidate', 'exams'] });
+    },
+  });
+
+  const requestReeval = useMutation({
+    mutationFn: () =>
+      apiPost<{ id: string; status: string }>(
+        `/candidate/attempts/${encodeURIComponent(attemptId ?? '')}/result/reevaluation`,
+        { reason: reevalReason.trim() },
+      ),
+    onSuccess: () => {
+      setReevalOpen(false);
+      setReevalReason('');
+      setReevalNotice('Re-evaluation request submitted to your organisation for review.');
     },
   });
 
@@ -884,7 +900,51 @@ export function CandidatePortalPage() {
                 <Button variant="ghost" onClick={() => window.print()}>
                   Print
                 </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setReevalNotice(null);
+                    setReevalOpen((open) => !open);
+                  }}
+                >
+                  Request re-evaluation
+                </Button>
               </div>
+              {reevalNotice && (
+                <p className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+                  {reevalNotice}
+                </p>
+              )}
+              {reevalOpen && (
+                <div className="space-y-3 rounded-xl border border-line bg-surface-2/60 p-4">
+                  <label className="block space-y-1 text-xs font-medium text-ink" htmlFor="reeval-reason">
+                    Reason for re-evaluation request
+                    <textarea
+                      id="reeval-reason"
+                      className="input mt-1 w-full"
+                      rows={3}
+                      value={reevalReason}
+                      onChange={(event) => setReevalReason(event.target.value)}
+                      placeholder="Explain which question(s) or evaluation you would like reviewed (minimum 10 characters)."
+                    />
+                  </label>
+                  {requestReeval.isError && (
+                    <p className="text-xs text-danger">
+                      {requestReeval.error instanceof Error ? requestReeval.error.message : 'Could not submit re-evaluation request.'}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      loading={requestReeval.isPending}
+                      disabled={reevalReason.trim().length < 10 || requestReeval.isPending}
+                      onClick={() => requestReeval.mutate()}
+                    >
+                      Submit request
+                    </Button>
+                    <Button variant="ghost" onClick={() => setReevalOpen(false)}>Cancel</Button>
+                  </div>
+                </div>
+              )}
               {downloadError && (
                 <p className="rounded-lg border border-danger/20 bg-danger/[0.06] px-3 py-2 text-xs text-danger">
                   {downloadError}

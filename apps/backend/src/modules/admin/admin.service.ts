@@ -107,7 +107,11 @@ export class AdminService {
         tx.securityAlert.count({ where: { status: 'OPEN', severity: 'CRITICAL' } }),
         tx.securityIncident.count({ where: { status: 'OPEN' } }),
         tx.authenticationEvent.count({ where: { createdAt: { gte: dayAgo } } }),
-        tx.authenticationEvent.groupBy({ by: ['outcome'], _count: { _all: true } }),
+        tx.authenticationEvent.groupBy({
+          by: ['outcome'],
+          where: { createdAt: { gte: dayAgo } },
+          _count: { _all: true },
+        }),
         tx.auditLog.count({ where: { createdAt: { gte: dayAgo } } }),
       ]);
 

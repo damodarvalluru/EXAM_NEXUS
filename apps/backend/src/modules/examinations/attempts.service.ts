@@ -525,6 +525,87 @@ export class AttemptsService {
     });
   }
 
+  async requestReevaluation(
+    tenantId: string,
+    attemptId: string,
+    reason: string,
+    principal: Principal | null,
+    request: RequestWithContext,
+  ): Promise<{ id: string; status: 'OPEN'; createdAt: string }> {
+    const candidateId = await this.candidateIdFor(tenantId, principal);
+    const trimmedReason = reason.trim();
+    const created = await this.prisma.withTenant(tenantId, async (tx) => {
+      const attempt = await tx.examinationAttempt.findUnique({
+        where: { id: attemptId },
+        include: {
+          candidate: true,
+          examination: true,
+          results: { orderBy: { version: 'desc' }, take: 1 },
+        },
+      });
+      if (!attempt || attempt.candidateId !== candidateId || attempt.tenantId !== tenantId) {
+        throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Attempt not found' });
+      }
+      const latestResult = attempt.results[0];
+      if (!latestResult || latestResult.status !== 'PUBLISHED') {
+        throw new BadRequestException({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          message: 'Re-evaluation can only be requested for a published result',
+        });
+      }
+      const existingOpen = await tx.studentPortalRequest.findFirst({
+        where: {
+          tenantId,
+          candidateId,
+          examinationId: attempt.examinationId,
+          requestType: 'REEVALUATION',
+          status: 'OPEN',
+        },
+      });
+      if (existingOpen) {
+        throw new ConflictException({
+          code: ERROR_CODES.CONFLICT,
+          message: 'A re-evaluation request for this examination is already open and awaiting review',
+        });
+      }
+      const candidateName = `${attempt.candidate.firstName} ${attempt.candidate.lastName}`.trim() || attempt.candidate.candidateCode;
+      return tx.studentPortalRequest.create({
+        data: {
+          tenantId,
+          examinationId: attempt.examinationId,
+          examinationTitle: attempt.examination.title,
+          candidateId,
+          requestType: 'REEVALUATION',
+          severity: 'MODERATE',
+          candidateName,
+          rollNumber: attempt.candidate.rollNumber ?? null,
+          studentDetails: {
+            attemptId: attempt.id,
+            resultId: latestResult.id,
+            currentScore: String(latestResult.score),
+            maxScore: String(latestResult.maxScore),
+            email: attempt.candidate.email,
+          } as Prisma.InputJsonValue,
+          query: trimmedReason,
+          status: 'OPEN',
+        },
+      });
+    });
+
+    await this.audit.record({
+      actorUserId: principal?.userId,
+      actorEmail: principal?.email,
+      tenantId,
+      action: 'result.reevaluation_requested',
+      resourceType: 'student_portal_request',
+      resourceId: created.id,
+      newValues: { attemptId, reasonLength: trimmedReason.length },
+      request,
+    });
+
+    return { id: created.id, status: 'OPEN', createdAt: created.createdAt.toISOString() };
+  }
+
   // -------------------------------------------------------------------------
   // Internal helpers
   // -------------------------------------------------------------------------

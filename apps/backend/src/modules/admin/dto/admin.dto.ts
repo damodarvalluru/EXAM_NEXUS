@@ -24,8 +24,7 @@ export class AdminQueryDto extends PaginationDto {
   status?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(120)
+  @IsIn(['SUCCESS', 'FAILURE', 'DENIED', 'ERROR'])
   outcome?: string;
 
   @IsOptional()

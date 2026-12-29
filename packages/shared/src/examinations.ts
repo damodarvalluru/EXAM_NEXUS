@@ -194,7 +194,7 @@ export interface StudentIssueNotificationInput {
 
 export interface StudentPortalRequestView {
   id: string;
-  requestType: 'ENROLMENT' | 'ISSUE';
+  requestType: 'ENROLMENT' | 'ISSUE' | 'REEVALUATION';
   severity: 'MODERATE' | 'HIGH';
   examinationId: string | null;
   examinationTitle: string;

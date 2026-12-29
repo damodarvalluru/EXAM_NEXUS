@@ -6,7 +6,7 @@ import { CurrentPrincipal } from '../../common/decorators/current-principal.deco
 import { TenantScoped } from '../../common/decorators/tenant-scoped.decorator';
 import type { RequestWithContext } from '../../common/middleware/request-context.middleware';
 import { AttemptsService } from './attempts.service';
-import { SaveAnswerDto, SubmitAttemptDto } from './dto/examination.dto';
+import { RequestReevaluationDto, SaveAnswerDto, SubmitAttemptDto } from './dto/examination.dto';
 import { ResultLinksService } from './result-links.service';
 
 /** Candidate-facing examination portal. Access is tied to the linked candidate profile. */
@@ -114,5 +114,16 @@ export class CandidateController {
     response.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     response.setHeader('Cache-Control', 'no-store');
     response.send(buffer);
+  }
+
+  @Post('attempts/:attemptId/result/reevaluation')
+  @ApiOperation({ summary: 'Submit a candidate re-evaluation request for a published result' })
+  requestReevaluation(
+    @Param('attemptId') attemptId: string,
+    @Body() dto: RequestReevaluationDto,
+    @CurrentPrincipal() principal: Principal,
+    @Req() request: RequestWithContext,
+  ) {
+    return this.attempts.requestReevaluation(principal.tenantId!, attemptId, dto.reason, principal, request);
   }
 }

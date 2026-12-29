@@ -561,3 +561,10 @@ export class SubmitAttemptDto {
   @IsString()
   clientTime?: string;
 }
+
+export class RequestReevaluationDto {
+  @IsString()
+  @MinLength(10)
+  @MaxLength(2000)
+  reason!: string;
+}
