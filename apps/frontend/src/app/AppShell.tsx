@@ -197,7 +197,17 @@ export function AppShell() {
   };
 
   return (
-    <div className={`min-h-screen bg-canvas text-ink ${paletteClass}`}>
+    <div className={`relative min-h-screen bg-canvas text-ink ${paletteClass}`}>
+      <div
+        aria-hidden="true"
+        className={`app-ambient-bg ${isExamScreen ? 'app-ambient-quiet' : ''}`}
+      >
+        <span className="app-ambient-orb app-ambient-orb-1" />
+        <span className="app-ambient-orb app-ambient-orb-2" />
+        <span className="app-ambient-orb app-ambient-orb-3" />
+        <span className="app-ambient-ring app-ambient-ring-1" />
+        <span className="app-ambient-ring app-ambient-ring-2" />
+      </div>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-brand"

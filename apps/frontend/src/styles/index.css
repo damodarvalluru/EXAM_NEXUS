@@ -104,6 +104,14 @@
   --chart-success: var(--color-success);
   --chart-info: var(--color-info);
   --chart-muted: var(--color-muted);
+
+  /* Coordinated 3-colour edge lighting (Electric Cyan · Royal Violet · Solar Amber) */
+  --edge-c1: #0EA5E9;
+  --edge-c2: #7C3AED;
+  --edge-c3: #F59E0B;
+  --edge-c1-rgb: 14 165 233;
+  --edge-c2-rgb: 124 58 237;
+  --edge-c3-rgb: 245 158 11;
 }
 
 .dark {
@@ -152,6 +160,14 @@
   --shadow-4:
     inset 0 1px 0 rgb(255 255 255 / 0.07),
     0 24px 64px -16px rgb(0 0 0 / 0.62);
+
+  /* Brighter 3-colour edge lighting for dark surfaces */
+  --edge-c1: #22D3EE;
+  --edge-c2: #A78BFA;
+  --edge-c3: #FBBF24;
+  --edge-c1-rgb: 34 211 238;
+  --edge-c2-rgb: 167 139 250;
+  --edge-c3-rgb: 251 191 36;
 }
 
 :root, .palette-core {
@@ -428,13 +444,16 @@ table,
 
 .shell-nav-link {
   position: relative;
-  min-height: 36px;
+  isolation: isolate;
+  min-height: 38px;
   border-radius: var(--radius-md);
   font-size: var(--type-13);
   color: var(--color-muted);
   transition:
     background-color var(--dur-2) var(--ease-in-out),
-    color var(--dur-1) var(--ease-in-out);
+    color var(--dur-1) var(--ease-in-out),
+    box-shadow var(--dur-2) var(--ease-in-out),
+    transform var(--dur-1) var(--ease-out-expo);
 }
 .shell-nav-link::before {
   content: '';
@@ -442,24 +461,69 @@ table,
   left: 0;
   top: 8px;
   bottom: 8px;
-  width: 2px;
+  width: 3px;
   border-radius: 999px;
-  background: var(--color-brand);
+  background: linear-gradient(180deg, var(--edge-c1), var(--edge-c2), var(--edge-c3));
   transform: scaleY(0);
   transform-origin: center;
   transition: transform var(--dur-2) var(--ease-out-expo);
+  z-index: 3;
+}
+.shell-nav-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--angle),
+    var(--edge-c1) 0deg,
+    var(--edge-c2) 120deg,
+    var(--edge-c3) 240deg,
+    var(--edge-c1) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-in-out);
+  z-index: 2;
 }
 .shell-nav-link:hover {
   background: var(--color-surface-2);
   color: var(--color-ink);
+  transform: translateX(2px);
 }
 .shell-nav-link[aria-current='page'] {
-  background: var(--color-brand-soft);
-  color: var(--color-brand);
+  background: linear-gradient(
+    135deg,
+    rgb(var(--edge-c1-rgb) / 0.12),
+    rgb(var(--edge-c2-rgb) / 0.12),
+    rgb(var(--edge-c3-rgb) / 0.08)
+  );
+  color: var(--color-ink);
   font-weight: 600;
+  box-shadow:
+    0 0 0 1px rgb(var(--edge-c2-rgb) / 0.2),
+    0 4px 16px -4px rgb(var(--edge-c1-rgb) / 0.28),
+    0 4px 16px -6px rgb(var(--edge-c2-rgb) / 0.28);
+}
+.dark .shell-nav-link[aria-current='page'] {
+  background: linear-gradient(
+    135deg,
+    rgb(var(--edge-c1-rgb) / 0.18),
+    rgb(var(--edge-c2-rgb) / 0.18),
+    rgb(var(--edge-c3-rgb) / 0.1)
+  );
+  color: #ffffff;
 }
 .shell-nav-link[aria-current='page']::before {
   transform: scaleY(1);
+}
+.shell-nav-link[aria-current='page']::after {
+  opacity: 1;
+  animation: border-angle 4.5s linear infinite;
 }
 
 .shell-nav-phase {
@@ -485,16 +549,52 @@ table,
   border-color: rgb(var(--color-line-rgb) / 0.9);
 }
 .shell-dock-link {
+  position: relative;
+  isolation: isolate;
   border-radius: var(--radius-md);
   color: var(--color-muted);
   transition:
     background-color var(--dur-2) var(--ease-in-out),
-    color var(--dur-1) var(--ease-in-out);
+    color var(--dur-1) var(--ease-in-out),
+    box-shadow var(--dur-2) var(--ease-in-out);
+}
+.shell-dock-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--angle),
+    var(--edge-c1) 0deg,
+    var(--edge-c2) 120deg,
+    var(--edge-c3) 240deg,
+    var(--edge-c1) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-in-out);
 }
 .shell-dock-link[aria-current='page'] {
-  background: var(--color-brand);
-  color: var(--color-on-brand);
-  box-shadow: var(--shadow-1);
+  background: linear-gradient(
+    135deg,
+    rgb(var(--edge-c1-rgb) / 0.14),
+    rgb(var(--edge-c2-rgb) / 0.16),
+    rgb(var(--edge-c3-rgb) / 0.1)
+  );
+  color: var(--color-ink);
+  font-weight: 600;
+  box-shadow: 0 4px 14px -4px rgb(var(--edge-c2-rgb) / 0.35);
+}
+.dark .shell-dock-link[aria-current='page'] {
+  color: #ffffff;
+}
+.shell-dock-link[aria-current='page']::after {
+  opacity: 1;
+  animation: border-angle 4.5s linear infinite;
 }
 .shell-dock-link:hover:not([aria-current='page']) {
   background: var(--color-surface-2);
@@ -519,7 +619,7 @@ table,
    4. COMPONENTS
    ========================================================================== */
 @layer components {
-  /* Shared card recipe — one radius, one shadow, one -2px hover lift */
+  /* Shared card recipe — proper padding, safe containment, 3-colour edge light */
   .premium-card,
   .home-panel,
   .admin-panel,
@@ -529,8 +629,16 @@ table,
   .guideline-section,
   .guidelines-hero,
   .admin-login-card,
-  .modal-panel {
-    background: linear-gradient(145deg, rgb(var(--color-surface-rgb) / 0.98), rgb(var(--color-surface-rgb) / 0.92));
+  .modal-panel,
+  .exam-instructions-box {
+    position: relative;
+    isolation: isolate;
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+    background: linear-gradient(145deg, rgb(var(--color-surface-rgb) / 0.98), rgb(var(--color-surface-rgb) / 0.93));
     border: 1px solid var(--color-line);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-1);
@@ -539,6 +647,69 @@ table,
       box-shadow var(--dur-2) var(--ease-in-out),
       transform var(--dur-2) var(--ease-out-expo);
   }
+  /* Guarantee proper desktop/tablet/mobile internal padding on all large panels */
+  .home-panel {
+    padding: 1.5rem;
+  }
+  @media (min-width: 1024px) {
+    .home-panel {
+      padding: 1.75rem;
+    }
+  }
+  .exam-instructions-box {
+    padding: 1rem 1.25rem;
+  }
+  .exam-instructions-box summary {
+    padding: 0.125rem 0;
+  }
+  .exam-instructions-box p,
+  .home-panel p,
+  .home-panel li,
+  .guideline-section p,
+  .guideline-section h3,
+  .premium-card p,
+  .premium-card li {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .premium-card pre,
+  .home-panel pre,
+  .guideline-section pre {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .premium-card::after,
+  .home-panel::after,
+  .admin-panel::after,
+  .admin-metric-card::after,
+  .home-procedure-card::after,
+  .home-rank-card::after,
+  .guideline-section::after,
+  .guidelines-hero::after,
+  .admin-login-card::after,
+  .modal-panel::after,
+  .exam-instructions-box::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.5px;
+    background: conic-gradient(
+      from var(--angle),
+      var(--edge-c1) 0deg,
+      var(--edge-c2) 120deg,
+      var(--edge-c3) 240deg,
+      var(--edge-c1) 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+    opacity: 0.42;
+    animation: border-angle 8s linear infinite;
+    transition: opacity var(--dur-2) var(--ease-in-out);
+  }
   .premium-card:hover,
   .home-panel:hover,
   .admin-panel:hover,
@@ -546,10 +717,90 @@ table,
   .home-procedure-card:hover,
   .home-rank-card:hover,
   .guideline-section:hover,
-  .guidelines-hero:hover {
-    border-color: color-mix(in srgb, var(--color-brand) 34%, var(--color-line));
-    box-shadow: var(--shadow-2);
+  .guidelines-hero:hover,
+  .exam-instructions-box:hover {
+    border-color: rgb(var(--edge-c2-rgb) / 0.35);
+    box-shadow:
+      var(--shadow-2),
+      0 8px 28px -12px rgb(var(--edge-c1-rgb) / 0.28),
+      0 8px 28px -14px rgb(var(--edge-c2-rgb) / 0.26);
     transform: translateY(-2px);
+  }
+  .premium-card:hover::after,
+  .home-panel:hover::after,
+  .admin-panel:hover::after,
+  .admin-metric-card:hover::after,
+  .home-procedure-card:hover::after,
+  .home-rank-card:hover::after,
+  .guideline-section:hover::after,
+  .guidelines-hero:hover::after,
+  .exam-instructions-box:hover::after {
+    opacity: 0.95;
+  }
+
+  /* Stronger luminous 3-colour edge for Overview info/metric boxes */
+  .overview-glow-card {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+  }
+  .overview-glow-card::after {
+    opacity: 0.8 !important;
+    padding: 1.75px;
+    animation: border-angle 5.5s linear infinite;
+  }
+  .overview-glow-card:hover {
+    transform: translateY(-3px);
+    box-shadow:
+      var(--shadow-3),
+      0 12px 32px -12px rgb(var(--edge-c1-rgb) / 0.36),
+      0 12px 32px -14px rgb(var(--edge-c3-rgb) / 0.28);
+  }
+
+  /* Subtle 3-colour inner spotlight on instruction sub-boxes */
+  .instruction-item-box {
+    position: relative;
+    isolation: isolate;
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 1.125rem 1.25rem;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--color-line);
+    background: var(--color-surface-2);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    transition:
+      transform var(--dur-2) var(--ease-out-expo),
+      box-shadow var(--dur-2) var(--ease-in-out),
+      border-color var(--dur-2) var(--ease-in-out);
+  }
+  .instruction-item-box::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.25px;
+    background: conic-gradient(
+      from var(--angle),
+      var(--edge-c1) 0deg,
+      var(--edge-c2) 120deg,
+      var(--edge-c3) 240deg,
+      var(--edge-c1) 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    opacity: 0.32;
+    animation: border-angle 9s linear infinite;
+    transition: opacity var(--dur-2) var(--ease-in-out);
+  }
+  .instruction-item-box:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 22px -12px rgb(var(--edge-c2-rgb) / 0.3);
+  }
+  .instruction-item-box:hover::after {
+    opacity: 0.9;
   }
 
   /* Inputs */
@@ -708,6 +959,7 @@ table,
   /* Home & guidelines */
   .home-hero {
     position: relative;
+    isolation: isolate;
     overflow: hidden;
     border: 1px solid var(--color-line);
     border-radius: var(--radius-xl);
@@ -715,6 +967,27 @@ table,
     box-shadow: var(--shadow-2);
     background-image: radial-gradient(rgb(var(--color-brand-rgb) / 0.04) 1px, transparent 1px);
     background-size: 24px 24px;
+  }
+  .home-hero::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.75px;
+    background: conic-gradient(
+      from var(--angle),
+      var(--edge-c1) 0deg,
+      var(--edge-c2) 120deg,
+      var(--edge-c3) 240deg,
+      var(--edge-c1) 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 2;
+    opacity: 0.72;
+    animation: border-angle 7s linear infinite;
   }
   .home-primary-action {
     @apply inline-flex items-center justify-center gap-2 px-5 text-sm font-semibold no-underline;
@@ -794,7 +1067,7 @@ table,
     z-index: 0;
   }
 
-  /* Admin metric cards — seal-ring arc replaces the top gradient bar */
+  /* Admin metric cards — 3-colour top shimmer + tracing edge */
   .admin-metric-card {
     @apply relative overflow-hidden p-5;
     animation: stagger-in var(--dur-3) var(--ease-out-expo) both;
@@ -805,8 +1078,11 @@ table,
     position: absolute;
     inset: 0 0 auto;
     height: 3px;
-    background: linear-gradient(90deg, var(--color-brand), rgb(var(--color-accent-rgb) / 0.85));
-    opacity: 0.9;
+    background: linear-gradient(90deg, var(--edge-c1), var(--edge-c2), var(--edge-c3));
+    background-size: 200% 100%;
+    animation: edge-flow 4s linear infinite;
+    opacity: 0.95;
+    z-index: 3;
   }
   .admin-metric-icon {
     @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl;
@@ -1458,6 +1734,197 @@ canvas {
 @keyframes mesh-drift {
   0% { background-position: 0% 0%, 100% 100%, 0 0; }
   100% { background-position: 100% 70%, 0% 30%, 24px 24px; }
+}
+@keyframes edge-flow {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+@keyframes float-orb-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(38px, -28px, 0) scale(1.08); }
+}
+@keyframes float-orb-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-34px, 26px, 0) scale(1.1); }
+}
+@keyframes float-orb-c {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(24px, 32px, 0) rotate(12deg); }
+}
+@keyframes spin-slow-3d {
+  0% { transform: rotateX(62deg) rotateZ(0deg); }
+  100% { transform: rotateX(62deg) rotateZ(360deg); }
+}
+@keyframes cube-drift {
+  0%, 100% { transform: perspective(700px) rotateX(18deg) rotateY(-22deg) translateY(0); }
+  50% { transform: perspective(700px) rotateX(26deg) rotateY(18deg) translateY(-8px); }
+}
+
+/* ==========================================================================
+   6B. APPLICATION AMBIENT BACKGROUND & 3D EXAM BANNER
+   ========================================================================== */
+.app-ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.app-ambient-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  opacity: 0.14;
+  will-change: transform;
+}
+.dark .app-ambient-orb {
+  opacity: 0.18;
+}
+.app-ambient-orb-1 {
+  top: -8rem;
+  left: -6rem;
+  width: 26rem;
+  height: 26rem;
+  background: var(--edge-c1);
+  animation: float-orb-a 20s var(--ease-in-out) infinite;
+}
+.app-ambient-orb-2 {
+  top: 28%;
+  right: -8rem;
+  width: 28rem;
+  height: 28rem;
+  background: var(--edge-c2);
+  animation: float-orb-b 24s var(--ease-in-out) infinite;
+}
+.app-ambient-orb-3 {
+  bottom: -9rem;
+  left: 26%;
+  width: 24rem;
+  height: 24rem;
+  background: var(--edge-c3);
+  animation: float-orb-c 22s var(--ease-in-out) infinite;
+}
+.app-ambient-ring {
+  position: absolute;
+  border-radius: 9999px;
+  border: 1px solid rgb(var(--edge-c2-rgb) / 0.14);
+  will-change: transform;
+}
+.app-ambient-ring-1 {
+  top: 12%;
+  right: 8%;
+  width: 22rem;
+  height: 22rem;
+  animation: spin-slow-3d 34s linear infinite;
+}
+.app-ambient-ring-2 {
+  bottom: 10%;
+  left: 6%;
+  width: 16rem;
+  height: 16rem;
+  border-color: rgb(var(--edge-c1-rgb) / 0.16);
+  animation: spin-slow-3d 28s linear infinite reverse;
+}
+.app-ambient-quiet .app-ambient-orb {
+  opacity: 0.05;
+  animation: none;
+}
+.app-ambient-quiet .app-ambient-ring {
+  display: none;
+}
+
+/* Modern 3D Exam Section Banner & Exam Cards */
+.exam-hero-3d {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-line);
+  padding: 1.5rem 1.75rem;
+  background:
+    radial-gradient(circle at 85% 20%, rgb(var(--edge-c1-rgb) / 0.14), transparent 22rem),
+    radial-gradient(circle at 18% 90%, rgb(var(--edge-c2-rgb) / 0.12), transparent 20rem),
+    radial-gradient(circle at 55% 0%, rgb(var(--edge-c3-rgb) / 0.08), transparent 18rem),
+    var(--color-surface);
+  box-shadow: var(--shadow-2);
+}
+.exam-hero-3d::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.75px;
+  background: conic-gradient(
+    from var(--angle),
+    var(--edge-c1) 0deg,
+    var(--edge-c2) 120deg,
+    var(--edge-c3) 240deg,
+    var(--edge-c1) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  animation: border-angle 6.5s linear infinite;
+}
+.exam-3d-badge {
+  position: relative;
+  display: grid;
+  height: 3.5rem;
+  width: 3.5rem;
+  place-items: center;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, var(--edge-c1), var(--edge-c2), var(--edge-c3));
+  color: #ffffff;
+  box-shadow:
+    0 12px 28px -8px rgb(var(--edge-c2-rgb) / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.35);
+  animation: cube-drift 7s var(--ease-in-out) infinite;
+}
+.exam-3d-orbit {
+  position: absolute;
+  right: 2rem;
+  top: 50%;
+  width: 8.5rem;
+  height: 8.5rem;
+  margin-top: -4.25rem;
+  border-radius: 9999px;
+  border: 1.5px solid rgb(var(--edge-c1-rgb) / 0.32);
+  pointer-events: none;
+  animation: spin-slow-3d 14s linear infinite;
+}
+.exam-3d-orbit::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 9999px;
+  background: var(--edge-c3);
+  box-shadow: 0 0 12px var(--edge-c3);
+}
+.exam-lobby-card {
+  transform-style: preserve-3d;
+  transition:
+    transform var(--dur-3) var(--ease-out-expo),
+    box-shadow var(--dur-2) var(--ease-in-out),
+    border-color var(--dur-2) var(--ease-in-out);
+}
+.exam-lobby-card:hover {
+  transform: perspective(900px) rotateX(1.5deg) translateY(-4px);
+}
+/* Active exam screen remains calm and completely static */
+.exam-static .premium-card::after,
+.exam-static .exam-instructions-box::after {
+  animation: none;
+  opacity: 0.35;
+}
+.exam-static .exam-instructions-box:hover,
+.exam-static .premium-card:hover {
+  transform: none;
 }
 
 /* ==========================================================================

@@ -48,7 +48,7 @@ export function AdminOverviewPage() {
     <div className="admin-dashboard-enter space-y-6">
       <PageHeader title="Platform overview" subtitle="Live counts computed from the database on every request. Click any card to open its management page." />
       {canReadOrganisations && (
-        <Card className="admin-panel admin-alert-card">
+        <Card className="admin-panel admin-alert-card overview-glow-card">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
@@ -134,7 +134,7 @@ function Overview({ data }: { data: PlatformOverview }) {
           <Link
             key={metric.label}
             to={metric.to}
-            className="admin-metric-card group block no-underline"
+            className="admin-metric-card overview-glow-card group block no-underline"
           >
             <svg className="seal-ring seal-ring--draw metric-seal" viewBox="0 0 32 32" aria-hidden="true">
               <circle cx="16" cy="16" r="14" pathLength="100" />
@@ -151,11 +151,11 @@ function Overview({ data }: { data: PlatformOverview }) {
         ))}
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="admin-panel">
+        <Card className="admin-panel overview-glow-card">
           <PanelTitle icon={<Building2 size={16} />} title="Organisations by status" />
           <Breakdown rows={data.organisations.byStatus} linkBase="/admin/organisations" />
         </Card>
-        <Card className="admin-panel">
+        <Card className="admin-panel overview-glow-card">
           <PanelTitle icon={<ShieldAlert size={16} />} title="Authentication outcomes (24h)" />
           <Breakdown rows={data.authentication.byOutcome} linkBase="/admin/auth-logs" />
         </Card>

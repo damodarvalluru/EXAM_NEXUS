@@ -21,7 +21,7 @@ export function GuidelinesPage() {
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-brand/10 text-brand">
             <BookOpenText size={24} />
           </span>
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="home-eyebrow">Instruction Center</p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Guideline Book</h1>
             <p className="mt-3 max-w-3xl text-sm leading-7 text-muted">
@@ -245,7 +245,7 @@ function Section({
 
 function Item({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <article className="rounded-2xl border border-line bg-surface-2 p-4">
+    <article className="instruction-item-box">
       <h3 className="text-sm font-semibold text-ink">{title}</h3>
       <p className="mt-2 text-sm leading-6 text-muted">{children}</p>
     </article>

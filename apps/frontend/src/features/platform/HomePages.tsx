@@ -535,9 +535,9 @@ export function InstructionsPage() {
               {exams.data
                 .filter((exam) => exam.instructions)
                 .map((exam) => (
-                  <article key={exam.id} className="rounded-2xl border border-line p-5">
-                    <h3 className="font-medium">{exam.title}</h3>
-                    <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted">
+                  <article key={exam.id} className="instruction-item-box">
+                    <h3 className="font-medium text-ink">{exam.title}</h3>
+                    <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-muted">
                       {exam.instructions}
                     </p>
                     {exam.available && (
@@ -571,7 +571,7 @@ function InstructionOverview({
   text: string;
 }) {
   return (
-    <article className="rounded-2xl border border-line bg-surface-2 p-4">
+    <article className="instruction-item-box">
       <span className="flex items-center gap-2 text-sm font-semibold text-brand">
         {icon} {title}
       </span>

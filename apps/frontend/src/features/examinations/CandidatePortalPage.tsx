@@ -7,6 +7,7 @@ import {
   Clock,
   Eraser,
   Flag,
+  GraduationCap,
   LayoutGrid,
   List,
   Send,
@@ -433,21 +434,31 @@ export function CandidatePortalPage() {
 
     return (
       <div className="space-y-6">
-        <PageHeader title="Candidate portal" subtitle="Examinations assigned to your account, active attempts, and published results." />
+        <div className="exam-hero-3d">
+          <span className="exam-3d-orbit hidden sm:block" aria-hidden="true" />
+          <div className="relative z-10 flex flex-wrap items-center gap-4">
+            <span className="exam-3d-badge shrink-0" aria-hidden="true">
+              <GraduationCap size={26} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <PageHeader title="Candidate portal" subtitle="Examinations assigned to your account, active attempts, and published results." />
+            </div>
+          </div>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card>
+          <Card className="overview-glow-card">
             <p className="text-xs font-medium uppercase tracking-wide text-muted">Assigned examinations</p>
             <p className="mt-2 text-2xl font-bold tabular-nums text-ink">{examList.length}</p>
           </Card>
-          <Card>
+          <Card className="overview-glow-card">
             <p className="text-xs font-medium uppercase tracking-wide text-muted">Available to start</p>
             <p className="mt-2 text-2xl font-bold tabular-nums text-brand">{availableCount}</p>
           </Card>
-          <Card>
+          <Card className="overview-glow-card">
             <p className="text-xs font-medium uppercase tracking-wide text-muted">Active attempts</p>
             <p className="mt-2 text-2xl font-bold tabular-nums text-warning">{activeCount}</p>
           </Card>
-          <Card>
+          <Card className="overview-glow-card">
             <p className="text-xs font-medium uppercase tracking-wide text-muted">Completed attempts</p>
             <p className="mt-2 text-2xl font-bold tabular-nums text-success">{completedCount}</p>
           </Card>
@@ -455,7 +466,7 @@ export function CandidatePortalPage() {
         {exams.isLoading ? <LoadingRows count={5} /> : examList.length === 0 ? <EmptyState message="No examinations have been assigned to you." /> : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {examList.map((exam) => (
-              <Card key={exam.id} title={exam.title} className="flex flex-col hover:border-brand/35 hover:shadow-card-hover">
+              <Card key={exam.id} title={exam.title} className="exam-lobby-card flex flex-col hover:border-brand/35 hover:shadow-card-hover">
                 <p className="flex-1 text-sm leading-relaxed text-muted">{exam.description ?? exam.instructions ?? 'No instructions supplied.'}</p>
                 <div className="mt-4 space-y-1.5 rounded-xl bg-surface-2/70 p-3 text-xs text-muted">
                   <p className="font-medium text-ink">{exam.durationMinutes} minutes · {exam.totalMarks} marks</p>
@@ -613,9 +624,9 @@ export function CandidatePortalPage() {
       </div>
 
       {view.instructions && (
-        <details className="rounded-2xl border border-line bg-surface p-4 text-sm shadow-xs">
+        <details className="exam-instructions-box text-sm">
           <summary className="cursor-pointer font-semibold text-ink">Examination instructions</summary>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-muted">{view.instructions}</p>
+          <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted">{view.instructions}</p>
         </details>
       )}
       {isSuspended && (

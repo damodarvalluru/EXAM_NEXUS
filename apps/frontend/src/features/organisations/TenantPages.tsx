@@ -160,7 +160,7 @@ export function TenantDashboardPage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {metrics.map((item) => (
           <Link key={item.label} to={item.to} className="block no-underline">
-            <Card className="h-full transition duration-2 ease-expo hover:-translate-y-0.5 hover:border-brand/40">
+            <Card className="overview-glow-card h-full transition duration-2 ease-expo hover:-translate-y-0.5 hover:border-brand/40">
               <p className="text-xs uppercase tracking-wide text-muted">{item.label}</p>
               <p className="mt-2 text-2xl font-semibold text-ink">{item.value}</p>
             </Card>
@@ -169,7 +169,7 @@ export function TenantDashboardPage() {
       </div>
 
       {moduleLinks.length > 0 && (
-        <Card title="Organisation modules" subtitle="Quick navigation across active workspace modules.">
+        <Card className="overview-glow-card" title="Organisation modules" subtitle="Quick navigation across active workspace modules.">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {moduleLinks.map((item) => (
               <Link
@@ -186,7 +186,7 @@ export function TenantDashboardPage() {
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Role distribution">
+        <Card className="overview-glow-card" title="Role distribution">
           {roleDistribution.length === 0 ? <EmptyState message="No role assignments yet." /> : (
             <div className="space-y-2">
               {roleDistribution.map((row) => (
@@ -195,7 +195,7 @@ export function TenantDashboardPage() {
             </div>
           )}
         </Card>
-        <Card title="Recent examinations">
+        <Card className="overview-glow-card" title="Recent examinations">
           {recentExaminations.length === 0 ? <EmptyState message="No examinations recorded." /> : (
             <div className="space-y-2">
               {recentExaminations.map((exam) => (

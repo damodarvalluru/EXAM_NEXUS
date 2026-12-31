@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Copy, ExternalLink } from 'lucide-react';
+import { Copy, ExternalLink, GraduationCap } from 'lucide-react';
 import {
   ExamStatus,
   ExamType,
@@ -487,7 +487,17 @@ export function ExaminationManagementPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Examination management" subtitle="Create, associate questions, publish and schedule examinations from live question-bank data." />
+      <div className="exam-hero-3d">
+        <span className="exam-3d-orbit hidden sm:block" aria-hidden="true" />
+        <div className="relative z-10 flex flex-wrap items-center gap-4">
+          <span className="exam-3d-badge shrink-0" aria-hidden="true">
+            <GraduationCap size={26} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <PageHeader title="Examination management" subtitle="Create, associate questions, publish and schedule examinations from live question-bank data." />
+          </div>
+        </div>
+      </div>
       {notice && <p className="rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">{notice}</p>}
       {(publishedAccessLink || publishedResultLink) && (
         <div className="space-y-3 rounded-xl border border-brand/30 bg-brand/5 p-3 text-xs">
