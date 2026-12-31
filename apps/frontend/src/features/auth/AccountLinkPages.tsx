@@ -113,6 +113,7 @@ export function ForgotPasswordPage() {
   const [number, setNumber] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
+  const [emailValidationError, setEmailValidationError] = useState<string | null>(null);
   const [emailSent, setEmailSent] = useState(false);
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'mobile' | 'otp'>('mobile');
@@ -174,8 +175,14 @@ export function ForgotPasswordPage() {
 
   const requestEmailReset = async (event: FormEvent) => {
     event.preventDefault();
+    const trimmed = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+      setEmailValidationError('Enter a valid registered email address.');
+      return;
+    }
+    setEmailValidationError(null);
     const result = await emailReset.run(
-      () => publicPost('/auth/password/forgot', { email: email.trim() }),
+      () => publicPost('/auth/password/forgot', { email: trimmed }),
       'If the account exists, a reset link has been issued.',
     );
     if (result !== null) setEmailSent(true);
@@ -290,11 +297,15 @@ export function ForgotPasswordPage() {
               type="email"
               autoComplete="email"
               value={email}
-              onChange={(event) => { setEmail(event.target.value); emailReset.clearFeedback(); }}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setEmailValidationError(null);
+                emailReset.clearFeedback();
+              }}
               placeholder="name@organisation.com"
               required
             />
-            <Feedback error={emailReset.error} message={emailReset.message} />
+            <Feedback error={emailValidationError ?? emailReset.error} message={emailReset.message} />
             <Button type="submit" disabled={emailReset.busy || !email.trim()} className="w-full">{emailReset.busy ? 'Sending…' : 'Email reset link'}</Button>
           </form>
         )}

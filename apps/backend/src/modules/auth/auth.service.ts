@@ -1004,8 +1004,37 @@ export class AuthService {
     request?: RequestWithContext,
   ): Promise<{ code?: string; expiresIn: number; delivered?: boolean }> {
     await this.rateLimit.consume('phone-otp-request', `${request?.ip ?? 'unknown'}:${userId}`, 5, 15 * 60);
+    const cooldownKey = `phoneotp:cooldown:${userId}`;
+    const cooldownUntilRaw = await this.redis.client.get(cooldownKey);
+    const cooldownUntil = Number(cooldownUntilRaw);
+    if (cooldownUntilRaw !== null && (!Number.isFinite(cooldownUntil) || cooldownUntil > Date.now())) {
+      throw new HttpException(
+        {
+          code: ERROR_CODES.RATE_LIMITED,
+          message: 'Please wait before requesting another code.',
+          details: { retryAfterSeconds: MOBILE_OTP_RESEND_SECONDS },
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const code = String(randomInt(10_000, 100_000));
-    await this.redis.client.set(`phoneotp:${userId}`, code, 'EX', 10 * 60);
+    const codeHash = this.crypto.sha256(`${code}:${userId}:phoneotp`);
+    const expiresAt = new Date(Date.now() + MOBILE_OTP_TTL_SECONDS * 1000).toISOString();
+    await this.rateLimit.clearFailures?.('phone-otp', userId);
+    await this.redis.client.set(
+      `phoneotp:${userId}`,
+      JSON.stringify({ codeHash, expiresAt }),
+      'EX',
+      MOBILE_OTP_TTL_SECONDS,
+    );
+    await this.redis.client.set(
+      cooldownKey,
+      String(Date.now() + MOBILE_OTP_RESEND_SECONDS * 1000),
+      'EX',
+      MOBILE_OTP_RESEND_SECONDS,
+    );
+
     const user = await this.findUserById(userId);
     let delivered = false;
     if (user?.profile?.phone) {
@@ -1042,30 +1071,79 @@ export class AuthService {
       }
     }
     const dev = this.config.get<string>('app.environment') !== 'production';
-    return { ...(dev ? { code } : {}), expiresIn: 600, delivered };
+    return { ...(dev ? { code } : {}), expiresIn: MOBILE_OTP_TTL_SECONDS, delivered };
   }
 
   async verifyPhone(userId: string, code: string, request?: RequestWithContext): Promise<{ verified: true }> {
     await this.rateLimit.consume('phone-otp-verify', `${request?.ip ?? 'unknown'}:${userId}`, 8, 300);
-    const stored = await this.redis.client.get(`phoneotp:${userId}`);
-    if (!stored || !this.crypto.safeEqual(stored, code)) {
+    const key = `phoneotp:${userId}`;
+    const raw = await this.redis.client.get(key);
+    let stored: { codeHash?: string; expiresAt?: string } | null = null;
+    if (raw) {
+      try {
+        stored = JSON.parse(raw) as { codeHash?: string; expiresAt?: string };
+      } catch {
+        stored = null;
+      }
+    }
+    if (!stored?.codeHash || !stored.expiresAt) {
       throw new ForbiddenException({ code: ERROR_CODES.VALIDATION_ERROR, message: 'Invalid or expired OTP' });
     }
+    if (Date.parse(stored.expiresAt) <= Date.now()) {
+      await this.redis.client.del(key);
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'The verification code has expired. Please request a new one.',
+      });
+    }
+    const expectedHash = this.crypto.sha256(`${code}:${userId}:phoneotp`);
+    if (!this.crypto.safeEqual(stored.codeHash, expectedHash)) {
+      const failures = (await this.rateLimit.recordFailure?.('phone-otp', userId, 15 * 60)) ?? 1;
+      if (failures >= MOBILE_OTP_MAX_ATTEMPTS) await this.redis.client.del(key);
+      throw new ForbiddenException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message:
+          failures >= MOBILE_OTP_MAX_ATTEMPTS
+            ? 'Too many incorrect codes. Please request a new code.'
+            : 'Invalid or expired OTP',
+      });
+    }
+    await this.rateLimit.clearFailures?.('phone-otp', userId);
     await this.prisma.withElevated((tx) =>
       tx.user.update({ where: { id: userId }, data: { phoneVerifiedAt: new Date() } }),
     );
-    await this.redis.client.del(`phoneotp:${userId}`);
+    await this.redis.client.del(key);
     return { verified: true };
   }
 
   /** Password reset tokens are stored hashed in Redis and are single-use. */
   async requestPasswordReset(email: string, request?: RequestWithContext): Promise<{ token?: string; message: string }> {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedEmail)) {
+      throw new BadRequestException({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: 'Please enter a valid registered email address.',
+      });
+    }
     const ip = request?.ip ?? 'unknown';
-    const identityHash = this.crypto.sha256(email.toLowerCase());
+    const identityHash = this.crypto.sha256(normalizedEmail);
     await this.rateLimit.consume('password-forgot-request', `${ip}:${identityHash}`, 5, 15 * 60);
     await this.rateLimit.consume('password-forgot-ip', ip, 30, 15 * 60);
-    const user = await this.findUser(email.toLowerCase());
+    const user = await this.findUser(normalizedEmail);
     if (!user) {
+      return { message: 'If the account exists, a reset link has been issued.' };
+    }
+    if (['BLACKLISTED', 'DISABLED', 'RESTRICTED'].includes(user.status)) {
+      await this.audit.record({
+        actorUserId: user.id,
+        tenantId: user.tenantId,
+        action: 'auth.password_forgot.blocked',
+        resourceType: 'user',
+        resourceId: user.id,
+        outcome: 'DENIED',
+        newValues: { status: user.status },
+        request,
+      });
       return { message: 'If the account exists, a reset link has been issued.' };
     }
     const token = this.crypto.randomToken(32);
@@ -1136,6 +1214,22 @@ export class AuthService {
         request,
       });
       throw new BadRequestException({ code: ERROR_CODES.VALIDATION_ERROR, message: MOBILE_MISMATCH_MESSAGE });
+    }
+    if (['BLACKLISTED', 'DISABLED', 'RESTRICTED'].includes(user.status)) {
+      await this.audit.record({
+        actorUserId: user.id,
+        tenantId: user.tenantId,
+        action: 'auth.password_reset.requested',
+        resourceType: 'user',
+        resourceId: user.id,
+        outcome: 'DENIED',
+        newValues: { reason: 'account_ineligible', status: user.status },
+        request,
+      });
+      throw new ForbiddenException({
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'This account is not currently eligible for mobile OTP password reset. Contact support.',
+      });
     }
 
     // A per-number cap still applies when an attacker rotates source IPs.
@@ -1211,7 +1305,26 @@ export class AuthService {
       },
       request,
     );
-    // Also deliver the 5-digit OTP to the user's registered email address when available.
+    const development = this.config.get<string>('app.environment') !== 'production';
+    if (!delivered) {
+      await this.redis.client.del(otpKey);
+      await this.redis.client.del(cooldownKey);
+      await this.audit.record({
+        actorUserId: user.id,
+        tenantId: user.tenantId,
+        action: 'auth.password_reset.requested',
+        resourceType: 'user',
+        resourceId: user.id,
+        outcome: 'FAILURE',
+        newValues: { reason: 'sms_delivery_failed', notificationId: notification.id },
+        request,
+      });
+      throw new ServiceUnavailableException({
+        code: ERROR_CODES.INTERNAL_ERROR,
+        message: 'Unable to send the verification code by SMS. Verify the SMS sender configuration and try again later.',
+      });
+    }
+    // Only send the email copy after SMS succeeds and the OTP remains active in Redis.
     if (user.email) {
       try {
         const emailNotif = await this.prisma.withElevated((tx) =>
@@ -1248,25 +1361,6 @@ export class AuthService {
       } catch (emailError) {
         this.logger.warn(`Failed to send password reset OTP email copy: ${emailError instanceof Error ? emailError.message : 'unknown'}`);
       }
-    }
-    const development = this.config.get<string>('app.environment') !== 'production';
-    if (!delivered) {
-      await this.redis.client.del(otpKey);
-      await this.redis.client.del(cooldownKey);
-      await this.audit.record({
-        actorUserId: user.id,
-        tenantId: user.tenantId,
-        action: 'auth.password_reset.requested',
-        resourceType: 'user',
-        resourceId: user.id,
-        outcome: 'FAILURE',
-        newValues: { reason: 'sms_delivery_failed', notificationId: notification.id },
-        request,
-      });
-      throw new ServiceUnavailableException({
-        code: ERROR_CODES.INTERNAL_ERROR,
-        message: 'Unable to send the verification code. Please try again later.',
-      });
     }
 
     await this.audit.record({

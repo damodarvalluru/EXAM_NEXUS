@@ -552,4 +552,44 @@ describe('mobile-number password reset', () => {
       jest.useRealTimers();
     }
   });
+
+  it('does not email a dead OTP when SMS delivery fails and clears Redis OTP state', async () => {
+    const fixture = passwordResetFixture({ delivered: false });
+    await expect(
+      fixture.service.requestMobilePasswordReset(MOBILE, fixture.request),
+    ).rejects.toThrow(/Unable to send the verification code by SMS/);
+    expect(fixture.notifications.dispatch).toHaveBeenCalledTimes(1);
+    expect(fixture.notifications.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'SMS', recipient: MOBILE }),
+      fixture.request,
+    );
+    expect(fixture.redis.store.has(`pwdreset:otp:${sha(MOBILE)}`)).toBe(false);
+    expect(fixture.redis.store.has(`pwdreset:otp:cooldown:${sha(MOBILE)}`)).toBe(false);
+  });
+
+  it('rejects ineligible BLACKLISTED, DISABLED, or RESTRICTED accounts before sending mobile OTP', async () => {
+    for (const status of ['BLACKLISTED', 'DISABLED', 'RESTRICTED']) {
+      const fixture = passwordResetFixture({ userOverrides: { status } });
+      await expect(
+        fixture.service.requestMobilePasswordReset(MOBILE, fixture.request),
+      ).rejects.toThrow(/not currently eligible/i);
+      expect(fixture.notifications.dispatch).not.toHaveBeenCalled();
+    }
+  });
+
+  it('validates email format and account eligibility before initiating forgot-password email flow', async () => {
+    const fixture = passwordResetFixture();
+    await expect(
+      fixture.service.requestPasswordReset('not-an-email', fixture.request),
+    ).rejects.toThrow(/valid registered email/i);
+    expect(fixture.notifications.dispatch).not.toHaveBeenCalled();
+
+    const blocked = passwordResetFixture({ userOverrides: { status: 'DISABLED' } });
+    const res = await blocked.service.requestPasswordReset('user@example.invalid', blocked.request);
+    expect(res.message).toBe('If the account exists, a reset link has been issued.');
+    expect(blocked.notifications.dispatch).not.toHaveBeenCalled();
+    expect(blocked.audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'auth.password_forgot.blocked', outcome: 'DENIED' }),
+    );
+  });
 });
