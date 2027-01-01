@@ -29,6 +29,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, Pagination, statusTone } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 interface PermissionRow {
   id: string;
@@ -862,9 +863,8 @@ export function TenantUsersPage() {
           </select>
           {setupMode === 'PASSWORD' && (
             <>
-              <input
-                className="input"
-                type="password"
+              <PasswordInput
+                toggleLabel="initial password"
                 autoComplete="new-password"
                 placeholder="Initial password *"
                 value={invite.password}
@@ -1409,9 +1409,9 @@ export function TenantCandidatesPage() {
           </label>
           {candidate.generateCredentials && (
             <div className="mt-3 space-y-1">
-              <input
+              <PasswordInput
                 className="input w-full"
-                type="password"
+                toggleLabel="candidate password"
                 placeholder="Unique candidate password"
                 value={candidate.password}
                 onChange={(event) => setCandidate({ ...candidate, password: event.target.value })}
@@ -1570,9 +1570,9 @@ export function TenantCandidatesPage() {
             <p className="mb-2 text-sm font-medium">
               Set an individual password for {credentialCandidate.firstName} {credentialCandidate.lastName}
             </p>
-            <input
+            <PasswordInput
               className="input w-full"
-              type="password"
+              toggleLabel="candidate password"
               autoComplete="new-password"
               placeholder="Unique candidate password"
               value={credentialPassword}

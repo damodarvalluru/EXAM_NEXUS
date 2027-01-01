@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   ChevronRight,
+  HelpCircle,
   House,
   LogOut,
   Menu,
@@ -22,6 +23,7 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { apiUrl } from '../lib/api-client';
 import { NotificationBell } from './NotificationBell';
+import { ExamNexusAssistant } from '../components/assistant/ExamNexusAssistant';
 
 /** Nav visibility mirrors the route permission gates in App.tsx. */
 const NAV_PERMISSIONS: Record<string, readonly string[]> = {
@@ -69,6 +71,7 @@ const NAV_PERMISSIONS: Record<string, readonly string[]> = {
   proctoring: [PERMISSIONS.ORG_PROCTORING_READ],
   'advanced-reports': [PERMISSIONS.ORG_REPORTS_READ],
   certificates: [PERMISSIONS.ORG_CERTIFICATES_MANAGE],
+  'result-sessions': [PERMISSIONS.ORG_PROFILE_MANAGE],
 };
 
 function useTheme() {
@@ -139,6 +142,7 @@ export function AppShell() {
     user?.tenantRoles?.includes('CANDIDATE') &&
     user.tenantRoles.every((role) => role === 'CANDIDATE'),
   );
+  const isOrgAdmin = Boolean(user?.tenantRoles?.includes('ORG_ADMIN'));
   const showInboxBell =
     status === 'authenticated' &&
     Boolean(user?.tenantId) &&
@@ -156,6 +160,7 @@ export function AppShell() {
     if (item.slug === 'profile') return status === 'authenticated';
     if (item.slug === 'activity') return status === 'authenticated';
     if (item.candidateOnly) return candidateOnly && isTenant;
+    if (item.orgAdminOnly && !isOrgAdmin) return false;
     if (candidateOnly && item.tenant) return false;
     if (item.platform) return isPlatform && !isTenant && hasPermission(item);
     if (item.tenant) return isTenant && hasPermission(item);
@@ -262,6 +267,16 @@ export function AppShell() {
         </div>
         <div className="flex items-center gap-2">
           {showInboxBell && <NotificationBell />}
+          {!isExamScreen && (
+            <Link
+              to="/help-centre"
+              className="rounded-lg border border-transparent p-2 text-muted no-underline transition hover:border-line hover:bg-surface-2 hover:text-ink"
+              aria-label="Open Help Centre"
+              title="Help Centre"
+            >
+              <HelpCircle size={18} />
+            </Link>
+          )}
           <button
             type="button"
             className="shell-theme-toggle rounded-lg border border-transparent p-2 text-muted transition hover:border-line hover:bg-surface-2 hover:text-ink"
@@ -387,6 +402,7 @@ export function AppShell() {
         })}
       </nav>
       )}
+      {!isExamScreen && <ExamNexusAssistant />}
     </div>
   );
 }

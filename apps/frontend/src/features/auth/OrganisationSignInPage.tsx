@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { publicGet } from '../../lib/api-client';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 import { useAuth } from './AuthProvider';
 import { getIdTokenWithGoogle, isGoogleSignInConfigured } from './firebase';
 
@@ -163,9 +164,9 @@ export function OrganisationSignInPage() {
             </label>
             <label className="block text-xs font-medium">
               Password
-              <input
+              <PasswordInput
                 className="input mt-1"
-                type="password"
+                toggleLabel="password"
                 autoComplete="current-password"
                 minLength={8}
                 required

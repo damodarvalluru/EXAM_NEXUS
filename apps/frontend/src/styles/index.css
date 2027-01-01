@@ -1928,6 +1928,186 @@ canvas {
 }
 
 /* ==========================================================================
+   6C. OFFICIAL CERTIFICATE FRAME, STAMP & PRINT RULES
+   ========================================================================== */
+.certificate-preview-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1rem;
+  border: 2px solid var(--edge-c1);
+  background:
+    radial-gradient(circle at 12% 18%, rgb(var(--edge-c1-rgb) / 0.06), transparent 18rem),
+    radial-gradient(circle at 88% 82%, rgb(var(--edge-c2-rgb) / 0.06), transparent 18rem),
+    var(--color-surface);
+  box-shadow:
+    inset 0 0 0 5px var(--color-surface),
+    inset 0 0 0 6.5px rgb(var(--edge-c2-rgb) / 0.45),
+    var(--shadow-2);
+}
+.certificate-preview-band {
+  height: 8px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--edge-c1), var(--edge-c2), var(--edge-c3));
+}
+.certificate-stamp {
+  position: relative;
+  display: grid;
+  width: 9.75rem;
+  height: 9.75rem;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 9999px;
+  border: 3px solid var(--edge-c1);
+  background: radial-gradient(circle, rgb(var(--edge-c1-rgb) / 0.08) 0%, rgb(var(--edge-c2-rgb) / 0.05) 70%, transparent 100%);
+  box-shadow:
+    0 0 0 3px var(--color-surface),
+    0 0 0 4.5px var(--edge-c2),
+    0 10px 24px -10px rgb(var(--edge-c1-rgb) / 0.45);
+  transform: rotate(-8deg);
+  user-select: none;
+}
+.certificate-stamp-inner {
+  display: flex;
+  width: 8.2rem;
+  height: 8.2rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 9999px;
+  border: 1.5px dashed var(--edge-c3);
+  padding: 0.5rem;
+  text-align: center;
+}
+.certificate-stamp-top {
+  font-size: 0.5625rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--edge-c1);
+}
+.certificate-stamp-status {
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--edge-c2);
+}
+.certificate-stamp-brand {
+  border-top: 1px solid rgb(var(--edge-c1-rgb) / 0.55);
+  border-bottom: 1px solid rgb(var(--edge-c1-rgb) / 0.55);
+  padding: 2px 6px;
+  font-family: var(--font-display, inherit);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--color-ink);
+}
+.certificate-stamp-examiner {
+  max-width: 6.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.certificate-stamp-meta {
+  font-size: 0.52rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--color-muted);
+}
+.certificate-stamp-revoked {
+  border-color: var(--color-danger);
+  box-shadow:
+    0 0 0 3px var(--color-surface),
+    0 0 0 4.5px var(--color-danger);
+}
+.certificate-stamp-revoked .certificate-stamp-top,
+.certificate-stamp-revoked .certificate-stamp-status {
+  color: var(--color-danger);
+}
+
+/* ==========================================================================
+   6D. AI ASSISTANT WIDGET
+   ========================================================================== */
+.assistant-fab {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 5.75rem;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  border: 1.5px solid transparent;
+  background: linear-gradient(135deg, var(--edge-c1), var(--edge-c2), var(--edge-c3));
+  padding: 0.72rem 1.05rem;
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  box-shadow: 0 12px 30px -10px rgb(var(--edge-c2-rgb) / 0.6);
+  transition: transform 160ms var(--ease-out-expo), box-shadow 160ms var(--ease-in-out);
+}
+.assistant-fab:hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 16px 34px -10px rgb(var(--edge-c2-rgb) / 0.75);
+}
+.assistant-panel {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 5.75rem;
+  z-index: 50;
+  display: flex;
+  width: min(24rem, calc(100vw - 2rem));
+  height: min(34rem, calc(100vh - 7.5rem));
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 1.15rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-3);
+}
+@media (min-width: 1024px) {
+  .assistant-fab,
+  .assistant-panel {
+    bottom: 6.25rem;
+    right: 1.5rem;
+  }
+}
+
+@media print {
+  .shell-header,
+  .shell-sidebar,
+  .shell-dock,
+  .app-ambient-bg,
+  .assistant-fab,
+  .assistant-panel,
+  .certificate-actions {
+    display: none !important;
+  }
+  body * {
+    visibility: hidden;
+  }
+  #certificate-printable-area,
+  #certificate-printable-area * {
+    visibility: visible;
+  }
+  #certificate-printable-area {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .certificate-stamp {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+
+/* ==========================================================================
    7. REDUCED MOTION
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {

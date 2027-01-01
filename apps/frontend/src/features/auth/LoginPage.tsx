@@ -81,6 +81,10 @@ export function LoginPage() {
         navigate('/mfa', { state: { from } });
         return;
       }
+      if (result.user.mustChangePassword) {
+        navigate('/force-password-change', { replace: true });
+        return;
+      }
       navigate(from ?? destination(result.user), { replace: true });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Google sign-in failed');

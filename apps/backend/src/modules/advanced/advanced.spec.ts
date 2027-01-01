@@ -78,11 +78,20 @@ describe('Phase 7 proctoring risk engine', () => {
 });
 
 describe('Phase 7 certificate document', () => {
-  it('emits a single-page PDF with the expected header and trailer', () => {
-    const pdf = buildCertificatePdf(['ExamNexus Certificate', 'Candidate']);
+  it('emits a single-page PDF with the expected header, official stamp, and trailer', () => {
+    const pdf = buildCertificatePdf(['ExamNexus Certificate', 'Candidate'], undefined, {
+      applicationName: 'ExamNexus',
+      examinerName: 'Dr. Grace Hopper',
+      issuedDate: '2027-01-01',
+      certificateNumber: 'EXN-2027-ABCD1234',
+    });
+    const text = pdf.toString('latin1');
     expect(pdf.subarray(0, 8).toString('latin1')).toBe('%PDF-1.4');
-    expect(pdf.toString('latin1')).toContain('/Type /Catalog');
-    expect(pdf.toString('latin1')).toContain('%%EOF');
+    expect(text).toContain('/Type /Catalog');
+    expect(text).toContain('OFFICIAL SEAL');
+    expect(text).toContain('EXAMNEXUS');
+    expect(text).toContain('Dr. Grace Hopper');
+    expect(text).toContain('%%EOF');
   });
 });
 
@@ -128,6 +137,8 @@ describe('Phase 7 public certificate verification', () => {
       score: 9,
       maxScore: 10,
       issuedAt: issuedAt.toISOString(),
+      examinerName: 'Authorised Examiner',
+      organisationName: null,
     });
     expect(findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { verificationCode: certificateRow.verificationCode } }),

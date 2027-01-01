@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { PageHeader } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 import { PASSWORD_REQUIREMENTS, PIN_MAX_LENGTH, PIN_REQUIREMENTS, isStrongPassword, isValidPin } from '@examnexus/shared';
 import { useAuth } from '../auth/AuthProvider';
 
@@ -53,10 +54,9 @@ export function AdminCredentialsPage() {
         <form onSubmit={submit} className="space-y-4" noValidate>
           <div>
             <label htmlFor="current-secret" className="mb-1 block text-xs font-medium">Current password or PIN</label>
-            <input
+            <PasswordInput
               id="current-secret"
-              type="password"
-              className="input"
+              toggleLabel="current password or PIN"
               value={currentSecret}
               onChange={(event) => setCurrentSecret(event.target.value)}
               autoComplete="current-password"
@@ -65,10 +65,9 @@ export function AdminCredentialsPage() {
           </div>
           <div>
             <label htmlFor="new-password" className="mb-1 block text-xs font-medium">New password</label>
-            <input
+            <PasswordInput
               id="new-password"
-              type="password"
-              className="input"
+              toggleLabel="new password"
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               autoComplete="new-password"
@@ -78,11 +77,10 @@ export function AdminCredentialsPage() {
           </div>
           <div>
             <label htmlFor="new-pin" className="mb-1 block text-xs font-medium">New PIN</label>
-            <input
+            <PasswordInput
               id="new-pin"
-              type="password"
+              toggleLabel="new PIN"
               inputMode="numeric"
-              className="input"
               value={newPin}
               onChange={(event) =>
                 setNewPin(event.target.value.replace(/\D/g, '').slice(0, PIN_MAX_LENGTH))

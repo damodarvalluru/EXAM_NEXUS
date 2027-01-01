@@ -267,6 +267,8 @@ export interface CertificateView {
   issuedAt: string;
   revokedAt: string | null;
   pdfAvailable: boolean;
+  examinerName?: string | null;
+  organisationName?: string | null;
 }
 
 export interface CertificateVerificationView {
@@ -278,8 +280,102 @@ export interface CertificateVerificationView {
   score?: number;
   maxScore?: number;
   issuedAt?: string;
+  examinerName?: string | null;
+  organisationName?: string | null;
 }
 
 export interface IssueCertificateDto {
   resultId: string;
+}
+
+export type StudentResultSessionStatus = 'ACTIVE' | 'REVOKED';
+export type StudentResultSessionEffectiveStatus = 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+
+export interface StudentResultSessionView {
+  id: string;
+  title: string;
+  durationMinutes: number;
+  startsAt: string;
+  expiresAt: string;
+  status: StudentResultSessionStatus;
+  effectiveStatus: StudentResultSessionEffectiveStatus;
+  remainingSeconds: number;
+  revokedAt: string | null;
+  createdAt: string;
+  createdByUserId: string;
+  accessPath: string;
+}
+
+export interface StudentResultSessionListResponse {
+  sessions: StudentResultSessionView[];
+  quotaUsedInLast7Days: number;
+  quotaLimitPer7Days: number;
+  quotaRemaining: number;
+  maxDurationMinutes: number;
+}
+
+export interface CreateStudentResultSessionDto {
+  title: string;
+  durationMinutes: number;
+  password: string;
+}
+
+export interface StudentResultSessionVerifyResponse {
+  accessToken: string;
+  expiresAt: string;
+  sessionTitle: string;
+  organisationName: string;
+}
+
+export interface StudentResultSessionPortalView {
+  session: {
+    id: string;
+    title: string;
+    organisationName: string;
+    expiresAt: string;
+    remainingSeconds: number;
+  };
+  student: {
+    candidateId: string;
+    candidateCode: string;
+    fullName: string;
+    email: string | null;
+    rollNumber: string | null;
+    status: string;
+  };
+  performance: {
+    totalAttempts: number;
+    completedAttempts: number;
+    publishedResults: number;
+    passedCount: number;
+    averagePercentage: number | null;
+    passRate: number | null;
+  };
+  attempts: Array<{
+    id: string;
+    examinationId: string;
+    examinationTitle: string;
+    attemptNumber: number;
+    status: string;
+    startedAt: string | null;
+    submittedAt: string | null;
+  }>;
+  results: Array<{
+    id: string;
+    attemptId: string;
+    examinationTitle: string;
+    score: number;
+    maxScore: number;
+    percentage: number;
+    grade: string | null;
+    passed: boolean;
+    status: string;
+    publishedAt: string | null;
+  }>;
+  activity: Array<{
+    id: string;
+    action: string;
+    description: string;
+    createdAt: string;
+  }>;
 }

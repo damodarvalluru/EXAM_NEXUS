@@ -9,6 +9,7 @@ import { publicPost } from '../../lib/api-client';
 import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile } from '../../lib/phone';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 const DOCUMENT_TYPES = [
   { value: 'REGISTRATION', label: 'Legal registration certificate' },
@@ -289,7 +290,7 @@ export function OrganisationRegistrationPage() {
               error={errors.adminPassword?.message}
               hint={PASSWORD_REQUIREMENTS.join(' · ')}
             >
-              <input className="input" type="password" autoComplete="new-password" {...register('adminPassword')} />
+              <PasswordInput toggleLabel="password" autoComplete="new-password" {...register('adminPassword')} />
             </Field>
           </div>
 

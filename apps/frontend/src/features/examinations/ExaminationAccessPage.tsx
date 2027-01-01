@@ -17,6 +17,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingRows, PageHeader } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 type EnrolmentRequired = Extract<
   PublicExaminationVerificationResponse,
@@ -344,9 +345,9 @@ export function ExaminationAccessPage() {
               </label>
               <label className="space-y-1 text-xs text-muted sm:col-span-2">
                 Password
-                <input
+                <PasswordInput
                   className="input w-full"
-                  type="password"
+                  toggleLabel="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="Enter your student portal password"
@@ -392,9 +393,9 @@ export function ExaminationAccessPage() {
                 changeExamPassword.mutate();
               }}
             >
-              <input
+              <PasswordInput
                 className="input w-full"
-                type="password"
+                toggleLabel="new password"
                 autoComplete="new-password"
                 placeholder="New password"
                 value={newStudentPassword}

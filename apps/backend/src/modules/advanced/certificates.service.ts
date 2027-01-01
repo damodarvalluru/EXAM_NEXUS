@@ -25,10 +25,16 @@ type CertificateWithRelations = Certificate & {
     score: number;
     maxScore: number;
     status: string;
+    approvedBy?: string | null;
     candidate: { firstName: string; lastName: string; candidateCode: string };
     examination: { title: string };
   };
 };
+
+interface CertificateMeta {
+  examinerName?: string | null;
+  organisationName?: string | null;
+}
 
 /** Certificates are generated from published, passed results and verified by a random public code. */
 @Injectable()
@@ -40,28 +46,88 @@ export class CertificatesService {
     @Optional() private readonly rateLimit?: RateLimitService,
   ) {}
 
-  private renderPdf(row: CertificateWithRelations): { data: Buffer; fileName: string } {
-    const view = this.toView(row);
+  private async resolveMeta(
+    tx: Prisma.TransactionClient,
+    row: CertificateWithRelations,
+  ): Promise<CertificateMeta> {
+    let examinerName: string | null = null;
+    let organisationName: string | null = null;
+    const maybeTx = tx as unknown as {
+      user?: {
+        findUnique?: (args: unknown) => Promise<{
+          email?: string;
+          profile?: { firstName?: string | null; lastName?: string | null } | null;
+        } | null>;
+      };
+      organisation?: { findUnique?: (args: unknown) => Promise<{ name?: string | null } | null> };
+    };
+    if (row.result.approvedBy && maybeTx.user?.findUnique) {
+      try {
+        const examiner = await maybeTx.user.findUnique({
+          where: { id: row.result.approvedBy },
+          select: {
+            email: true,
+            profile: { select: { firstName: true, lastName: true } },
+          },
+        });
+        if (examiner) {
+          const full = `${examiner.profile?.firstName ?? ''} ${examiner.profile?.lastName ?? ''}`.trim();
+          examinerName = full || examiner.email || null;
+        }
+      } catch {
+        examinerName = null;
+      }
+    }
+    if (row.tenantId && maybeTx.organisation?.findUnique) {
+      try {
+        const org = await maybeTx.organisation.findUnique({
+          where: { id: row.tenantId },
+          select: { name: true },
+        });
+        organisationName = org?.name ?? null;
+      } catch {
+        organisationName = null;
+      }
+    }
+    return {
+      examinerName: examinerName ?? (row.result.approvedBy ? `Examiner (${row.result.approvedBy.slice(0, 8)})` : 'Authorised Examiner'),
+      organisationName,
+    };
+  }
+
+  private renderPdf(row: CertificateWithRelations, meta: CertificateMeta = {}): { data: Buffer; fileName: string } {
+    const view = this.toView(row, meta);
     const origin = (
       this.config?.get<string>('app.webPublicUrl') ||
       this.config?.get<string[]>('app.corsOrigins')?.[0] ||
       'http://localhost:5173'
     ).replace(/\/+$/, '');
     const verifyUrl = `${origin}/verify-certificate?code=${encodeURIComponent(view.verificationCode)}`;
+    const examinerLabel = view.examinerName || 'Authorised Examiner';
     const data = buildCertificatePdf(
       [
         'ExamNexus Certificate of Achievement',
+        ...(view.organisationName ? [`Issued by: ${view.organisationName}`] : []),
         '',
         `Awarded to: ${view.candidateName}`,
         `Examination: ${view.examinationTitle}`,
         `Score: ${view.score} / ${view.maxScore}`,
+        `Examiner: ${examinerLabel}`,
         `Issued: ${view.issuedAt.slice(0, 10)}`,
         `Certificate: ${view.certificateNumber}`,
         `Verification: ${view.verificationCode}`,
         '',
-        'Scan the QR code or visit the public certificate verification page.',
+        'Certified with the official ExamNexus Verification Seal.',
+        'Scan the QR code or visit the public verification page.',
       ],
       verifyUrl,
+      {
+        applicationName: 'ExamNexus',
+        examinerName: examinerLabel,
+        organisationName: view.organisationName ?? undefined,
+        issuedDate: view.issuedAt.slice(0, 10),
+        certificateNumber: view.certificateNumber,
+      },
     );
     return { data, fileName: `${view.certificateNumber}.pdf` };
   }
@@ -74,7 +140,13 @@ export class CertificatesService {
         orderBy: { issuedAt: 'desc' },
         take: 200,
       });
-      return rows.map((row) => this.toView(row as CertificateWithRelations));
+      return Promise.all(
+        rows.map(async (row) => {
+          const typed = row as CertificateWithRelations;
+          const meta = await this.resolveMeta(tx, typed);
+          return this.toView(typed, meta);
+        }),
+      );
     });
   }
 
@@ -98,11 +170,12 @@ export class CertificatesService {
       }
       const existing = await tx.certificate.findUnique({ where: { resultId } });
       if (existing) {
-        const withRelations = await tx.certificate.findUnique({
+        const withRelations = (await tx.certificate.findUnique({
           where: { id: existing.id },
           include: { result: { include: { candidate: true, examination: true } } },
-        });
-        return this.toView(withRelations as CertificateWithRelations);
+        })) as CertificateWithRelations;
+        const meta = await this.resolveMeta(tx, withRelations);
+        return this.toView(withRelations, meta);
       }
 
       const year = new Date().getUTCFullYear();
@@ -115,10 +188,10 @@ export class CertificatesService {
           issuedAt: new Date(),
         },
       });
-      const withRelations = await tx.certificate.findUnique({
+      const withRelations = (await tx.certificate.findUnique({
         where: { id: certificate.id },
         include: { result: { include: { candidate: true, examination: true } } },
-      });
+      })) as CertificateWithRelations;
       await this.audit.record({
         actorUserId: principal.userId,
         tenantId,
@@ -128,7 +201,8 @@ export class CertificatesService {
         newValues: { resultId, certificateNumber: certificate.certificateNumber },
         request,
       });
-      return this.toView(withRelations as CertificateWithRelations);
+      const meta = await this.resolveMeta(tx, withRelations);
+      return this.toView(withRelations, meta);
     });
   }
 
@@ -142,7 +216,9 @@ export class CertificatesService {
       if (row.revokedAt) {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'A revoked certificate cannot be downloaded' });
       }
-      return this.renderPdf(row as CertificateWithRelations);
+      const typed = row as CertificateWithRelations;
+      const meta = await this.resolveMeta(tx, typed);
+      return this.renderPdf(typed, meta);
     });
   }
 
@@ -171,7 +247,9 @@ export class CertificatesService {
       if (!row) {
         throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Certificate not found' });
       }
-      return this.renderPdf(row as CertificateWithRelations);
+      const typed = row as CertificateWithRelations;
+      const meta = await this.resolveMeta(tx, typed);
+      return this.renderPdf(typed, meta);
     });
   }
 
@@ -186,11 +264,11 @@ export class CertificatesService {
       const row = await tx.certificate.findUnique({ where: { id: certificateId } });
       if (!row) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Certificate not found' });
       if (row.revokedAt) return this.listOne(tx, certificateId);
-      const updated = await tx.certificate.update({
+      const updated = (await tx.certificate.update({
         where: { id: certificateId },
         data: { revokedAt: new Date() },
         include: { result: { include: { candidate: true, examination: true } } },
-      });
+      })) as CertificateWithRelations;
       await this.audit.record({
         actorUserId: principal.userId,
         tenantId,
@@ -201,7 +279,8 @@ export class CertificatesService {
         newValues: { revokedAt: updated.revokedAt?.toISOString() ?? null, reason: reason ?? null },
         request,
       });
-      return this.toView(updated as CertificateWithRelations);
+      const meta = await this.resolveMeta(tx, updated);
+      return this.toView(updated, meta);
     });
   }
 
@@ -220,6 +299,8 @@ export class CertificatesService {
       if (row.result.status !== 'PUBLISHED') {
         return { valid: false, reason: 'RESULT_NOT_PUBLISHED', certificateNumber: row.certificateNumber };
       }
+      const typed = row as CertificateWithRelations;
+      const meta = await this.resolveMeta(tx, typed);
       return {
         valid: true,
         certificateNumber: row.certificateNumber,
@@ -228,6 +309,8 @@ export class CertificatesService {
         score: row.result.score,
         maxScore: row.result.maxScore,
         issuedAt: row.issuedAt.toISOString(),
+        examinerName: meta.examinerName ?? null,
+        organisationName: meta.organisationName ?? null,
       };
     });
   }
@@ -238,10 +321,12 @@ export class CertificatesService {
       include: { result: { include: { candidate: true, examination: true } } },
     });
     if (!row) throw new NotFoundException({ code: ERROR_CODES.NOT_FOUND, message: 'Certificate not found' });
-    return this.toView(row as CertificateWithRelations);
+    const typed = row as CertificateWithRelations;
+    const meta = await this.resolveMeta(tx, typed);
+    return this.toView(typed, meta);
   }
 
-  private toView(row: CertificateWithRelations): CertificateView {
+  private toView(row: CertificateWithRelations, meta: CertificateMeta = {}): CertificateView {
     return {
       id: row.id,
       certificateNumber: row.certificateNumber,
@@ -254,6 +339,8 @@ export class CertificatesService {
       issuedAt: row.issuedAt.toISOString(),
       revokedAt: row.revokedAt?.toISOString() ?? null,
       pdfAvailable: !row.revokedAt,
+      examinerName: meta.examinerName ?? null,
+      organisationName: meta.organisationName ?? null,
     };
   }
 }

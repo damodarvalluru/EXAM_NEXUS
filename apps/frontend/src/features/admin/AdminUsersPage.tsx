@@ -13,6 +13,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, Pagination, statusTone } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 interface UserList {
   items: PlatformUserView[];
@@ -238,7 +239,7 @@ export function AdminUsersPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <input className="input" placeholder="Email" value={newUser.email} onChange={(event) => setNewUser({ ...newUser, email: event.target.value })} />
             <input className="input" placeholder="Username (optional)" value={newUser.username} onChange={(event) => setNewUser({ ...newUser, username: event.target.value })} />
-            <input className="input" type="password" placeholder="Password" value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} />
+            <PasswordInput toggleLabel="password" placeholder="Password" value={newUser.password} onChange={(event) => setNewUser({ ...newUser, password: event.target.value })} />
             <select className="input" value={newUser.globalRole} onChange={(event) => setNewUser({ ...newUser, globalRole: event.target.value })}>
               {ROLES.map((role) => <option key={role} value={role}>{role}</option>)}
             </select>

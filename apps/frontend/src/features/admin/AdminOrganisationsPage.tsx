@@ -16,6 +16,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { CodeBoxInput } from '../../components/ui/CodeBoxInput';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, Pagination, statusTone } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 import { useAuth } from '../auth/AuthProvider';
 
 interface Paged<T> {
@@ -705,9 +706,8 @@ export function AdminOrganisationDetailPage() {
             <div className="rounded-lg border border-line p-3">
               <p className="text-xs font-medium text-ink">Verify step-up authentication</p>
               <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                <input
-                  className="input"
-                  type="password"
+                <PasswordInput
+                  toggleLabel="step-up password"
                   autoComplete="current-password"
                   aria-label="Step-up password"
                   placeholder="Password"
@@ -716,9 +716,8 @@ export function AdminOrganisationDetailPage() {
                     setStepUpInput({ ...stepUpInput, password: event.target.value, pin: '' })
                   }
                 />
-                <input
-                  className="input"
-                  type="password"
+                <PasswordInput
+                  toggleLabel="Super Admin PIN"
                   inputMode="numeric"
                   autoComplete="off"
                   aria-label="Super Admin PIN"

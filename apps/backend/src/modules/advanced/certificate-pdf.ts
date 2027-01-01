@@ -83,26 +83,171 @@ function assembleSinglePagePdf(commands: string[]): Buffer {
   return Buffer.from(pdf, 'latin1');
 }
 
-export function buildCertificatePdf(lines: readonly string[], qrContent?: string): Buffer {
-  const commands: string[] = [
-    '0.067 0.094 0.153 rg',
-    '0 792 595 50 re f',
-    '0.145 0.388 0.922 rg',
-    '0 788 595 4 re f',
+function pdfCirclePath(cx: number, cy: number, r: number): string[] {
+  const k = 0.5522847498;
+  const kr = r * k;
+  return [
+    `${(cx + r).toFixed(2)} ${cy.toFixed(2)} m`,
+    `${(cx + r).toFixed(2)} ${(cy + kr).toFixed(2)} ${(cx + kr).toFixed(2)} ${(cy + r).toFixed(2)} ${cx.toFixed(2)} ${(cy + r).toFixed(2)} c`,
+    `${(cx - kr).toFixed(2)} ${(cy + r).toFixed(2)} ${(cx - r).toFixed(2)} ${(cy + kr).toFixed(2)} ${(cx - r).toFixed(2)} ${cy.toFixed(2)} c`,
+    `${(cx - r).toFixed(2)} ${(cy - kr).toFixed(2)} ${(cx - kr).toFixed(2)} ${(cy - r).toFixed(2)} ${cx.toFixed(2)} ${(cy - r).toFixed(2)} c`,
+    `${(cx + kr).toFixed(2)} ${(cy - r).toFixed(2)} ${(cx + r).toFixed(2)} ${(cy - kr).toFixed(2)} ${(cx + r).toFixed(2)} ${cy.toFixed(2)} c`,
+  ];
+}
+
+export interface CertificateStampOptions {
+  applicationName: string;
+  examinerName?: string | null;
+  organisationName?: string | null;
+  issuedDate?: string;
+  certificateNumber?: string;
+}
+
+function renderCertificateStampCommands(
+  cx: number,
+  cy: number,
+  stamp: CertificateStampOptions,
+): string[] {
+  const outerR = 64;
+  const midR = 57;
+  const innerR = 46;
+  const appLabel = (stamp.applicationName || 'EXAMNEXUS').toUpperCase().slice(0, 18);
+  const examiner = (stamp.examinerName?.trim() || 'Authorised Examiner').slice(0, 22);
+  const dateLabel = (stamp.issuedDate || '').slice(0, 10);
+  const certLabel = (stamp.certificateNumber || '').slice(0, 18);
+  const approxCenterX = (text: string, fontSize: number): number =>
+    cx - (text.length * fontSize * 0.52) / 2;
+
+  const cmds: string[] = [
+    'q',
+    // Subtle tinted seal background
+    '0.941 0.969 1.000 rg',
+    ...pdfCirclePath(cx, cy, outerR),
+    'f',
+    // Outer deep-indigo/royal ring
+    '0.059 0.463 0.431 RG',
+    '2.2 w',
+    ...pdfCirclePath(cx, cy, outerR),
+    'S',
+    // Middle crisp ring
+    '0.145 0.388 0.922 RG',
+    '1.0 w',
+    ...pdfCirclePath(cx, cy, midR),
+    'S',
+    // Inner dashed security ring
+    '[2.2 2.2] 0 d',
+    '0.310 0.275 0.898 RG',
+    '0.85 w',
+    ...pdfCirclePath(cx, cy, innerR),
+    'S',
+    '[] 0 d',
+    // Horizontal divider lines inside seal
+    '0.059 0.463 0.431 RG',
+    '0.75 w',
+    `${(cx - 38).toFixed(2)} ${(cy + 12).toFixed(2)} m ${(cx + 38).toFixed(2)} ${(cy + 12).toFixed(2)} l S`,
+    `${(cx - 38).toFixed(2)} ${(cy - 12).toFixed(2)} m ${(cx + 38).toFixed(2)} ${(cy - 12).toFixed(2)} l S`,
+    // Stamp typography
     'BT',
-    '/F2 14 Tf',
+    '0.059 0.463 0.431 rg',
+    '/F2 8 Tf',
+    `${approxCenterX('OFFICIAL SEAL', 8).toFixed(2)} ${(cy + 26).toFixed(2)} Td (OFFICIAL SEAL) Tj`,
+    'ET',
+    'BT',
+    '0.067 0.094 0.153 rg',
+    '/F2 10.5 Tf',
+    `${approxCenterX(appLabel, 10.5).toFixed(2)} ${(cy - 3).toFixed(2)} Td (${pdfText(appLabel)}) Tj`,
+    'ET',
+    'BT',
+    '0.145 0.388 0.922 rg',
+    '/F2 7 Tf',
+    `${approxCenterX('VERIFIED', 7).toFixed(2)} ${(cy + 16).toFixed(2)} Td (VERIFIED) Tj`,
+    'ET',
+    'BT',
+    '0.067 0.094 0.153 rg',
+    '/F1 6.5 Tf',
+    `${approxCenterX(`Examiner: ${examiner}`, 6.5).toFixed(2)} ${(cy - 22).toFixed(2)} Td (${pdfText(`Examiner: ${examiner}`)}) Tj`,
+    'ET',
+  ];
+
+  if (dateLabel) {
+    cmds.push(
+      'BT',
+      '0.392 0.455 0.545 rg',
+      '/F1 6 Tf',
+      `${approxCenterX(dateLabel, 6).toFixed(2)} ${(cy - 32).toFixed(2)} Td (${pdfText(dateLabel)}) Tj`,
+      'ET',
+    );
+  }
+  if (certLabel) {
+    cmds.push(
+      'BT',
+      '0.392 0.455 0.545 rg',
+      '/F1 5.5 Tf',
+      `${approxCenterX(certLabel, 5.5).toFixed(2)} ${(cy - 40).toFixed(2)} Td (${pdfText(certLabel)}) Tj`,
+      'ET',
+    );
+  }
+
+  cmds.push('Q');
+  return cmds;
+}
+
+export function buildCertificatePdf(
+  lines: readonly string[],
+  qrContent?: string,
+  stamp?: CertificateStampOptions,
+): Buffer {
+  const commands: string[] = [
+    // Decorative double page border
+    '0.059 0.463 0.431 RG',
+    '1.5 w',
+    '24 24 547 794 re S',
+    '0.145 0.388 0.922 RG',
+    '0.6 w',
+    '30 30 535 782 re S',
+    // Top header banner
+    '0.067 0.094 0.153 rg',
+    '24 762 547 56 re f',
+    '0.059 0.463 0.431 rg',
+    '24 758 547 4 re f',
+    '0.310 0.275 0.898 rg',
+    '24 755 547 3 re f',
+    'BT',
+    '/F2 15 Tf',
     '1 1 1 rg',
-    '54 812 Td (ExamNexus Official Certificate) Tj',
+    '54 786 Td (ExamNexus Official Certificate) Tj',
     'ET',
     '0.067 0.094 0.153 rg',
     'BT',
-    '/F1 18 Tf',
-    '54 736 Td',
+    '/F1 15 Tf',
+    '54 714 Td',
     ...lines.flatMap((line, index) => [
-      index === 0 ? `(${pdfText(line)}) Tj` : `0 -28 Td (${pdfText(line)}) Tj`,
+      index === 0 ? `(${pdfText(line)}) Tj` : `0 -26 Td (${pdfText(line)}) Tj`,
     ]),
     'ET',
   ];
+
+  const effectiveStamp: CertificateStampOptions = stamp ?? {
+    applicationName: 'ExamNexus',
+    examinerName: 'Authorised Examiner',
+  };
+  commands.push(...renderCertificateStampCommands(132, 152, effectiveStamp));
+
+  // Examiner signature line under / beside the seal
+  commands.push(
+    '0.392 0.455 0.545 RG',
+    '0.75 w',
+    '58 78 m 206 78 l S',
+    'BT',
+    '/F2 8 Tf',
+    '0.067 0.094 0.153 rg',
+    `58 66 Td (${pdfText((effectiveStamp.examinerName?.trim() || 'Authorised Examiner').slice(0, 32))}) Tj`,
+    '/F1 7 Tf',
+    '0.392 0.455 0.545 rg',
+    '0 -11 Td (Official Examiner · ExamNexus Verification Seal) Tj',
+    'ET',
+  );
+
   if (qrContent) {
     commands.push(...renderQrPdfCommands(qrContent, 435, 96, 108));
     commands.push(

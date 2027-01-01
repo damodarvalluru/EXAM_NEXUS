@@ -67,6 +67,8 @@ import {
   CertificateVerificationPage,
   CertificatesPage,
 } from './features/advanced/CertificatePages';
+import { ResultSessionsPage } from './features/advanced/ResultSessionsPage';
+import { StudentResultSessionAccessPage } from './features/advanced/StudentResultSessionAccessPage';
 import { ModulePlaceholderPage } from './features/platform/ModulePlaceholderPage';
 import { NotFoundPage } from './features/platform/NotFoundPage';
 import { GuidelinesPage } from './features/platform/GuidelinesPage';
@@ -464,10 +466,20 @@ function RoutesContent() {
             </Protected>
           }
         />
+        <Route
+          path="org/result-sessions"
+          element={
+            <Protected permission={PERMISSIONS.ORG_PROFILE_MANAGE}>
+              <ResultSessionsPage />
+            </Protected>
+          }
+        />
+        <Route path="result-session/:sessionId" element={<StudentResultSessionAccessPage />} />
         <Route path="verify-certificate" element={<CertificateVerificationPage />} />
         <Route path="results/:token" element={<ResultAccessPage />} />
         <Route path="exam-access/:token" element={<ExaminationAccessPage />} />
         <Route path="student-help" element={<StudentHelpCentrePage />} />
+        <Route path="help-centre" element={<StudentHelpCentrePage />} />
         <Route
           path="candidate/exams"
           element={

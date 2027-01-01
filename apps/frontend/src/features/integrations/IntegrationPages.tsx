@@ -19,6 +19,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, statusTone } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 function notice(error: unknown): string {
   return error instanceof Error ? error.message : 'Request failed';
@@ -421,13 +422,14 @@ export function IntegrationsPage() {
         </Card>
         <Card title="Privileged action verification (Step-up)" subtitle="Required before storing credentials, rotating secrets, or deleting integrations.">
           <div className="flex flex-wrap gap-2">
-            <input
-              className="input flex-1"
-              type="password"
-              placeholder="Confirm your account password"
-              value={stepUpPassword}
-              onChange={(e) => setStepUpPassword(e.target.value)}
-            />
+            <div className="min-w-[200px] flex-1">
+              <PasswordInput
+                toggleLabel="account password"
+                placeholder="Confirm your account password"
+                value={stepUpPassword}
+                onChange={(e) => setStepUpPassword(e.target.value)}
+              />
+            </div>
             <Button variant="secondary" disabled={!stepUpPassword || performStepUp.isPending} onClick={() => performStepUp.mutate()}>
               Verify step-up
             </Button>
@@ -482,7 +484,7 @@ export function IntegrationsPage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2 rounded-lg border border-line p-3">
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted">Store credential</p>
-                  <input className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm" type="password" placeholder="Secret value" value={secret} onChange={(event) => setSecret(event.target.value)} />
+                  <PasswordInput className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm" toggleLabel="secret value" placeholder="Secret value" value={secret} onChange={(event) => setSecret(event.target.value)} />
                   <Button disabled={!secret || storeCredential.isPending} onClick={() => storeCredential.mutate({ id: detail.data.id, value: secret })}>Encrypt and store</Button>
                 </div>
                 <div className="space-y-2 rounded-lg border border-line p-3">
@@ -494,7 +496,7 @@ export function IntegrationsPage() {
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted">OAuth2/OIDC token exchange</p>
                   <input className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm" type="url" placeholder="https://idp.example.com/token (or use configured URL)" value={tokenUrl} onChange={(event) => setTokenUrl(event.target.value)} />
                   <input className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm" placeholder="Client ID" value={clientId} onChange={(event) => setClientId(event.target.value)} />
-                  <input className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm" type="password" placeholder="Client secret" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} />
+                  <PasswordInput className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm" toggleLabel="client secret" placeholder="Client secret" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} />
                   <Button disabled={!clientId || !clientSecret || acquireToken.isPending} onClick={() => acquireToken.mutate(detail.data.id)}>Acquire and encrypt token</Button>
                   {tokenResult && <p className="text-xs text-muted">Stored credential {tokenResult.credentialId} · {tokenResult.tokenType} · expires {tokenResult.expiresAt ?? 'unknown'}</p>}
                 </div>
@@ -516,9 +518,9 @@ export function IntegrationsPage() {
                     value={authorizationClientId}
                     onChange={(event) => setAuthorizationClientId(event.target.value)}
                   />
-                  <input
+                  <PasswordInput
                     className="w-full rounded-lg border border-line bg-surface-2 p-2 text-sm"
-                    type="password"
+                    toggleLabel="authorization client secret"
                     aria-label="Authorization client secret"
                     placeholder="Client secret"
                     value={authorizationClientSecret}
@@ -720,13 +722,14 @@ export function ApiManagementPage() {
       </Card>
       <Card title="Privileged action verification (Step-up)" subtitle="Required before revoking an API client.">
         <div className="flex flex-wrap gap-2">
-          <input
-            className="input flex-1"
-            type="password"
-            placeholder="Confirm your account password"
-            value={stepUpPassword}
-            onChange={(e) => setStepUpPassword(e.target.value)}
-          />
+          <div className="min-w-[200px] flex-1">
+            <PasswordInput
+              toggleLabel="account password"
+              placeholder="Confirm your account password"
+              value={stepUpPassword}
+              onChange={(e) => setStepUpPassword(e.target.value)}
+            />
+          </div>
           <Button variant="secondary" disabled={!stepUpPassword || verifyStepUp.isPending} onClick={() => verifyStepUp.mutate()}>
             Verify step-up
           </Button>

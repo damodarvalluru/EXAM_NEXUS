@@ -187,14 +187,79 @@ export function CertificatesPage() {
                   <p className="mt-1 text-sm font-medium">{formatDate(selected.issuedAt)}</p>
                 </div>
               </div>
+              <div className="certificate-preview-frame" id="certificate-printable-area">
+                <div className="certificate-preview-band" />
+                <div className="relative z-10 p-6 sm:p-8">
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand">
+                        {selected.organisationName || 'ExamNexus Assessment Platform'}
+                      </p>
+                      <h3 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink">
+                        Certificate of Achievement
+                      </h3>
+                    </div>
+                    <Badge tone={selected.revokedAt ? 'danger' : 'success'}>
+                      {selected.revokedAt ? 'REVOKED' : 'OFFICIAL RECORD'}
+                    </Badge>
+                  </div>
+
+                  <div className="mt-6 space-y-2 text-center">
+                    <p className="text-xs uppercase tracking-[0.18em] text-muted">This certifies that</p>
+                    <p className="font-display text-2xl font-bold text-ink sm:text-3xl">{selected.candidateName}</p>
+                    <p className="text-sm text-muted">
+                      has successfully completed the examination{' '}
+                      <span className="font-semibold text-ink">{selected.examinationTitle}</span>
+                    </p>
+                    <p className="pt-2 text-lg font-bold text-brand tabular-nums">
+                      Score: {selected.score} / {selected.maxScore}
+                    </p>
+                  </div>
+
+                  <div className="mt-8 flex flex-col items-center justify-between gap-6 border-t border-line pt-6 sm:flex-row">
+                    <div className="text-center sm:text-left">
+                      <div className="mx-auto mb-2 w-48 border-b border-ink/40 sm:mx-0" />
+                      <p className="text-sm font-semibold text-ink">
+                        {selected.examinerName || 'Authorised Examiner'}
+                      </p>
+                      <p className="text-[11px] text-muted">Examiner · ExamNexus Verified</p>
+                      <p className="mt-2 font-mono text-[11px] text-muted">
+                        No: {selected.certificateNumber} · Issued {formatDate(selected.issuedAt)}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`certificate-stamp ${selected.revokedAt ? 'certificate-stamp-revoked' : ''}`}
+                      role="img"
+                      aria-label={`ExamNexus official stamp verified by ${selected.examinerName || 'Authorised Examiner'}`}
+                    >
+                      <div className="certificate-stamp-inner">
+                        <span className="certificate-stamp-top">Official Seal</span>
+                        <span className="certificate-stamp-status">
+                          {selected.revokedAt ? 'REVOKED' : 'VERIFIED'}
+                        </span>
+                        <span className="certificate-stamp-brand">EXAMNEXUS</span>
+                        <span className="certificate-stamp-examiner">
+                          {selected.examinerName || 'Authorised Examiner'}
+                        </span>
+                        <span className="certificate-stamp-meta">
+                          {selected.issuedAt.slice(0, 10)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-1 text-xs text-muted">
                 <p>Examination: <span className="text-ink">{selected.examinationTitle}</span></p>
+                <p>Examiner: <span className="text-ink">{selected.examinerName || 'Authorised Examiner'}</span></p>
                 <p>Result ID: <span className="font-mono text-ink">{selected.resultId}</span></p>
                 <p>Verification code: <span className="break-all font-mono text-ink">{selected.verificationCode}</span></p>
                 {selected.revokedAt && <p className="text-danger">Revoked {formatDate(selected.revokedAt)}</p>}
               </div>
 
-              <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+              <div className="certificate-actions flex flex-wrap gap-2 border-t border-line pt-4">
                 <Button
                   variant="secondary"
                   disabled={!selected.pdfAvailable || download.isPending}
@@ -202,6 +267,12 @@ export function CertificatesPage() {
                   title={selected.pdfAvailable ? undefined : 'No PDF is available for this certificate'}
                 >
                   {download.isPending ? 'Preparing PDF…' : 'Download PDF'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => window.print()}
+                >
+                  Print certificate
                 </Button>
                 {!selected.pdfAvailable && (
                   <span className="self-center text-xs text-muted">PDF not available for this certificate.</span>
@@ -334,9 +405,28 @@ export function CertificateVerificationPage() {
                   {verification.data.score ?? '—'}/{verification.data.maxScore ?? '—'}
                 </p>
               </div>
-              <div className="rounded-lg border border-line bg-surface-2 p-3 sm:col-span-2">
+              <div className="rounded-lg border border-line bg-surface-2 p-3">
                 <p className="text-xs text-muted">Issued</p>
                 <p className="mt-1 text-sm font-medium">{formatDate(verification.data.issuedAt)}</p>
+              </div>
+              <div className="rounded-lg border border-line bg-surface-2 p-3">
+                <p className="text-xs text-muted">Examiner</p>
+                <p className="mt-1 text-sm font-medium">{verification.data.examinerName || 'Authorised Examiner'}</p>
+              </div>
+              <div className="mt-2 flex items-center justify-center sm:col-span-2">
+                <div className="certificate-stamp" role="img" aria-label="ExamNexus official verified stamp">
+                  <div className="certificate-stamp-inner">
+                    <span className="certificate-stamp-top">Official Seal</span>
+                    <span className="certificate-stamp-status">VERIFIED</span>
+                    <span className="certificate-stamp-brand">EXAMNEXUS</span>
+                    <span className="certificate-stamp-examiner">
+                      {verification.data.examinerName || 'Authorised Examiner'}
+                    </span>
+                    <span className="certificate-stamp-meta">
+                      {verification.data.issuedAt ? verification.data.issuedAt.slice(0, 10) : ''}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           )}

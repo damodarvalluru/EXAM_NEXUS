@@ -38,6 +38,7 @@ export interface NavItem {
   platform?: boolean;
   tenant?: boolean;
   candidateOnly?: boolean;
+  orgAdminOnly?: boolean;
 }
 
 /** Mirrors the Super Admin navigation required by the specification. */
@@ -86,6 +87,7 @@ export const TENANT_NAV_ITEMS: NavItem[] = [
   { slug: 'proctoring', label: 'Proctoring Review', phase: 7, icon: Shield, path: '/org/proctoring', tenant: true },
   { slug: 'advanced-reports', label: 'Advanced Reports', phase: 7, icon: BarChart3, path: '/org/reports', tenant: true },
   { slug: 'certificates', label: 'Certificates', phase: 7, icon: FileText, path: '/org/certificates', tenant: true },
+  { slug: 'result-sessions', label: 'Result Access Sessions', phase: 7, icon: Clock, path: '/org/result-sessions', tenant: true, orgAdminOnly: true },
 ];
 
 export function findNavItem(slug: string | undefined): NavItem | undefined {

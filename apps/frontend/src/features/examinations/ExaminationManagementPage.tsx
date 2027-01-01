@@ -24,6 +24,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, ErrorBanner, LoadingRows, PageHeader, statusTone } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 const EXAM_TYPES = Object.values(ExamType);
 const SECURITY_PROFILES = Object.values(SecurityProfile);
@@ -1153,7 +1154,7 @@ export function ExaminationManagementPage() {
                   </label>
                 </div>
                 <label className="block space-y-1 text-xs text-muted">Unique candidate password
-                  <input className="input w-full" type="password" autoComplete="new-password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
+                  <PasswordInput className="input w-full" toggleLabel="candidate password" autoComplete="new-password" value={credentials.password} onChange={(event) => setCredentials({ ...credentials, password: event.target.value })} />
                 </label>
                 <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
                 <Button

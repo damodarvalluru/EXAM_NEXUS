@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { CodeBoxInput } from '../../components/ui/CodeBoxInput';
 import { ErrorBanner, LoadingRows, PageHeader } from '../../components/ui/DataState';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 
 const STEP_UP_WINDOW_MS = 10 * 60 * 1000;
 
@@ -198,8 +199,8 @@ export function ProfilePage() {
 
           <Card title="Password" subtitle="Changing the password revokes every active session.">
             <div className="space-y-2">
-              <input className="input" type="password" placeholder="Current password" value={passwordInput.currentPassword} onChange={(event) => setPasswordInput({ ...passwordInput, currentPassword: event.target.value })} />
-              <input className="input" type="password" placeholder="New password" value={passwordInput.newPassword} onChange={(event) => setPasswordInput({ ...passwordInput, newPassword: event.target.value })} />
+              <PasswordInput toggleLabel="current password" placeholder="Current password" value={passwordInput.currentPassword} onChange={(event) => setPasswordInput({ ...passwordInput, currentPassword: event.target.value })} />
+              <PasswordInput toggleLabel="new password" placeholder="New password" value={passwordInput.newPassword} onChange={(event) => setPasswordInput({ ...passwordInput, newPassword: event.target.value })} />
               <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
               <Button disabled={changePassword.isPending || !passwordInput.currentPassword || !isStrongPassword(passwordInput.newPassword)} onClick={() => changePassword.mutate()}>Change password</Button>
             </div>
@@ -299,8 +300,8 @@ export function ProfilePage() {
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-2">
             <p className="flex items-center gap-2 text-sm font-medium"><KeyRound size={15} /> Step-up verification</p>
-            <input className="input" type="password" placeholder="Password (or PIN)" value={stepUpInput.password} onChange={(event) => setStepUpInput({ ...stepUpInput, password: event.target.value, pin: '' })} />
-            <input className="input" type="password" placeholder="Super Admin PIN" value={stepUpInput.pin} onChange={(event) => setStepUpInput({ ...stepUpInput, pin: event.target.value, password: '' })} />
+            <PasswordInput toggleLabel="step-up password" placeholder="Password (or PIN)" value={stepUpInput.password} onChange={(event) => setStepUpInput({ ...stepUpInput, password: event.target.value, pin: '' })} />
+            <PasswordInput toggleLabel="Super Admin PIN" placeholder="Super Admin PIN" value={stepUpInput.pin} onChange={(event) => setStepUpInput({ ...stepUpInput, pin: event.target.value, password: '' })} />
             <CodeBoxInput
               length={6}
               variant="mfa"
@@ -318,9 +319,8 @@ export function ProfilePage() {
           </div>
           <div className="space-y-2">
             <p className="text-sm font-medium">Rotate Super Admin PIN</p>
-            <input
-              className="input"
-              type="password"
+            <PasswordInput
+              toggleLabel="new PIN"
               inputMode="numeric"
               maxLength={PIN_MAX_LENGTH}
               placeholder="New PIN (6-12 digits)"

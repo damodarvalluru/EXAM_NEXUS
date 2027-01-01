@@ -5,6 +5,7 @@ import { PASSWORD_REQUIREMENTS, isStrongPassword } from '@examnexus/shared';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { CodeBoxInput } from '../../components/ui/CodeBoxInput';
+import { PasswordInput } from '../../components/ui/PasswordInput';
 import { publicPost } from '../../lib/api-client';
 import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile } from '../../lib/phone';
 import { useAuth } from './AuthProvider';
@@ -96,7 +97,7 @@ export function AcceptInvitationPage() {
       <Card title="Accept invitation" subtitle="Set a strong password to activate your account.">
         <form onSubmit={submit} className="space-y-3">
           <input className="input" value={token} onChange={(event) => setToken(event.target.value)} placeholder="Invitation token" />
-          <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
+          <PasswordInput toggleLabel="new password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
           <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
           <Feedback error={error} message={message} />
           <Button type="submit" disabled={busy || !token || !isStrongPassword(password)} className="w-full">{busy ? 'Activating…' : 'Accept invitation'}</Button>
@@ -358,7 +359,7 @@ export function ResetPasswordPage() {
           </>
         ) : (
           <form onSubmit={submit} className="space-y-3">
-            <input className="input" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
+            <PasswordInput toggleLabel="new password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="New password" />
             <p className="text-xs text-muted">{PASSWORD_REQUIREMENTS.join(' · ')}</p>
             <Feedback error={error} message={message} />
             <Button type="submit" disabled={busy || !isStrongPassword(password)} className="w-full">{busy ? 'Resetting…' : 'Reset password'}</Button>
@@ -412,10 +413,9 @@ export function ForcePasswordChangePage() {
         <form onSubmit={submit} className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-medium" htmlFor="temp-password">Temporary password</label>
-            <input
+            <PasswordInput
               id="temp-password"
-              className="input"
-              type="password"
+              toggleLabel="temporary password"
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
               placeholder="Enter current temporary password"
@@ -423,10 +423,9 @@ export function ForcePasswordChangePage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium" htmlFor="new-password">New password</label>
-            <input
+            <PasswordInput
               id="new-password"
-              className="input"
-              type="password"
+              toggleLabel="new password"
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               placeholder="Choose a strong new password"
@@ -434,10 +433,9 @@ export function ForcePasswordChangePage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium" htmlFor="confirm-password">Confirm new password</label>
-            <input
+            <PasswordInput
               id="confirm-password"
-              className="input"
-              type="password"
+              toggleLabel="confirm new password"
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               placeholder="Re-enter new password"

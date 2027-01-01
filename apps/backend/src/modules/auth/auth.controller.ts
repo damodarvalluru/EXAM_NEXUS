@@ -194,6 +194,7 @@ export class AuthController {
   async readAvatar(@Param('id') id: string, @Res() response: Response): Promise<void> {
     const image = await this.auth.readAvatar(id);
     response.setHeader('Content-Type', image.mimeType);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'public, max-age=300');
     response.end(image.bytes);
   }
