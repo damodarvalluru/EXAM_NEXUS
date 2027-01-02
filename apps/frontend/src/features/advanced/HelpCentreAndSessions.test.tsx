@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { filterKnowledgeForRole } from '@examnexus/shared';
 import { AuthProvider } from '../auth/AuthProvider';
+import { AppShell } from '../../app/AppShell';
 import { StudentHelpCentrePage } from '../examinations/StudentHelpCentrePage';
 import { ExamNexusAssistant } from '../../components/assistant/ExamNexusAssistant';
 import { apiGet, apiPost } from '../../lib/api-client';
@@ -104,5 +105,60 @@ describe('Unified Help Centre & AI Assistant', () => {
       await screen.findByText('Certificates carry the official ExamNexus Verification Seal.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^Open$/i })).toHaveAttribute('href', '/verify-certificate');
+  });
+
+  it('shows Student Result Sessions menu item only to ORG_ADMIN users', async () => {
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/auth/me') {
+        return {
+          id: 'org-admin-1',
+          email: 'admin@org.test',
+          globalRole: null,
+          tenantId: 'tenant-1',
+          tenantRoles: ['ORG_ADMIN'],
+          permissions: ['org.profile.manage', 'org.dashboard.read'],
+          mfaEnabled: false,
+          mustChangePassword: false,
+          profile: { firstName: 'Org', lastName: 'Admin', phone: null, avatarKey: null },
+        };
+      }
+      if (path === '/assistant/knowledge') {
+        return {
+          audience: 'ORG_ADMIN',
+          aiConfigured: false,
+          provider: null,
+          mode: 'KNOWLEDGE_SEARCH',
+          articles: filterKnowledgeForRole('ORG_ADMIN'),
+        };
+      }
+      return [];
+    });
+
+    const { unmount } = renderWithProviders(<AppShell />);
+    const adminLink = await screen.findByRole('link', { name: 'Student Result Sessions' });
+    expect(adminLink).toHaveAttribute('href', '/org/result-sessions');
+    unmount();
+
+    // Non-ORG_ADMIN staff should NOT see it
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path === '/auth/me') {
+        return {
+          id: 'staff-1',
+          email: 'staff@org.test',
+          globalRole: null,
+          tenantId: 'tenant-1',
+          tenantRoles: ['FACULTY'],
+          permissions: ['org.profile.manage', 'org.dashboard.read'],
+          mfaEnabled: false,
+          mustChangePassword: false,
+          profile: { firstName: 'Staff', lastName: 'Member', phone: null, avatarKey: null },
+        };
+      }
+      return [];
+    });
+
+    renderWithProviders(<AppShell />);
+    await screen.findByText('staff@org.test');
+    expect(screen.queryByRole('link', { name: 'Student Result Sessions' })).not.toBeInTheDocument();
   });
 });

@@ -4,6 +4,8 @@ import { AuthModule } from '../auth/auth.module';
 import { OrganisationsModule } from '../organisations/organisations.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 import { AttemptsService } from './attempts.service';
+import { AttendanceController, CandidateAttendanceController } from './attendance.controller';
+import { AttendanceService } from './attendance.service';
 import { CandidateController } from './candidate.controller';
 import { ExaminationAccessLinksService } from './examination-access-links.service';
 import { ExaminationsController } from './examinations.controller';
@@ -20,6 +22,8 @@ import { AiQuestionGeneratorService } from './ai-question-generator.service';
   controllers: [
     ExaminationsController,
     CandidateController,
+    AttendanceController,
+    CandidateAttendanceController,
     PublicResultsController,
     PublicExamAccessController,
     StudentPortalRequestsController,
@@ -27,10 +31,11 @@ import { AiQuestionGeneratorService } from './ai-question-generator.service';
   providers: [
     ExaminationsService,
     AttemptsService,
+    AttendanceService,
     ResultLinksService,
     ExaminationAccessLinksService,
     AiQuestionGeneratorService,
   ],
-  exports: [ExaminationsService, AttemptsService, ResultLinksService, ExaminationAccessLinksService],
+  exports: [ExaminationsService, AttemptsService, AttendanceService, ResultLinksService, ExaminationAccessLinksService],
 })
 export class ExaminationsModule {}

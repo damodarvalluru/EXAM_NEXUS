@@ -289,6 +289,7 @@ model Organisation {
   resultLinks         ResultLink[]
   examinationAccessLinks ExaminationAccessLink[]
   studentResultSessions  StudentResultSession[]
+  examAttendanceSheets   ExamAttendanceSheet[]
 
   @@index([status, createdAt])
   @@map("organisations")
@@ -711,6 +712,8 @@ model Examination {
   resultLinks    ResultLink[]
   accessLinks    ExaminationAccessLink[]
   studentAccessRequests StudentPortalRequest[]
+  attendanceSheet ExamAttendanceSheet?
+  attendanceRecords ExamAttendanceRecord[]
 
   @@index([tenantId, status, startsAt])
   @@index([tenantId, createdAt])
@@ -907,6 +910,7 @@ model Candidate {
   devices       DeviceRegistration[]
   notifications Notification[]
   studentAccessRequests StudentPortalRequest[]
+  attendanceRecords ExamAttendanceRecord[]
 
   @@unique([tenantId, candidateCode])
   @@unique([tenantId, email])
@@ -1212,6 +1216,55 @@ model StudentResultSession {
   @@index([tenantId, createdByUserId, createdAt], map: "srs_tenant_creator_created_idx")
   @@index([status, expiresAt], map: "srs_status_expires_idx")
   @@map("student_result_sessions")
+}
+
+enum ExamAttendanceStatus {
+  EXAM_FINISHED
+  NOT_DONE
+  PENDING
+  ABSENT
+}
+
+model ExamAttendanceSheet {
+  id               String                 @id @default(uuid()) @db.VarChar(36)
+  tenantId         String                 @db.VarChar(36)
+  organisation     Organisation           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  examinationId    String                 @unique @db.VarChar(36)
+  examination      Examination            @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  fileName         String                 @db.VarChar(255)
+  uploadedByUserId String                 @db.VarChar(36)
+  totalRows        Int                    @default(0)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+
+  records ExamAttendanceRecord[]
+
+  @@index([tenantId, createdAt], map: "eas_tenant_created_idx")
+  @@map("exam_attendance_sheets")
+}
+
+model ExamAttendanceRecord {
+  id                   String               @id @default(uuid()) @db.VarChar(36)
+  tenantId             String               @db.VarChar(36)
+  sheetId              String               @db.VarChar(36)
+  sheet                ExamAttendanceSheet  @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  examinationId        String               @db.VarChar(36)
+  examination          Examination          @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  candidateId          String?              @db.VarChar(36)
+  candidate            Candidate?           @relation(fields: [candidateId], references: [id], onDelete: SetNull)
+  studentName          String               @db.VarChar(200)
+  rollNumber           String               @db.VarChar(80)
+  rollNumberNormalized String               @db.VarChar(80)
+  email                String?              @db.VarChar(320)
+  status               ExamAttendanceStatus @default(PENDING)
+  markedByCandidateAt  DateTime?
+  markedByUserId       String?              @db.VarChar(36)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@unique([examinationId, rollNumberNormalized], map: "ear_exam_roll_uq")
+  @@index([tenantId, examinationId, candidateId], map: "ear_tenant_exam_cand_idx")
+  @@map("exam_attendance_records")
 }
 
 // ---------------------------------------------------------------------------

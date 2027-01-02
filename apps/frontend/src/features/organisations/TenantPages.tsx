@@ -21,7 +21,7 @@ import {
 } from '@examnexus/shared';
 import { FileUp, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CountryCode } from 'libphonenumber-js';
-import { apiDelete, apiGet, apiPatch, apiPost, apiUrl } from '../../lib/api-client';
+import { apiDelete, apiDownloadFile, apiGet, apiPatch, apiPost, apiUrl, saveBlobAsFile } from '../../lib/api-client';
 import { COUNTRY_OPTIONS, countryDialCode, detectCountry, normaliseMobile, splitPhoneNumber } from '../../lib/phone';
 import { hasPermission } from '../../components/auth/PermissionGate';
 import { useAuth } from '../auth/AuthProvider';
@@ -1339,6 +1339,17 @@ export function TenantCandidatesPage() {
 
   if (candidates.isError) return <ErrorBanner error={candidates.error} onRetry={() => void candidates.refetch()} />;
 
+  const downloadExcelTemplate = async () => {
+    try {
+      const file = await apiDownloadFile('/organisations/me/candidates/import/template', {
+        defaultFileName: 'examnexus-bulk-student-import-template.xlsx',
+      });
+      saveBlobAsFile(file.blob, file.fileName);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to download Excel template');
+    }
+  };
+
   const downloadTemplate = () => {
     downloadTextFile(
       'examnexus-candidates-template.csv',
@@ -1445,8 +1456,13 @@ export function TenantCandidatesPage() {
                   }}
                 />
               </label>
-              <Button variant="secondary" onClick={downloadTemplate}>Download CSV template</Button>
+              <Button variant="secondary" onClick={() => void downloadExcelTemplate()}>Download Excel template (.xlsx)</Button>
+              <Button variant="ghost" onClick={downloadTemplate}>Download CSV</Button>
             </div>
+            <p className="text-[11px] text-muted">
+              Already have an exam attendance sheet? Upload and enroll matched students directly from{' '}
+              <Link to="/org/attendance" className="font-medium text-brand underline">Exam Attendance</Link>.
+            </p>
 
             {preview && (
               <div className="space-y-3 rounded-xl border border-line bg-surface-2/40 p-3 text-xs">
@@ -1532,12 +1548,18 @@ export function TenantCandidatesPage() {
                 <Button
                   disabled={
                     importMutation.isPending ||
+                    importOptions.examinationIds.length === 0 ||
                     (importOptions.generateCredentials && !mapping.password)
                   }
                   onClick={() => importMutation.mutate()}
                 >
                   {importMutation.isPending ? 'Importing…' : `Import ${preview.totalRows} candidate(s)`}
                 </Button>
+                {importOptions.examinationIds.length === 0 && (
+                  <p className="text-[11px] font-medium text-warning">
+                    Select at least one published examination above before importing students.
+                  </p>
+                )}
               </div>
             )}
 

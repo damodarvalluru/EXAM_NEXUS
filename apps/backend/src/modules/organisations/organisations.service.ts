@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import {
   BadRequestException,
   ConflictException,
@@ -2992,6 +2993,56 @@ export class OrganisationsService {
         createdAt: candidate.createdAt.toISOString(),
       }
     );
+  }
+
+  async buildCandidateImportTemplate(): Promise<{ buffer: Buffer; fileName: string }> {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Students');
+    sheet.columns = [
+      { header: 'Candidate Code', key: 'candidateCode', width: 18 },
+      { header: 'Student ID', key: 'studentId', width: 16 },
+      { header: 'Roll Number', key: 'rollNumber', width: 16 },
+      { header: 'Registration Number', key: 'registrationNumber', width: 20 },
+      { header: 'First Name', key: 'firstName', width: 18 },
+      { header: 'Last Name', key: 'lastName', width: 18 },
+      { header: 'Email', key: 'email', width: 28 },
+      { header: 'Phone', key: 'phone', width: 16 },
+      { header: 'Department', key: 'department', width: 16 },
+      { header: 'Branch', key: 'branch', width: 16 },
+      { header: 'Password', key: 'password', width: 20 },
+    ];
+    sheet.getRow(1).font = { bold: true };
+    sheet.addRow({
+      candidateCode: 'STU-001',
+      studentId: 'S2027001',
+      rollNumber: 'ROLL-001',
+      registrationNumber: 'REG-2027-001',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada.lovelace@example.com',
+      phone: '+919876543210',
+      department: 'CSE',
+      branch: 'Main',
+      password: 'UniquePass#2027',
+    });
+
+    const guide = workbook.addWorksheet('Instructions');
+    guide.columns = [{ header: 'Validation Rule', key: 'rule', width: 92 }];
+    guide.getRow(1).font = { bold: true };
+    [
+      'Required: Email + at least one of Candidate Code, Student ID, Roll Number, or Registration Number.',
+      'Names: Provide First Name and Last Name (or a single Student Name / Full Name column).',
+      'No duplicates: Email, Candidate Code, Student ID, Roll Number, and Registration Number must be unique inside the file.',
+      'Exam enrolment: Select the target published examination before clicking Import.',
+      'Portal login: If enabling candidate portal login, provide a UNIQUE Password per row (shared passwords are rejected).',
+      'Accepted file types: .xlsx, .xls, or .csv (max 10 MB).',
+    ].forEach((rule) => guide.addRow({ rule }));
+
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      fileName: 'examnexus-bulk-student-import-template.xlsx',
+    };
   }
 
   async previewCandidateImport(dto: CandidateImportPreviewDto): Promise<CandidateImportPreview> {

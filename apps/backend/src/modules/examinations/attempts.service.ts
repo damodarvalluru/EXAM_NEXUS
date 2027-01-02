@@ -360,6 +360,53 @@ export class AttemptsService {
         throw new ConflictException({ code: ERROR_CODES.CONFLICT, message: 'The attempt cannot be submitted' });
       }
       this.assertNotSuspended(active);
+
+      // Mandatory attendance-before-submission check (server-enforced whenever a sheet exists)
+      const attendanceTx = tx as unknown as {
+        examAttendanceSheet?: { findUnique?: (args: unknown) => Promise<{ id: string } | null> };
+        examAttendanceRecord?: {
+          findFirst?: (args: unknown) => Promise<{ markedByCandidateAt: Date | null } | null>;
+        };
+      };
+      if (attendanceTx.examAttendanceSheet?.findUnique && attendanceTx.examAttendanceRecord?.findFirst) {
+        const sheet = await attendanceTx.examAttendanceSheet.findUnique({
+          where: { examinationId: active.examinationId },
+          select: { id: true },
+        });
+        if (sheet) {
+          const candidateRow = await tx.candidate.findUnique({
+            where: { id: candidateId },
+            select: { rollNumber: true, studentId: true, candidateCode: true },
+          });
+          const rollNorm = (
+            candidateRow?.rollNumber ||
+            candidateRow?.studentId ||
+            candidateRow?.candidateCode ||
+            ''
+          )
+            .trim()
+            .toLowerCase();
+          const record = await attendanceTx.examAttendanceRecord.findFirst({
+            where: {
+              tenantId,
+              examinationId: active.examinationId,
+              OR: [
+                { candidateId },
+                ...(rollNorm ? [{ rollNumberNormalized: rollNorm }] : []),
+              ],
+            },
+            select: { markedByCandidateAt: true },
+          });
+          if (!record?.markedByCandidateAt) {
+            throw new ConflictException({
+              code: ERROR_CODES.CONFLICT,
+              message:
+                'Attendance is mandatory before submitting this examination. Please click "Mark Attendance" and submit your attendance status first.',
+            });
+          }
+        }
+      }
+
       return this.finalise(tx, tenantId, active, dto.idempotencyKey, 'SUBMITTED', toDateOrUndefined(dto.clientTime));
     });
 

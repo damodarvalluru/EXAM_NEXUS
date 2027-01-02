@@ -109,7 +109,7 @@ export function ResultSessionsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Student Result Access Sessions"
+        title="Student Result Sessions"
         subtitle="Create short-lived, password-protected sessions (max 59 minutes, 2 sessions per rolling 7 days) so students can securely review only their own records."
       />
       <Notice message={notice} />

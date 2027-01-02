@@ -49,6 +49,7 @@ export const NAV_ITEMS: NavItem[] = [
   { slug: 'users', label: 'Users', phase: 2, icon: Users, path: '/admin/users', platform: true },
   { slug: 'roles', label: 'Roles & permissions', phase: 2, icon: Shield, path: '/admin/roles', platform: true },
   { slug: 'examinations', label: 'Examination Management', phase: 4, icon: GraduationCap, path: '/org/examinations', tenant: true },
+  { slug: 'exam-attendance', label: 'Exam Attendance', phase: 4, icon: ClipboardCheck, path: '/org/attendance', tenant: true },
   { slug: 'live-monitoring', label: 'Live Examination Monitoring', phase: 4, icon: Radio, path: '/org/live-monitoring', tenant: true },
   { slug: 'integration-monitoring', label: 'Integration monitor', phase: 5, icon: Activity, path: '/admin/integration-monitoring', platform: true },
   { slug: 'question-bank', label: 'Question Bank Management', phase: 4, icon: BookOpen, path: '/org/question-bank', tenant: true },
@@ -84,10 +85,10 @@ export const TENANT_NAV_ITEMS: NavItem[] = [
   { slug: 'results', label: 'Results', phase: 4, icon: Award, path: '/org/results', tenant: true },
   { slug: 'results-approval', label: 'Result Approval', phase: 7, icon: CheckCircle2, path: '/org/results/approval', tenant: true },
   { slug: 'result-settings', label: 'Result Display Settings', phase: 4, icon: Settings, path: '/org/results/settings', tenant: true },
+  { slug: 'result-sessions', label: 'Student Result Sessions', phase: 7, icon: Clock, path: '/org/result-sessions', tenant: true, orgAdminOnly: true },
   { slug: 'proctoring', label: 'Proctoring Review', phase: 7, icon: Shield, path: '/org/proctoring', tenant: true },
   { slug: 'advanced-reports', label: 'Advanced Reports', phase: 7, icon: BarChart3, path: '/org/reports', tenant: true },
   { slug: 'certificates', label: 'Certificates', phase: 7, icon: FileText, path: '/org/certificates', tenant: true },
-  { slug: 'result-sessions', label: 'Result Access Sessions', phase: 7, icon: Clock, path: '/org/result-sessions', tenant: true, orgAdminOnly: true },
 ];
 
 export function findNavItem(slug: string | undefined): NavItem | undefined {

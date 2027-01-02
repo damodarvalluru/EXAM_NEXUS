@@ -51,6 +51,7 @@ import {
 import { ProfilePage } from './features/profile/ProfilePage';
 import { CandidatePortalPage } from './features/examinations/CandidatePortalPage';
 import { ExaminationManagementPage } from './features/examinations/ExaminationManagementPage';
+import { ExamAttendancePage } from './features/examinations/ExamAttendancePage';
 import { EvaluationPage, LiveMonitoringPage } from './features/examinations/MonitoringPages';
 import { QuestionBankPage } from './features/examinations/QuestionBankPage';
 import { AdvancedEvaluationPage } from './features/advanced/EvaluationPages';
@@ -463,6 +464,14 @@ function RoutesContent() {
           element={
             <Protected permission={PERMISSIONS.ORG_CERTIFICATES_MANAGE}>
               <CertificatesPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="org/attendance"
+          element={
+            <Protected permission={[PERMISSIONS.ORG_EXAMINATIONS_READ, PERMISSIONS.ORG_EXAMINATIONS_MANAGE]}>
+              <ExamAttendancePage />
             </Protected>
           }
         />

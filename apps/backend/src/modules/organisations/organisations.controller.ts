@@ -352,6 +352,21 @@ export class OrganisationsController {
 
   @TenantScoped()
   @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
+  @Get('me/candidates/import/template')
+  @ApiOperation({ summary: 'Download sample Excel template for bulk student import' })
+  async downloadCandidateImportTemplate(@Res() response: Response): Promise<void> {
+    const file = await this.organisations.buildCandidateImportTemplate();
+    response.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    response.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    response.setHeader('Cache-Control', 'no-store');
+    response.send(file.buffer);
+  }
+
+  @TenantScoped()
+  @RequirePermissions(PERMISSIONS.ORG_CANDIDATES_MANAGE)
   @Post('me/candidates/import/preview')
   @ApiOperation({ summary: 'Parse an Excel/CSV candidate file and return column mapping preview' })
   previewCandidateImport(@Body() dto: CandidateImportPreviewDto) {

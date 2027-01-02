@@ -13,13 +13,17 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import type {
-  AttemptSummaryView,
-  AttemptView,
-  CandidateExamView,
-  CandidateResultView,
-  QuestionView,
-  SubmitReceipt,
+import {
+  EXAM_ATTENDANCE_STATUSES,
+  EXAM_ATTENDANCE_STATUS_LABELS,
+  type AttemptSummaryView,
+  type AttemptView,
+  type CandidateAttendanceView,
+  type CandidateExamView,
+  type CandidateResultView,
+  type ExamAttendanceStatus,
+  type QuestionView,
+  type SubmitReceipt,
 } from '@examnexus/shared';
 import { ApiError, apiDownloadFile, apiGet, apiPost, apiPut, saveBlobAsFile } from '../../lib/api-client';
 import { randomId } from '../../lib/id';
@@ -266,6 +270,10 @@ export function CandidatePortalPage() {
   const [reevalOpen, setReevalOpen] = useState(false);
   const [reevalReason, setReevalReason] = useState('');
   const [reevalNotice, setReevalNotice] = useState<string | null>(null);
+  const [attendanceModalOpen, setAttendanceModalOpen] = useState(false);
+  const [selectedAttendanceStatus, setSelectedAttendanceStatus] = useState<ExamAttendanceStatus | ''>('');
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
+  const [attendanceNotice, setAttendanceNotice] = useState<string | null>(null);
   const expiredSettledRef = useRef<string | null>(null);
   const [sessionConflict, setSessionConflict] = useState(false);
 
@@ -286,6 +294,27 @@ export function CandidatePortalPage() {
     queryKey: ['candidate', 'attempt', attemptId],
     enabled: Boolean(attemptId),
     queryFn: ({ signal }) => apiGet<AttemptView>(`/candidate/attempts/${attemptId}`, { signal }),
+  });
+  const attendanceQuery = useQuery({
+    queryKey: ['candidate', 'attendance', attemptId],
+    enabled: Boolean(attemptId) && attempt.data?.status === 'IN_PROGRESS',
+    queryFn: ({ signal }) => apiGet<CandidateAttendanceView>(`/candidate/attempts/${attemptId}/attendance`, { signal }),
+    refetchInterval: attendanceModalOpen ? 10_000 : 30_000,
+    retry: false,
+  });
+  const markAttendance = useMutation({
+    mutationFn: (status: ExamAttendanceStatus) =>
+      apiPost<CandidateAttendanceView>(`/candidate/attempts/${attemptId}/attendance`, { status }),
+    onSuccess: (updated) => {
+      setAttendanceError(null);
+      setAttendanceNotice(
+        `Attendance recorded: ${updated.markedStatus ? EXAM_ATTENDANCE_STATUS_LABELS[updated.markedStatus] : 'Saved'}.`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['candidate', 'attendance', attemptId] });
+    },
+    onError: (err) => {
+      setAttendanceError(err instanceof Error ? err.message : 'Unable to record attendance.');
+    },
   });
   const result = useQuery({
     queryKey: ['candidate', 'result', attemptId],
@@ -617,6 +646,19 @@ export function CandidatePortalPage() {
               <span>{formatDuration(remaining)}</span>
             </div>
           )}
+          {isActive && (
+            <Button
+              variant={attendanceQuery.data?.alreadyMarked ? 'secondary' : 'outline'}
+              onClick={() => {
+                setAttendanceError(null);
+                setAttendanceNotice(null);
+                setAttendanceModalOpen(true);
+              }}
+            >
+              <CheckCircle2 size={14} className={attendanceQuery.data?.alreadyMarked ? 'text-success' : ''} />
+              {attendanceQuery.data?.alreadyMarked ? 'Attendance marked' : 'Mark Attendance'}
+            </Button>
+          )}
           <Button variant="secondary" onClick={() => { setAttemptId(null); setReceipt(null); }}>
             Back to exams
           </Button>
@@ -839,18 +881,186 @@ export function CandidatePortalPage() {
                 <p className="text-[11px] font-medium text-muted">For review</p>
               </div>
             </div>
+            {attendanceQuery.data?.attendanceRequired && !attendanceQuery.data.alreadyMarked && (
+              <div className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs text-ink">
+                <p className="font-semibold">Attendance required before submission</p>
+                <p className="mt-1 text-muted">
+                  Please click <strong>Mark Attendance</strong> and record your status before submitting this examination.
+                </p>
+                <Button
+                  variant="secondary"
+                  className="mt-2"
+                  onClick={() => {
+                    setConfirmSubmitOpen(false);
+                    setAttendanceModalOpen(true);
+                  }}
+                >
+                  Open Mark Attendance
+                </Button>
+              </div>
+            )}
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <Button variant="secondary" onClick={() => setConfirmSubmitOpen(false)}>
                 Continue examination
               </Button>
               <Button
                 loading={submit.isPending}
-                disabled={isSuspended || submit.isPending}
+                disabled={
+                  isSuspended ||
+                  submit.isPending ||
+                  Boolean(attendanceQuery.data?.attendanceRequired && !attendanceQuery.data.alreadyMarked)
+                }
                 onClick={() => submit.mutate()}
               >
                 {submit.isPending ? 'Submitting…' : 'Confirm submit'}
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Single-student Digital Exam Attendance Modal (only visible when student clicks Mark Attendance) */}
+      {attendanceModalOpen && isActive && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mark-attendance-modal-title"
+          onClick={() => setAttendanceModalOpen(false)}
+        >
+          <div className="modal-panel max-w-lg space-y-4" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="mark-attendance-modal-title" className="text-lg font-bold text-ink">
+                  Mark Exam Attendance
+                </h2>
+                <p className="mt-1 text-xs text-muted">
+                  Personal attendance record only. Select exactly one status for this examination.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close attendance dialog"
+                onClick={() => setAttendanceModalOpen(false)}
+                className="rounded-lg p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {attendanceQuery.isLoading ? (
+              <LoadingRows count={3} />
+            ) : !attendanceQuery.data ? (
+              <p className="text-sm text-danger">Unable to load your attendance record. Please try again.</p>
+            ) : !attendanceQuery.data.hasSheet ? (
+              <p className="rounded-xl border border-line bg-surface-2 p-3 text-sm text-muted">
+                No attendance sheet has been uploaded by your organisation for this examination yet.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid gap-3 rounded-xl border border-line bg-surface-2/60 p-3.5 text-xs sm:grid-cols-2">
+                  <div>
+                    <p className="text-muted">Student Name</p>
+                    <p className="mt-0.5 text-sm font-semibold text-ink">{attendanceQuery.data.studentName}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted">Roll Number</p>
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-ink">{attendanceQuery.data.rollNumber}</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="text-muted">Examination</p>
+                    <p className="mt-0.5 text-sm font-medium text-ink">{attendanceQuery.data.examinationTitle}</p>
+                  </div>
+                </div>
+
+                {attendanceNotice && (
+                  <p className="rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+                    {attendanceNotice}
+                  </p>
+                )}
+                {attendanceError && (
+                  <p className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                    {attendanceError}
+                  </p>
+                )}
+
+                {attendanceQuery.data.alreadyMarked ? (
+                  <div className="rounded-xl border border-success/30 bg-success/10 p-4 text-sm text-ink">
+                    <p className="font-semibold text-success">Attendance already recorded</p>
+                    <p className="mt-1 text-xs text-muted">
+                      Selected status:{' '}
+                      <strong className="text-ink">
+                        {attendanceQuery.data.markedStatus
+                          ? EXAM_ATTENDANCE_STATUS_LABELS[attendanceQuery.data.markedStatus]
+                          : 'Recorded'}
+                      </strong>
+                      {attendanceQuery.data.markedAt
+                        ? ` · ${new Date(attendanceQuery.data.markedAt).toLocaleString()}`
+                        : ''}
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted">
+                      Attendance cannot be changed once submitted. You may now proceed to submit your examination when ready.
+                    </p>
+                  </div>
+                ) : !attendanceQuery.data.eligibleToMark ? (
+                  <div className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-xs text-ink">
+                    <p className="font-semibold">Attendance marking is not yet unlocked</p>
+                    <p className="mt-1 text-muted">
+                      Attendance can only be marked after half of the exam duration ({attendanceQuery.data.halfDurationMinutes} min of {attendanceQuery.data.durationMinutes} min) has elapsed, verified by the server clock.
+                    </p>
+                    <p className="mt-2 font-mono text-sm font-bold text-warning">
+                      Unlocks in approximately {formatDuration(attendanceQuery.data.secondsUntilUnlock)}
+                    </p>
+                  </div>
+                ) : (
+                  <fieldset className="space-y-2">
+                    <legend className="text-xs font-semibold uppercase tracking-wide text-muted">
+                      Select exactly one Exam Status
+                    </legend>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {EXAM_ATTENDANCE_STATUSES.map((st) => {
+                        const checked = selectedAttendanceStatus === st;
+                        return (
+                          <label
+                            key={st}
+                            className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-3 text-sm font-medium transition ${
+                              checked
+                                ? 'border-brand bg-brand/10 text-ink'
+                                : 'border-line bg-surface hover:border-brand/40 text-muted'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="exam-attendance-status"
+                              value={st}
+                              checked={checked}
+                              onChange={() => setSelectedAttendanceStatus(st)}
+                            />
+                            <span>{EXAM_ATTENDANCE_STATUS_LABELS[st]}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <Button variant="secondary" onClick={() => setAttendanceModalOpen(false)}>
+                    Close
+                  </Button>
+                  {!attendanceQuery.data.alreadyMarked && attendanceQuery.data.eligibleToMark && (
+                    <Button
+                      disabled={!selectedAttendanceStatus || markAttendance.isPending}
+                      onClick={() => {
+                        if (selectedAttendanceStatus) markAttendance.mutate(selectedAttendanceStatus);
+                      }}
+                    >
+                      {markAttendance.isPending ? 'Saving attendance…' : 'Submit attendance'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

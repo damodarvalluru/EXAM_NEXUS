@@ -525,3 +525,85 @@ export interface AttemptStateEvent {
   score: number | null;
   submittedAt: string | null;
 }
+
+export const EXAM_ATTENDANCE_STATUSES = [
+  'EXAM_FINISHED',
+  'NOT_DONE',
+  'PENDING',
+  'ABSENT',
+] as const;
+
+export type ExamAttendanceStatus = (typeof EXAM_ATTENDANCE_STATUSES)[number];
+
+export const EXAM_ATTENDANCE_STATUS_LABELS: Record<ExamAttendanceStatus, string> = {
+  EXAM_FINISHED: 'Exam Finished',
+  NOT_DONE: 'Not Done',
+  PENDING: 'Pending',
+  ABSENT: 'Absent',
+};
+
+export interface ExamAttendanceRecordView {
+  id: string;
+  studentName: string;
+  rollNumber: string;
+  email: string | null;
+  status: ExamAttendanceStatus;
+  candidateId: string | null;
+  enrolled: boolean;
+  markedByCandidateAt: string | null;
+  updatedAt: string;
+}
+
+export interface ExamAttendanceSheetView {
+  examinationId: string;
+  examinationTitle: string;
+  examinationStatus: ExamStatus;
+  hasSheet: boolean;
+  fileName: string | null;
+  totalRows: number;
+  uploadedAt: string | null;
+  counts: {
+    examFinished: number;
+    notDone: number;
+    pending: number;
+    absent: number;
+    matchedCandidates: number;
+    markedByStudents: number;
+  };
+  records: ExamAttendanceRecordView[];
+}
+
+export interface ExamAttendanceUploadResult {
+  sheet: ExamAttendanceSheetView;
+  importedCount: number;
+  updatedCount: number;
+  matchedCount: number;
+  rejectedCount: number;
+  rejectedRows: Array<{ row: number; identifier: string; reason: string }>;
+}
+
+export interface CandidateAttendanceView {
+  attendanceRequired: boolean;
+  hasSheet: boolean;
+  examinationId: string;
+  examinationTitle: string;
+  studentName: string;
+  rollNumber: string;
+  eligibleToMark: boolean;
+  halfDurationMinutes: number;
+  durationMinutes: number;
+  serverTime: string;
+  unlockAt: string | null;
+  secondsUntilUnlock: number;
+  alreadyMarked: boolean;
+  markedStatus: ExamAttendanceStatus | null;
+  markedAt: string | null;
+}
+
+export interface EnrollFromAttendanceResult {
+  examinationId: string;
+  enrolledCount: number;
+  alreadyEnrolledCount: number;
+  skippedCount: number;
+  rejectedRows: Array<{ rollNumber: string; studentName: string; reason: string }>;
+}
