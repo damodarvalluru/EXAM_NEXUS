@@ -38,6 +38,7 @@ const TENANT_MODELS = new Set([
   'IntegrationPermission', 'WebhookEndpoint', 'WebhookEvent',
   'ExaminationSecurityEvent', 'ExaminationAccessLink', 'RiskAssessment', 'ExamSession',
   'DeviceRegistration', 'StudentPortalRequest', 'Subscription', 'Payment', 'FileObject', 'ResultLink',
+  'StudentResultSession', 'ExamAttendanceSheet', 'ExamAttendanceRecord',
 ]);
 
 /** Models with a nullable tenantId: platform rows are only visible when elevated. */

@@ -92,6 +92,42 @@ describe('tenant scoping extension', () => {
     });
   });
 
+  it('scopes StudentResultSession, ExamAttendanceSheet, and ExamAttendanceRecord to the active tenant', async () => {
+    const query = jest.fn(async (args: any) => args);
+
+    await runInTenantScope({ tenantId: 'tenant-1', elevated: false }, async () => {
+      await allOperations({
+        model: 'StudentResultSession',
+        operation: 'findMany',
+        args: { where: { tenantId: 'tenant-1' } },
+        query,
+      });
+      await allOperations({
+        model: 'StudentResultSession',
+        operation: 'count',
+        args: { where: { createdByUserId: 'admin-1' } },
+        query,
+      });
+      await allOperations({
+        model: 'ExamAttendanceSheet',
+        operation: 'findFirst',
+        args: { where: { examinationId: 'exam-1' } },
+        query,
+      });
+      await allOperations({
+        model: 'ExamAttendanceRecord',
+        operation: 'findMany',
+        args: { where: { examinationId: 'exam-1' } },
+        query,
+      });
+    });
+
+    expect(query).toHaveBeenNthCalledWith(1, { where: { tenantId: 'tenant-1' } });
+    expect(query).toHaveBeenNthCalledWith(2, { where: { createdByUserId: 'admin-1', tenantId: 'tenant-1' } });
+    expect(query).toHaveBeenNthCalledWith(3, { where: { examinationId: 'exam-1', tenantId: 'tenant-1' } });
+    expect(query).toHaveBeenNthCalledWith(4, { where: { examinationId: 'exam-1', tenantId: 'tenant-1' } });
+  });
+
   it('fails closed outside a tenant context and for platform-only models', async () => {
     const query = jest.fn(async (args: any) => args);
 
